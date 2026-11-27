@@ -21,12 +21,12 @@ export function AuthGateModal({
         </div>
 
         <div className="space-y-2">
-          <h1 className="font-display text-2xl sm:text-3xl font-black tracking-wide uppercase text-white">
-            Sakura R15 Arena
+          <h1 className="font-display text-3xl sm:text-4xl font-black tracking-[0.08em] uppercase text-white">
+            PETALFALL
           </h1>
           <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
-            Sign in with your real Google (Gmail) account to claim your permanent in-game player
-            name and drop into live 15-player Sakura Village servers.
+            Free 3D multiplayer browser arena in Sakura Village &amp; Hospital PVP. Sign in with
+            Google to claim your permanent name and drop into live 15-player rooms.
           </p>
         </div>
 
@@ -78,6 +78,21 @@ export function AuthGateModal({
         <p className="text-[11px] text-slate-400">
           Verified Gmail account required. Guest and fake accounts are disabled for live servers.
         </p>
+
+        <nav
+          aria-label="Learn more about PETALFALL"
+          className="pt-3 border-t border-white/10 flex flex-wrap items-center justify-center gap-x-3 gap-y-1.5 text-[11px] text-slate-400"
+        >
+          <a href="/about/" className="hover:text-white transition-colors">About PETALFALL</a>
+          <span aria-hidden="true">·</span>
+          <a href="/guide/" className="hover:text-white transition-colors">Controls &amp; Guide</a>
+          <span aria-hidden="true">·</span>
+          <a href="/sakura-village/" className="hover:text-white transition-colors">Sakura Village</a>
+          <span aria-hidden="true">·</span>
+          <a href="/hospital-pvp/" className="hover:text-white transition-colors">Hospital PVP</a>
+          <span aria-hidden="true">·</span>
+          <a href="/faq/" className="hover:text-white transition-colors">FAQ</a>
+        </nav>
       </div>
     </div>
   );

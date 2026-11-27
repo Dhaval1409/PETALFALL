@@ -1,6 +1,6 @@
 import type { AnimationName } from './rig';
 
-export type AppMode = 'lobby' | 'character' | 'studio' | 'royale' | 'topup' | 'arena' | 'profile';
+export type AppMode = 'lobby' | 'character' | 'studio' | 'royale' | 'topup' | 'arena' | 'profile' | 'about';
 
 export type ArenaWeaponId = 'surgeGun' | 'surgeBlaster' | 'scissors';
 

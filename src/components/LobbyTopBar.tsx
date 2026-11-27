@@ -1,4 +1,5 @@
 import {
+  BookOpen,
   Crown,
   Infinity as InfinityIcon,
   LogIn,
@@ -87,7 +88,9 @@ export function LobbyTopBar({
             ? 'VAULT'
             : appMode === 'profile'
               ? 'PROFILE'
-              : null;
+              : appMode === 'about'
+                ? 'ABOUT PETALFALL'
+                : null;
 
   return (
     <header
@@ -263,6 +266,16 @@ export function LobbyTopBar({
               className="w-9 h-9 rounded-full flex items-center justify-center"
             >
               {beatEnabled ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4" />}
+            </GameButton>
+
+            <GameButton
+              variant="glass"
+              onClick={() => onNavigate('about')}
+              aria-label="About PETALFALL & Game Guide"
+              title="About PETALFALL & Game Guide"
+              className="w-9 h-9 rounded-full flex items-center justify-center"
+            >
+              <BookOpen className="w-4 h-4" />
             </GameButton>
           </>
         )}

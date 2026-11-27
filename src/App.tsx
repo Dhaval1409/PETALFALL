@@ -53,6 +53,7 @@ import { BattleArenaViewport } from './components/BattleArenaViewport';
 import { ArenaHud } from './components/ArenaHud';
 import { LobbyTopBar } from './components/LobbyTopBar';
 import { LobbyOverlay } from './components/LobbyOverlay';
+import { AboutGamePanel } from './components/AboutGamePanel';
 import { LuckRoyalePanel } from './components/LuckRoyalePanel';
 import { TopUpStorePanel } from './components/TopUpStorePanel';
 import { LobbyChatModal, type ChatModalTab } from './components/LobbyChatModal';
@@ -744,6 +745,20 @@ export default function App() {
     [economy],
   );
 
+  useEffect(() => {
+    const titles: Record<AppMode, string> = {
+      lobby: 'PETALFALL — Free 3D Multiplayer Battle Arena Game',
+      arena: 'PETALFALL Live Arena — Sakura Village & Hospital PVP',
+      about: 'About PETALFALL — Free 3D Browser Multiplayer Battle Arena',
+      character: 'PETALFALL Character Select — Boy & Girl R15 Customization',
+      profile: 'PETALFALL Battle Profile — Stats & Game ID',
+      studio: 'PETALFALL Vault & Outfit Studio',
+      royale: 'PETALFALL Luck Royale',
+      topup: 'PETALFALL Store',
+    };
+    document.title = titles[appMode] ?? titles.lobby;
+  }, [appMode]);
+
   const activeOutfitName =
     allOutfits.find((o) => o.id === activeOutfitId)?.name ?? 'Player 456 Tracksuit';
 
@@ -1101,6 +1116,18 @@ export default function App() {
           onOpenDirectChat={handleOpenDirectChat}
           onOpenSendGift={handleOpenSendGift}
           onToast={economy.showToast}
+        />
+      )}
+
+      {/* SCREEN 1C: ABOUT PETALFALL & GAME GUIDE */}
+      {appMode === 'about' && (
+        <AboutGamePanel
+          onBackToLobby={() => handleNavigate('lobby')}
+          onStartBattle={() => {
+            setArenaMounted(false);
+            setArenaSceneReady(false);
+            setAppMode('arena');
+          }}
         />
       )}
 
