@@ -24,6 +24,7 @@ type DrawerTab = 'friends' | 'add' | 'leaderboard';
 interface LobbyFriendsDrawerProps {
   social: SocialPipelineController;
   isSignedIn: boolean;
+  isAdmin: boolean;
   expanded: boolean;
   onToggleExpanded: () => void;
   onOpenDirectChat: (targetUid: string) => void;
@@ -36,6 +37,7 @@ interface LobbyFriendsDrawerProps {
 export function LobbyFriendsDrawer({
   social,
   isSignedIn,
+  isAdmin,
   expanded,
   onToggleExpanded,
   onOpenDirectChat,
@@ -48,6 +50,8 @@ export function LobbyFriendsDrawer({
   const [friendFilter, setFriendFilter] = useState('');
   const [gameIdInput, setGameIdInput] = useState('');
   const [copiedId, setCopiedId] = useState(false);
+
+  const activeTab: DrawerTab = !isAdmin && tab === 'leaderboard' ? 'friends' : tab;
 
   const filteredFriends = useMemo(() => {
     const q = friendFilter.trim().toLowerCase();
@@ -188,12 +192,12 @@ export function LobbyFriendsDrawer({
       {/* Main Drawer Surface */}
       <div className="flex-1 flex flex-col rounded-[4px] bg-[#0b0f1c]/95 border border-white/18 backdrop-blur-md shadow-[0_14px_40px_rgba(0,0,0,0.72)] overflow-hidden">
         {/* Top Tab Row */}
-        <div className="grid grid-cols-3 bg-[#12172a] border-b border-white/12">
+        <div className={`grid ${isAdmin ? 'grid-cols-3' : 'grid-cols-2'} bg-[#12172a] border-b border-white/12`}>
           <button
             type="button"
             onClick={() => setTab('friends')}
             className={`py-2.5 flex items-center justify-center gap-1.5 text-xs font-display font-bold tracking-wider uppercase border-b-2 transition-colors cursor-pointer ${
-              tab === 'friends'
+              activeTab === 'friends'
                 ? 'bg-slate-100 text-slate-950 border-amber-400'
                 : 'text-slate-300 hover:text-white border-transparent'
             }`}
@@ -207,7 +211,7 @@ export function LobbyFriendsDrawer({
             type="button"
             onClick={() => setTab('add')}
             className={`relative py-2.5 flex items-center justify-center gap-1.5 text-xs font-display font-bold tracking-wider uppercase border-b-2 transition-colors cursor-pointer ${
-              tab === 'add'
+              activeTab === 'add'
                 ? 'bg-slate-100 text-slate-950 border-amber-400'
                 : 'text-slate-300 hover:text-white border-transparent'
             }`}
@@ -221,18 +225,20 @@ export function LobbyFriendsDrawer({
             )}
           </button>
 
-          <button
-            type="button"
-            onClick={() => setTab('leaderboard')}
-            className={`py-2.5 flex items-center justify-center gap-1.5 text-xs font-display font-bold tracking-wider uppercase border-b-2 transition-colors cursor-pointer ${
-              tab === 'leaderboard'
-                ? 'bg-slate-100 text-slate-950 border-amber-400'
-                : 'text-slate-300 hover:text-white border-transparent'
-            }`}
-          >
-            <Trophy className="w-3.5 h-3.5" />
-            <span>Top</span>
-          </button>
+          {isAdmin && (
+            <button
+              type="button"
+              onClick={() => setTab('leaderboard')}
+              className={`py-2.5 flex items-center justify-center gap-1.5 text-xs font-display font-bold tracking-wider uppercase border-b-2 transition-colors cursor-pointer ${
+                activeTab === 'leaderboard'
+                  ? 'bg-slate-100 text-slate-950 border-amber-400'
+                  : 'text-slate-300 hover:text-white border-transparent'
+              }`}
+            >
+              <Trophy className="w-3.5 h-3.5" />
+              <span>Top</span>
+            </button>
+          )}
         </div>
 
         {/* Own Copyable Game ID Bar */}
@@ -268,7 +274,7 @@ export function LobbyFriendsDrawer({
         )}
 
         {/* TAB 1: FRIENDS LIST */}
-        {tab === 'friends' && (
+        {activeTab === 'friends' && (
           <div className="flex-1 flex flex-col min-h-0">
             <div className="p-2.5 border-b border-white/10 flex items-center gap-1.5">
               <div className="relative flex-1">
@@ -387,7 +393,7 @@ export function LobbyFriendsDrawer({
         )}
 
         {/* TAB 2: ADD FRIEND VIA GAME ID & REQUESTS */}
-        {tab === 'add' && (
+        {activeTab === 'add' && (
           <div className="flex-1 overflow-y-auto p-2.5 space-y-3">
             {/* Search by Game ID Form */}
             <form onSubmit={handleSearchSubmit} className="space-y-2 p-2.5 rounded-[4px] bg-[#101627] border border-amber-400/30">
@@ -531,8 +537,8 @@ export function LobbyFriendsDrawer({
           </div>
         )}
 
-        {/* TAB 3: LIVE LEADERBOARD & PLAYER DISCOVERY */}
-        {tab === 'leaderboard' && (
+        {/* TAB 3: LIVE LEADERBOARD & PLAYER DISCOVERY (Admin Only) */}
+        {isAdmin && activeTab === 'leaderboard' && (
           <div className="flex-1 overflow-y-auto p-2 space-y-1.5">
             {social.leaderboard.length === 0 ? (
               <div className="py-10 px-4 text-center text-xs text-slate-400">
@@ -618,18 +624,20 @@ export function LobbyFriendsDrawer({
           </div>
         )}
 
-        {/* Bottom Leaderboard Footer Switcher (matching Free Fire MAX drawer footer) */}
-        <button
-          type="button"
-          onClick={() => setTab(tab === 'leaderboard' ? 'friends' : 'leaderboard')}
-          className="px-3 py-2 bg-slate-100 hover:bg-amber-300 text-slate-950 font-display text-xs font-black tracking-[0.14em] uppercase flex items-center justify-between transition-colors cursor-pointer"
-        >
-          <span className="flex items-center gap-1.5">
-            <Trophy className="w-3.5 h-3.5" />
-            {tab === 'leaderboard' ? 'BACK TO FRIENDS' : 'LEADERBOARD'}
-          </span>
-          <ChevronRight className="w-4 h-4" />
-        </button>
+        {/* Bottom Leaderboard Footer Switcher (Admin Only) */}
+        {isAdmin && (
+          <button
+            type="button"
+            onClick={() => setTab(activeTab === 'leaderboard' ? 'friends' : 'leaderboard')}
+            className="px-3 py-2 bg-slate-100 hover:bg-amber-300 text-slate-950 font-display text-xs font-black tracking-[0.14em] uppercase flex items-center justify-between transition-colors cursor-pointer"
+          >
+            <span className="flex items-center gap-1.5">
+              <Trophy className="w-3.5 h-3.5" />
+              {activeTab === 'leaderboard' ? 'BACK TO FRIENDS' : 'LEADERBOARD'}
+            </span>
+            <ChevronRight className="w-4 h-4" />
+          </button>
+        )}
       </div>
     </aside>
   );

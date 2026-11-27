@@ -69,6 +69,15 @@ export interface SakuraWorld {
     headX: number;
     headZ: number;
   };
+  checkMetroTrainHit: (pos: THREE.Vector3) => {
+    pushX: number;
+    pushY: number;
+    pushZ: number;
+    impactX: number;
+    impactY: number;
+    impactZ: number;
+    speed: number;
+  } | null;
   update: (
     dt: number,
     elapsed: number,
@@ -518,6 +527,76 @@ export function buildSakuraWorld(maxAniso = 4): SakuraWorld {
     const p = TK.getPointAt(i / 360);
     if (p.y > -0.5) trackPts.push({ x: p.x, z: p.z });
   }
+
+  // Spatial-hashed walkable track deck segments so players can run along the entire Metro patri
+  interface TrackSeg {
+    ax: number;
+    ay: number;
+    az: number;
+    dx: number;
+    dy: number;
+    dz: number;
+    lenSq: number;
+  }
+  const TRACK_CELL = 16;
+  const TRACK_HALF_WIDTH = 2.45; // 2.1m deck half-width + seamless bridge over 0.3m platform gap
+  const TRACK_HALF_WIDTH_SQ = TRACK_HALF_WIDTH * TRACK_HALF_WIDTH;
+  const trackSegs: TrackSeg[] = [];
+  const trackGrid = new Map<string, number[]>();
+  {
+    const segCount = Math.max(420, Math.round(TKLEN / 2.4));
+    for (let i = 0; i < segCount; i++) {
+      const a = TK.getPointAt(i / segCount);
+      const b = TK.getPointAt(((i + 1) % segCount) / segCount);
+      const dx = b.x - a.x;
+      const dy = b.y - a.y;
+      const dz = b.z - a.z;
+      const lenSq = dx * dx + dz * dz;
+      const idx = trackSegs.length;
+      trackSegs.push({ ax: a.x, ay: a.y, az: a.z, dx, dy, dz, lenSq: Math.max(1e-5, lenSq) });
+      const pad = TRACK_HALF_WIDTH + 0.5;
+      const cMinX = Math.floor((Math.min(a.x, b.x) - pad) / TRACK_CELL);
+      const cMaxX = Math.floor((Math.max(a.x, b.x) + pad) / TRACK_CELL);
+      const cMinZ = Math.floor((Math.min(a.z, b.z) - pad) / TRACK_CELL);
+      const cMaxZ = Math.floor((Math.max(a.z, b.z) + pad) / TRACK_CELL);
+      for (let cx = cMinX; cx <= cMaxX; cx++) {
+        for (let cz = cMinZ; cz <= cMaxZ; cz++) {
+          const key = `${cx},${cz}`;
+          let bucket = trackGrid.get(key);
+          if (!bucket) {
+            bucket = [];
+            trackGrid.set(key, bucket);
+          }
+          bucket.push(idx);
+        }
+      }
+    }
+  }
+
+  const metroTrackHeightAt = (x: number, z: number, currentY: number): number | null => {
+    const cx = Math.floor(x / TRACK_CELL);
+    const cz = Math.floor(z / TRACK_CELL);
+    const bucket = trackGrid.get(`${cx},${cz}`);
+    if (!bucket) return null;
+    let bestY: number | null = null;
+    let bestDistSq = TRACK_HALF_WIDTH_SQ + 1;
+    for (let i = 0; i < bucket.length; i++) {
+      const s = trackSegs[bucket[i]];
+      const t = clamp(((x - s.ax) * s.dx + (z - s.az) * s.dz) / s.lenSq, 0, 1);
+      const px = s.ax + s.dx * t;
+      const pz = s.az + s.dz * t;
+      const dSq = (x - px) * (x - px) + (z - pz) * (z - pz);
+      if (dSq > TRACK_HALF_WIDTH_SQ) continue;
+      const ty = s.ay + s.dy * t + 0.08;
+      // Only snap when player is near track elevation (ignore ground players passing underneath viaduct)
+      if (ty - currentY > 2.4 || currentY - ty > 4.5) continue;
+      if (dSq < bestDistSq) {
+        bestDistSq = dSq;
+        bestY = ty;
+      }
+    }
+    return bestY;
+  };
 
   const ST: SakuraStationInfo[] = [
     { n: '桜駅 SAKURA', x: 0, z: 62, y: Y, ax: 'x', skip: 1, id: 'sakura', u: 0 },
@@ -3220,9 +3299,19 @@ export function buildSakuraWorld(maxAniso = 4): SakuraWorld {
 
   const getGroundHeightAt = (x: number, z: number, currentY = 0): number => {
     if (inRect(x, z, UGSTAIR) && (currentY < -0.5 || x >= UGHOLE.x0)) return stairY(x);
-    if (currentY < -0.5 && inRect(x, z, UGPLAT)) return UGSTAIR.yb;
+    const th = metroTrackHeightAt(x, z, currentY);
+    if (currentY < -0.5 && inRect(x, z, UGPLAT)) {
+      if (th !== null && Math.abs(th - currentY) < Math.abs(UGSTAIR.yb - currentY) - 0.3) return th;
+      return UGSTAIR.yb;
+    }
     const sh = surfAt(x, z, currentY);
-    return sh !== null ? sh : groundAt(x, z);
+    if (sh !== null && th !== null) {
+      if (sh > th && sh - currentY <= 1.2) return sh;
+      return Math.abs(sh - currentY) <= Math.abs(th - currentY) ? sh : th;
+    }
+    if (sh !== null) return sh;
+    if (th !== null) return th;
+    return groundAt(x, z);
   };
 
   const resolveHorizontalCollision = (
@@ -3234,9 +3323,11 @@ export function buildSakuraWorld(maxAniso = 4): SakuraWorld {
     pos.x = clamp(pos.x, -438, 294);
     pos.z = clamp(pos.z, -284, 785);
 
-    // Underground clamping
+    const onMetroTrack = metroTrackHeightAt(pos.x, pos.z, pos.y) !== null;
+
+    // Underground clamping (allow running smoothly along the underground Metro track tunnel!)
     if (pos.y < -0.5) {
-      if (!ugWalk(pos.x, pos.z)) {
+      if (!ugWalk(pos.x, pos.z) && !onMetroTrack) {
         pos.x = clamp(pos.x, UGPLAT.x0 + radius, UGSTAIR.x1 - radius);
         if (pos.x > UGPLAT.x1) {
           pos.z = clamp(pos.z, UGSTAIR.z0 + radius, UGSTAIR.z1 - radius);
@@ -3246,6 +3337,9 @@ export function buildSakuraWorld(maxAniso = 4): SakuraWorld {
       }
       return;
     }
+
+    // While running on top of the Metro track deck, skip under-viaduct pillars and tunnel portal walls
+    if (onMetroTrack) return;
 
     // River & Lake water barriers (when near ground level)
     if (pos.y < 2.2) {
@@ -3552,6 +3646,65 @@ export function buildSakuraWorld(maxAniso = 4): SakuraWorld {
     };
   };
 
+  // Detect moving Metro train hitting a player standing/running on the tracks & launch them off the patri
+  const checkMetroTrainHit = (pos: THREE.Vector3) => {
+    if (metro.speed < 1.2) return null;
+    for (let i = 0; i < metro.cars.length; i++) {
+      const car = metro.cars[i];
+      // Vertical overlap with train body (car.position.y is trackY - 0.5, roof is ~+4.1)
+      if (pos.y < car.position.y - 0.5 || pos.y > car.position.y + 3.9) continue;
+      const dx = pos.x - car.position.x;
+      const dz = pos.z - car.position.z;
+      if (dx * dx + dz * dz > 7.4 * 7.4) continue;
+
+      const ry = car.rotation.y;
+      const cosR = Math.cos(ry);
+      const sinR = Math.sin(ry);
+      // Local forward (+Z) and right (+X) in world XZ
+      const localX = dx * cosR - dz * sinR;
+      const localZ = dx * sinR + dz * cosR;
+      if (Math.abs(localZ) < 6.25 && Math.abs(localX) < 2.05) {
+        const rightX = cosR;
+        const rightZ = -sinR;
+        const fwdX = sinR;
+        const fwdZ = cosR;
+
+        // Prefer knocking player off the open drop side (not back onto a station platform)
+        let sideSign = localX >= 0 ? 1 : -1;
+        const plusClear = surfAt(car.position.x + rightX * 3.8, car.position.z + rightZ * 3.8, pos.y) === null;
+        const minusClear = surfAt(car.position.x - rightX * 3.8, car.position.z - rightZ * 3.8, pos.y) === null;
+        if (sideSign > 0 && !plusClear && minusClear) sideSign = -1;
+        else if (sideSign < 0 && !minusClear && plusClear) sideSign = 1;
+
+        const impactX = pos.x;
+        const impactY = pos.y + 1.0;
+        const impactZ = pos.z;
+
+        // Immediately clear player outside the 2.45m track deck edge so they drop off the elevated patri
+        const targetLocalX = sideSign * 2.9;
+        const shift = targetLocalX - localX;
+        pos.x += rightX * shift;
+        pos.z += rightZ * shift;
+        pos.y += 0.35;
+
+        const sideSpeed = 14.5 + metro.speed * 0.45;
+        const fwdSpeed = metro.speed * 0.55;
+        const upSpeed = 7.6 + metro.speed * 0.22;
+
+        return {
+          pushX: rightX * sideSign * sideSpeed + fwdX * fwdSpeed,
+          pushY: upSpeed,
+          pushZ: rightZ * sideSign * sideSpeed + fwdZ * fwdSpeed,
+          impactX,
+          impactY,
+          impactZ,
+          speed: metro.speed,
+        };
+      }
+    }
+    return null;
+  };
+
   // ---------- Static Minimap Base Canvas (covers full Sakura Village + Hospital PVP Zone) ----------
   const MAP_W = 240;
   const MAP_H = 340;
@@ -3835,6 +3988,7 @@ export function buildSakuraWorld(maxAniso = 4): SakuraWorld {
     getMetroCarTransform,
     getMetroExitTransform,
     getMetroState,
+    checkMetroTrainHit,
     update,
     drawMinimap,
     dispose: () => {

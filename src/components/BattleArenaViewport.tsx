@@ -458,6 +458,8 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
     let metroLocalX = 0;
     let metroLocalZ = 0;
     let metroPrompt: string | null = null;
+    let metroKnockCooldown = 0;
+    let metroTumbleTimer = 0;
 
     // Weapons (active ONLY inside Sakura General Hospital PVP Zone)
     let activeWeapon: ArenaWeaponId = 'surgeGun';
@@ -846,6 +848,8 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
         isSeatedInMetro = false;
         metroLocalX = 0;
         metroLocalZ = 0;
+        metroKnockCooldown = 0;
+        metroTumbleTimer = 0;
         showcaseEmote = null;
         disarmForSafeZone();
         world.setMetroCarInterior(nearCar, true);
@@ -918,6 +922,8 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
       isSliding = false;
       slideElapsed = 0;
       slideBlend = 0;
+      metroKnockCooldown = 0;
+      metroTumbleTimer = 0;
       isReloading = false;
       reloadElapsed = 0;
       isAimToggled = false;
@@ -950,6 +956,8 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
       playerRig.root.rotation.x = 0;
       hp = maxHp;
       stamina = 100;
+      metroKnockCooldown = 0;
+      metroTumbleTimer = 0;
       showcaseEmote = null;
       ammoByWeapon.surgeGun = ARENA_WEAPONS.surgeGun.magSize;
       ammoByWeapon.surgeBlaster = ARENA_WEAPONS.surgeBlaster.magSize;
@@ -981,6 +989,8 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
       isSliding = false;
       slideElapsed = 0;
       slideBlend = 0;
+      metroKnockCooldown = 0;
+      metroTumbleTimer = 0;
       hp = maxHp;
       ammoByWeapon.surgeGun = ARENA_WEAPONS.surgeGun.magSize;
       ammoByWeapon.surgeBlaster = ARENA_WEAPONS.surgeBlaster.magSize;
@@ -1960,6 +1970,8 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
       abilityBurstTimer = Math.max(0, abilityBurstTimer - dt);
       combatReadyTimer = Math.max(0, combatReadyTimer - dt);
       damageFlash = Math.max(0, damageFlash - dt * 2.4);
+      metroKnockCooldown = Math.max(0, metroKnockCooldown - dt);
+      metroTumbleTimer = Math.max(0, metroTumbleTimer - dt);
       timeSinceDamaged += dt;
 
       if (hitMarkerTimer > 0) {
@@ -2131,7 +2143,7 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
             : isShiftHeld
               ? 15.5
               : 8.5;
-          const accel = isAirborne ? 6.0 : 15.0;
+          const accel = isAirborne ? (metroTumbleTimer > 0 ? 1.2 : 6.0) : 15.0;
           playerVel.x = THREE.MathUtils.damp(playerVel.x, _moveWish.x * moveSpeed, accel, dt);
           playerVel.z = THREE.MathUtils.damp(playerVel.z, _moveWish.z * moveSpeed, accel, dt);
         }
@@ -2148,11 +2160,34 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
         playerPos.z += playerVel.z * dt;
         playerPos.y += playerVel.y * dt;
 
+        // Check moving Metro train collision — knocks player off the patri down to the ground!
+        if (metroKnockCooldown <= 0) {
+          const trainHit = world.checkMetroTrainHit(playerPos);
+          if (trainHit) {
+            playerVel.set(trainHit.pushX, trainHit.pushY, trainHit.pushZ);
+            isAirborne = true;
+            isSliding = false;
+            slideElapsed = 0;
+            slideBlend = 0;
+            showcaseEmote = null;
+            metroKnockCooldown = 1.0;
+            metroTumbleTimer = 1.3;
+            damageFlash = Math.min(1, damageFlash + 0.85);
+            _sparkPos.set(trainHit.impactX, trainHit.impactY, trainHit.impactZ);
+            vfx.spawnSparks(_sparkPos, 18, 'gold', 11);
+            vfx.spawnShockwave(_sparkPos, 0xff5c93, 3.6, 0.36);
+            audio.playJump(true);
+            audio.playHitMarker('body');
+            showZoneToast('🚆 Metro train se takkar! Patri se niche gir gaye!', 2.6);
+          }
+        }
+
         world.resolveHorizontalCollision(playerPos, 0.48, isSliding ? 1.0 : 1.88);
         const groundY = world.getGroundHeightAt(playerPos.x, playerPos.z, playerPos.y);
         if (playerPos.y <= groundY) {
           playerPos.y = groundY;
           playerVel.y = 0;
+          metroTumbleTimer = 0;
           if (isAirborne) {
             isAirborne = false;
             hudDirty = true;

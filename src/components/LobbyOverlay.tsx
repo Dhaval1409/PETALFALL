@@ -347,6 +347,7 @@ export function LobbyOverlay({
       <LobbyFriendsDrawer
         social={social}
         isSignedIn={isSignedIn}
+        isAdmin={isAdmin}
         expanded={friendsDrawerOpen}
         onToggleExpanded={onToggleFriendsDrawer}
         onOpenDirectChat={onOpenDirectChat}
