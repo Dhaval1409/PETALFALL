@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type MutableRefObject } from 'react';
 import type { User } from 'firebase/auth';
 import {
   collection,
@@ -17,19 +17,11 @@ import type { ArenaWeaponId } from '../types/arena';
 import type { AnimationName, BodyType, FaceExpression, HairStyle } from '../types/rig';
 
 export const MAX_AREA_PLAYERS = 15;
+const MAX_DYNAMIC_ROOMS = 200; // Scales seamlessly up to 3,000+ concurrent players (15 per server)
+const ROOM_SCAN_BATCH_SIZE = 4;
 const STALE_PLAYER_MS = 45_000;
 const HEARTBEAT_INTERVAL_MS = 12_000;
-const MIN_SYNC_INTERVAL_MS = 140;
-const AREA_ROOM_IDS = [
-  'area_1',
-  'area_2',
-  'area_3',
-  'area_4',
-  'area_5',
-  'area_6',
-  'area_7',
-  'area_8',
-];
+const OVERFLOW_MIGRATION_COOLDOWN_MS = 8_000;
 
 export type RemoteAnimState = 'idle' | 'walk' | 'run' | 'jump';
 
@@ -107,7 +99,8 @@ interface UseAreaMultiplayerArgs {
 export interface AreaMultiplayerState {
   roomId: string;
   roomLabel: string;
-  remotePlayers: RemoteArenaPlayer[];
+  /** Mutable ref updated directly from Firestore snapshots with zero React re-renders */
+  remotePlayersRef: MutableRefObject<RemoteArenaPlayer[]>;
   playerCount: number;
   maxPlayers: number;
   publishLocalPose: (pose: LocalArenaPose) => void;
@@ -122,6 +115,11 @@ function clampNum(v: number, min: number, max: number): number {
 function formatRoomLabel(roomId: string): string {
   const num = roomId.replace(/[^0-9]/g, '');
   return num ? `Area ${num}` : 'Area 1';
+}
+
+function parseRoomIndex(roomId: string): number {
+  const n = Number(roomId.replace(/[^0-9]/g, ''));
+  return Number.isFinite(n) && n >= 1 ? n : 1;
 }
 
 function sanitizeWeaponId(raw: unknown): ArenaWeaponId {
@@ -143,11 +141,15 @@ export function useAreaMultiplayer({
   onIncomingPvpHit,
 }: UseAreaMultiplayerArgs): AreaMultiplayerState {
   const [roomId, setRoomId] = useState<string>('area_1');
-  const [remotePlayers, setRemotePlayers] = useState<RemoteArenaPlayer[]>([]);
   const [playerCount, setPlayerCount] = useState<number>(1);
+
+  // Kept in a ref so 60–120fps WebGL loop reads remote player transforms with ZERO React re-renders
+  const remotePlayersRef = useRef<RemoteArenaPlayer[]>([]);
+  const playerCountRef = useRef<number>(1);
 
   const activeRoomRef = useRef<string | null>(null);
   const lastWriteTimeRef = useRef<number>(0);
+  const lastMigrationMsRef = useRef<number>(0);
   const processedHitIdsRef = useRef<Set<string>>(new Set());
   const onIncomingHitRef = useRef(onIncomingPvpHit);
   onIncomingHitRef.current = onIncomingPvpHit;
@@ -227,19 +229,31 @@ export function useAreaMultiplayer({
   useEffect(() => {
     if (!enabled || !user || !user.emailVerified) {
       activeRoomRef.current = null;
-      setRemotePlayers([]);
+      remotePlayersRef.current = [];
+      playerCountRef.current = 1;
       setPlayerCount(1);
       return;
     }
 
     const uid = user.uid;
-    const joinedAtMs = Date.now();
     processedHitIdsRef.current.clear();
     let cancelled = false;
     let unsubPlayers: (() => void) | null = null;
     let unsubHits: (() => void) | null = null;
     let heartbeatTimer: number | null = null;
     let joinedRoomId: string | null = null;
+    let migrating = false;
+
+    const detachSubscriptions = () => {
+      if (heartbeatTimer !== null) {
+        window.clearInterval(heartbeatTimer);
+        heartbeatTimer = null;
+      }
+      unsubPlayers?.();
+      unsubPlayers = null;
+      unsubHits?.();
+      unsubHits = null;
+    };
 
     const cleanupPresence = () => {
       if (joinedRoomId) {
@@ -256,37 +270,66 @@ export function useAreaMultiplayer({
     window.addEventListener('pagehide', onPageHide);
     window.addEventListener('beforeunload', onPageHide);
 
-    const joinAvailableRoom = async () => {
-      let chosenRoom = AREA_ROOM_IDS[0];
+    /**
+     * Finds the lowest-numbered area server (area_1, area_2, ..., area_200)
+     * that currently has fewer than MAX_AREA_PLAYERS (15) active players.
+     * Scans 4 rooms in parallel per batch and reads extra docs so stale sessions
+     * never hide active players or overfill a room.
+     */
+    const findOpenRoom = async (startIndex: number): Promise<string> => {
       const nowMs = Date.now();
+      const firstIdx = Math.max(1, startIndex);
 
-      for (const candidate of AREA_ROOM_IDS) {
-        try {
-          const snap = await getDocs(
-            query(
-              collection(db, 'areaRooms', candidate, 'players'),
-              where('roomId', '==', candidate),
-              limit(MAX_AREA_PLAYERS),
-            ),
-          );
-          if (cancelled) return;
-          const activeOthers = snap.docs.filter((d) => {
-            if (d.id === uid) return false;
-            const data = d.data();
-            const ts = typeof data.updatedAtMs === 'number' ? data.updatedAtMs : 0;
-            return nowMs - ts < STALE_PLAYER_MS;
-          });
-          if (activeOthers.length < MAX_AREA_PLAYERS) {
-            chosenRoom = candidate;
-            break;
-          }
-        } catch {
-          chosenRoom = candidate;
-          break;
+      for (let base = firstIdx; base <= MAX_DYNAMIC_ROOMS; base += ROOM_SCAN_BATCH_SIZE) {
+        const batchIds: string[] = [];
+        for (let offset = 0; offset < ROOM_SCAN_BATCH_SIZE && base + offset <= MAX_DYNAMIC_ROOMS; offset++) {
+          batchIds.push(`area_${base + offset}`);
         }
+
+        const counts = await Promise.all(
+          batchIds.map(async (candidate) => {
+            try {
+              const snap = await getDocs(
+                query(
+                  collection(db, 'areaRooms', candidate, 'players'),
+                  where('roomId', '==', candidate),
+                  limit(MAX_AREA_PLAYERS + 15),
+                ),
+              );
+              let activeOthers = 0;
+              for (const d of snap.docs) {
+                if (d.id === uid) continue;
+                const data = d.data();
+                const ts = typeof data.updatedAtMs === 'number' ? data.updatedAtMs : 0;
+                if (nowMs - ts < STALE_PLAYER_MS) {
+                  activeOthers += 1;
+                }
+              }
+              return { candidate, activeOthers };
+            } catch {
+              return { candidate, activeOthers: 0 };
+            }
+          }),
+        );
+
+        if (cancelled) return batchIds[0];
+        const open = counts.find((c) => c.activeOthers < MAX_AREA_PLAYERS);
+        if (open) return open.candidate;
       }
 
+      // Extreme fallback beyond 200 full servers: overflow into a fresh room ID
+      return `area_${MAX_DYNAMIC_ROOMS + 1}`;
+    };
+
+    const joinAvailableRoom = async (startRoomIndex = 1) => {
+      detachSubscriptions();
+      cleanupPresence();
+      remotePlayersRef.current = [];
+
+      const joinedAtMs = Date.now();
+      const chosenRoom = await findOpenRoom(startRoomIndex);
       if (cancelled) return;
+
       joinedRoomId = chosenRoom;
       activeRoomRef.current = chosenRoom;
       setRoomId(chosenRoom);
@@ -297,29 +340,30 @@ export function useAreaMultiplayer({
         return;
       }
 
-      // 1. Subscribe to live players inside this area room (max 15)
+      // 1. Subscribe to live players inside this area server (read extra buffer to filter stale docs safely)
       const roomQuery = query(
         collection(db, 'areaRooms', chosenRoom, 'players'),
         where('roomId', '==', chosenRoom),
-        limit(MAX_AREA_PLAYERS),
+        limit(MAX_AREA_PLAYERS + 10),
       );
 
       unsubPlayers = onSnapshot(
         roomQuery,
         (snap) => {
           const cutoff = Date.now() - STALE_PLAYER_MS;
+          const activeUids: string[] = [];
           const remotes: RemoteArenaPlayer[] = [];
-          let activeTotal = 0;
 
           for (const d of snap.docs) {
             const data = d.data();
             const updatedAtMs = typeof data.updatedAtMs === 'number' ? data.updatedAtMs : Date.now();
             if (d.id === uid) {
-              activeTotal += 1;
+              activeUids.push(uid);
               continue;
             }
             if (updatedAtMs < cutoff) continue;
-            activeTotal += 1;
+            activeUids.push(d.id);
+
             const animVal = String(data.anim || 'idle');
             const anim: RemoteAnimState =
               animVal === 'walk' || animVal === 'run' || animVal === 'jump' ? animVal : 'idle';
@@ -352,8 +396,34 @@ export function useAreaMultiplayer({
             });
           }
 
-          setRemotePlayers(remotes);
-          setPlayerCount(Math.max(1, Math.min(MAX_AREA_PLAYERS, activeTotal || 1)));
+          // Simultaneous-join overflow protection: if >15 active players landed in the same server,
+          // deterministically migrate the overflow player(s) to the next area server automatically.
+          if (activeUids.length > MAX_AREA_PLAYERS && !migrating) {
+            const now = Date.now();
+            if (now - lastMigrationMsRef.current > OVERFLOW_MIGRATION_COOLDOWN_MS) {
+              activeUids.sort();
+              const mySlot = activeUids.indexOf(uid);
+              if (mySlot >= MAX_AREA_PLAYERS) {
+                migrating = true;
+                lastMigrationMsRef.current = now;
+                const nextIdx = parseRoomIndex(chosenRoom) + 1;
+                void joinAvailableRoom(nextIdx).finally(() => {
+                  migrating = false;
+                });
+                return;
+              }
+            }
+          }
+
+          // Strictly cap rendered remotes at MAX_AREA_PLAYERS - 1 (14) and update ref directly (0 React re-renders!)
+          remotePlayersRef.current =
+            remotes.length > MAX_AREA_PLAYERS - 1
+              ? remotes.slice(0, MAX_AREA_PLAYERS - 1)
+              : remotes;
+
+          const nextCount = Math.max(1, Math.min(MAX_AREA_PLAYERS, activeUids.length || 1));
+          playerCountRef.current = nextCount;
+          setPlayerCount((prev) => (prev === nextCount ? prev : nextCount));
         },
         (err) => {
           handleFirestoreError(err, OperationType.LIST, `areaRooms/${chosenRoom}/players`);
@@ -416,16 +486,15 @@ export function useAreaMultiplayer({
       }, HEARTBEAT_INTERVAL_MS);
     };
 
-    void joinAvailableRoom();
+    void joinAvailableRoom(1);
 
     return () => {
       cancelled = true;
       window.removeEventListener('pagehide', onPageHide);
       window.removeEventListener('beforeunload', onPageHide);
-      if (heartbeatTimer !== null) window.clearInterval(heartbeatTimer);
-      unsubPlayers?.();
-      unsubHits?.();
+      detachSubscriptions();
       cleanupPresence();
+      remotePlayersRef.current = [];
     };
   }, [enabled, user, writePresenceDoc]);
 
@@ -442,9 +511,9 @@ export function useAreaMultiplayer({
         (pose.hp <= 0 && prev.hp > 0);
 
       const moved =
-        Math.hypot(pose.x - prev.x, pose.z - prev.z) > 0.12 ||
-        Math.abs(pose.y - prev.y) > 0.12 ||
-        Math.abs(pose.yaw - prev.yaw) > 0.08 ||
+        Math.hypot(pose.x - prev.x, pose.z - prev.z) > 0.14 ||
+        Math.abs(pose.y - prev.y) > 0.14 ||
+        Math.abs(pose.yaw - prev.yaw) > 0.09 ||
         pose.anim !== prev.anim;
 
       lastPoseRef.current = pose;
@@ -452,8 +521,12 @@ export function useAreaMultiplayer({
       const targetRoom = activeRoomRef.current;
       if (!targetRoom || !user || (!moved && !combatStateChanged)) return;
 
+      // Adaptive movement sync cadence based on room player density (combat actions always stay snappy at 45ms)
+      const count = playerCountRef.current;
+      const adaptiveMoveInterval = count >= 10 ? 225 : count >= 5 ? 170 : 125;
+
       const now = Date.now();
-      const minGap = combatStateChanged ? 45 : MIN_SYNC_INTERVAL_MS;
+      const minGap = combatStateChanged ? 45 : adaptiveMoveInterval;
       if (now - lastWriteTimeRef.current < minGap) return;
       lastWriteTimeRef.current = now;
 
@@ -496,7 +569,7 @@ export function useAreaMultiplayer({
   return {
     roomId,
     roomLabel: formatRoomLabel(roomId),
-    remotePlayers,
+    remotePlayersRef,
     playerCount,
     maxPlayers: MAX_AREA_PLAYERS,
     publishLocalPose,

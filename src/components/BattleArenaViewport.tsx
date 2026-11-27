@@ -50,7 +50,7 @@ export interface BattleArenaViewportProps {
   hairPhysics: boolean;
   audioMuted: boolean;
   graphics: GraphicsSettings;
-  remotePlayers: RemoteArenaPlayer[];
+  remotePlayersRef: MutableRefObject<RemoteArenaPlayer[]>;
   onSyncLocalPose?: (pose: LocalArenaPose) => void;
   onSendPvpHit?: (hit: OutgoingPvpHit) => void;
   incomingHitQueueRef?: MutableRefObject<IncomingPvpHit[]>;
@@ -76,16 +76,21 @@ const HOSPITAL_RESPAWN_SPOTS: Array<{ name: string; x: number; y: number; z: num
   { name: 'Rooftop Helipad Wing', x: -68, y: 17, z: 456, yaw: Math.PI * 0.5 },
 ];
 
-function createPlayerNameplateSprite(
+interface ReusableNameplate {
+  sprite: THREE.Sprite;
+  canvas: HTMLCanvasElement;
+  ctx: CanvasRenderingContext2D | null;
+  texture: THREE.CanvasTexture;
+}
+
+function drawPlayerNameplate(
+  plate: ReusableNameplate,
   name: string,
   isAdmin: boolean,
   inPvpZone: boolean,
   hp: number,
-): THREE.Sprite {
-  const canvas = document.createElement('canvas');
-  canvas.width = 512;
-  canvas.height = inPvpZone ? 128 : 96;
-  const ctx = canvas.getContext('2d');
+): void {
+  const { canvas, ctx, texture, sprite } = plate;
   if (ctx) {
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     const label = (isAdmin ? `★ ${name}` : name).slice(0, 24);
@@ -133,19 +138,42 @@ function createPlayerNameplateSprite(
       }
     }
   }
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.needsUpdate = true;
+  texture.needsUpdate = true;
+  sprite.scale.set(2.35, 0.58, 1);
+}
+
+function createPlayerNameplate(
+  name: string,
+  isAdmin: boolean,
+  inPvpZone: boolean,
+  hp: number,
+): ReusableNameplate {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 128;
+  const ctx = canvas.getContext('2d');
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
   const mat = new THREE.SpriteMaterial({
-    map: tex,
+    map: texture,
     transparent: true,
     depthTest: true,
     depthWrite: false,
   });
   const sprite = new THREE.Sprite(mat);
-  sprite.scale.set(2.35, inPvpZone ? 0.58 : 0.44, 1);
   sprite.position.set(0, 2.52, 0);
-  return sprite;
+  const plate: ReusableNameplate = { sprite, canvas, ctx, texture };
+  drawPlayerNameplate(plate, name, isAdmin, inPvpZone, hp);
+  return plate;
+}
+
+function disableShadowsOnSubtree(obj: THREE.Object3D): void {
+  obj.traverse((child) => {
+    if ((child as THREE.Mesh).isMesh) {
+      child.castShadow = false;
+      child.receiveShadow = false;
+    }
+  });
 }
 
 const SHOWCASE_EMOTE_CYCLE: AnimationName[] = ['fly', 'backflip', 'siuuu', 'griddy', 'dance', 'wave'];
@@ -476,8 +504,8 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
       displayName: string;
       root: THREE.Group;
       rig: RobloxCharacterRig;
-      weapons: Record<ArenaWeaponId, ArenaWeaponModelHandle>;
-      nameSprite: THREE.Sprite;
+      weapons: Record<ArenaWeaponId, ArenaWeaponModelHandle> | null;
+      nameplate: ReusableNameplate;
       lookSig: string;
       nameSig: string;
       targetPos: THREE.Vector3;
@@ -501,18 +529,46 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
     const remotePlayersGroup = new THREE.Group();
     scene.add(remotePlayersGroup);
     const remoteVisuals = new Map<string, RemotePlayerVisual>();
+    const activeRemoteIds = new Set<string>();
+    let remoteFrameCounter = 0;
+
+    const ensureRemoteWeapons = (vis: RemotePlayerVisual): Record<ArenaWeaponId, ArenaWeaponModelHandle> => {
+      if (vis.weapons) return vis.weapons;
+      const remoteWeapons: Record<ArenaWeaponId, ArenaWeaponModelHandle> = {
+        surgeGun: createArenaWeaponModel('surgeGun'),
+        surgeBlaster: createArenaWeaponModel('surgeBlaster'),
+        scissors: createArenaWeaponModel('scissors'),
+      };
+      disableShadowsOnSubtree(remoteWeapons.surgeGun.group);
+      disableShadowsOnSubtree(remoteWeapons.surgeBlaster.group);
+      disableShadowsOnSubtree(remoteWeapons.scissors.group);
+      remoteWeapons.surgeGun.group.visible = false;
+      remoteWeapons.surgeBlaster.group.visible = false;
+      remoteWeapons.scissors.group.visible = false;
+      vis.rig
+        .getHandMount('right')
+        .add(
+          remoteWeapons.surgeGun.group,
+          remoteWeapons.surgeBlaster.group,
+          remoteWeapons.scissors.group,
+        );
+      vis.weapons = remoteWeapons;
+      return remoteWeapons;
+    };
 
     const disposeRemoteVisual = (vis: RemotePlayerVisual) => {
       remotePlayersGroup.remove(vis.root);
-      vis.weapons.surgeGun.group.parent?.remove(vis.weapons.surgeGun.group);
-      vis.weapons.surgeBlaster.group.parent?.remove(vis.weapons.surgeBlaster.group);
-      vis.weapons.scissors.group.parent?.remove(vis.weapons.scissors.group);
-      vis.weapons.surgeGun.dispose();
-      vis.weapons.surgeBlaster.dispose();
-      vis.weapons.scissors.dispose();
+      if (vis.weapons) {
+        vis.weapons.surgeGun.group.parent?.remove(vis.weapons.surgeGun.group);
+        vis.weapons.surgeBlaster.group.parent?.remove(vis.weapons.surgeBlaster.group);
+        vis.weapons.scissors.group.parent?.remove(vis.weapons.scissors.group);
+        vis.weapons.surgeGun.dispose();
+        vis.weapons.surgeBlaster.dispose();
+        vis.weapons.scissors.dispose();
+      }
       vis.rig.dispose();
-      const mat = vis.nameSprite.material as THREE.SpriteMaterial;
-      mat.map?.dispose();
+      const mat = vis.nameplate.sprite.material as THREE.SpriteMaterial;
+      vis.nameplate.texture.dispose();
       mat.dispose();
     };
 
@@ -2443,9 +2499,15 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
       }
 
       // 8B. Sync & smoothly animate real-time remote players (up to 15 players per area)
-      const latestRemotes = propsRef.current.remotePlayers;
-      const activeRemoteIds = new Set<string>();
-      const lerpAlpha = Math.min(1, dt * 11);
+      // Uses zero-re-render ref, distance culling/LOD, zero-GC nameplates & no remote shadows for smooth PvP FPS.
+      const latestRemotes = propsRef.current.remotePlayersRef.current;
+      activeRemoteIds.clear();
+      remoteFrameCounter += 1;
+      const lerpAlpha = 1 - Math.exp(-12 * dt);
+      const CULL_DIST_SQ = 165 * 165;
+      const NAMEPLATE_DIST_SQ = 75 * 75;
+      const FULL_IK_DIST_SQ = 45 * 45;
+      const HALF_RATE_DIST_SQ = 55 * 55;
 
       for (let i = 0; i < latestRemotes.length; i++) {
         const rp = latestRemotes[i];
@@ -2482,31 +2544,15 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
             },
             maxAniso,
           );
+          disableShadowsOnSubtree(rig.root);
 
-          // Mount all 3 TPP Arena Weapons onto remote player's right hand (shown when inside Hospital PVP)
-          const remoteWeapons: Record<ArenaWeaponId, ArenaWeaponModelHandle> = {
-            surgeGun: createArenaWeaponModel('surgeGun'),
-            surgeBlaster: createArenaWeaponModel('surgeBlaster'),
-            scissors: createArenaWeaponModel('scissors'),
-          };
-          remoteWeapons.surgeGun.group.visible = false;
-          remoteWeapons.surgeBlaster.group.visible = false;
-          remoteWeapons.scissors.group.visible = false;
-          rig
-            .getHandMount('right')
-            .add(
-              remoteWeapons.surgeGun.group,
-              remoteWeapons.surgeBlaster.group,
-              remoteWeapons.scissors.group,
-            );
-
-          const nameSprite = createPlayerNameplateSprite(
+          const nameplate = createPlayerNameplate(
             rp.displayName,
             rp.isAdmin,
             rp.inPvpZone,
             rp.hp,
           );
-          root.add(nameSprite);
+          root.add(nameplate.sprite);
           remotePlayersGroup.add(root);
 
           vis = {
@@ -2514,8 +2560,8 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
             displayName: rp.displayName,
             root,
             rig,
-            weapons: remoteWeapons,
-            nameSprite,
+            weapons: null,
+            nameplate,
             lookSig,
             nameSig,
             targetPos: new THREE.Vector3(rp.x, rp.y, rp.z),
@@ -2535,6 +2581,9 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
             killCreditCooldownMs: 0,
             animPhase: Math.random() * 6,
           };
+          if (rp.inPvpZone) {
+            ensureRemoteWeapons(vis);
+          }
           remoteVisuals.set(rp.uid, vis);
         } else {
           const wasDead = vis.isDead;
@@ -2558,35 +2607,6 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
             vis.localPredictedHp = rp.hp;
           }
 
-          // Trigger visible muzzle flash, recoil & cyan laser tracer when remote player fires in PVP
-          if (rp.lastShotMs > vis.lastShotMs) {
-            vis.lastShotMs = rp.lastShotMs;
-            if (rp.inPvpZone && !rp.isDead) {
-              vis.recoil = 1.0;
-              vis.flash = 1.0;
-              if (rp.weapon === 'scissors') {
-                vis.meleeSwing = 1.0;
-              } else {
-                const isSniper = rp.weapon === 'surgeBlaster';
-                vis.weapons[rp.weapon].muzzleAnchor.getWorldPosition(_remoteMuzzle);
-                const fx = -Math.sin(vis.root.rotation.y);
-                const fz = -Math.cos(vis.root.rotation.y);
-                _remoteBeamEnd.set(
-                  _remoteMuzzle.x + fx * (isSniper ? 42 : 26),
-                  _remoteMuzzle.y,
-                  _remoteMuzzle.z + fz * (isSniper ? 42 : 26),
-                );
-                vfx.spawnBeam(
-                  _remoteMuzzle,
-                  _remoteBeamEnd,
-                  0x38bdf8,
-                  isSniper ? 0.055 : 0.024,
-                  isSniper ? 0.24 : 0.1,
-                );
-              }
-            }
-          }
-
           if (vis.lookSig !== lookSig) {
             vis.lookSig = lookSig;
             const outfitRec =
@@ -2605,25 +2625,23 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
               },
               maxAniso,
             );
+            disableShadowsOnSubtree(vis.rig.root);
           }
+
           if (vis.nameSig !== nameSig) {
             vis.nameSig = nameSig;
-            vis.root.remove(vis.nameSprite);
-            const oldMat = vis.nameSprite.material as THREE.SpriteMaterial;
-            oldMat.map?.dispose();
-            oldMat.dispose();
-            vis.nameSprite = createPlayerNameplateSprite(
+            drawPlayerNameplate(
+              vis.nameplate,
               rp.displayName,
               rp.isAdmin,
               rp.inPvpZone,
               rp.hp,
             );
-            vis.root.add(vis.nameSprite);
           }
         }
 
         // Smooth interpolation toward latest networked transform
-        if (vis.root.position.distanceTo(vis.targetPos) > 18) {
+        if (vis.root.position.distanceToSquared(vis.targetPos) > 324) {
           vis.root.position.copy(vis.targetPos);
         } else {
           vis.root.position.lerp(vis.targetPos, lerpAlpha);
@@ -2633,6 +2651,49 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
         while (yawDiff < -Math.PI) yawDiff += Math.PI * 2;
         vis.root.rotation.y += yawDiff * lerpAlpha;
 
+        // Compute distance to local player for LOD culling (skip drawing/animating far-off players)
+        const rdx = vis.root.position.x - playerPos.x;
+        const rdz = vis.root.position.z - playerPos.z;
+        const distSq = rdx * rdx + rdz * rdz;
+
+        if (distSq > CULL_DIST_SQ) {
+          vis.root.visible = false;
+          vis.lastShotMs = Math.max(vis.lastShotMs, rp.lastShotMs);
+          continue;
+        }
+        vis.root.visible = true;
+        vis.nameplate.sprite.visible = distSq < NAMEPLATE_DIST_SQ;
+
+        // Trigger visible muzzle flash, recoil & cyan laser tracer when remote player fires nearby in PVP
+        if (rp.lastShotMs > vis.lastShotMs) {
+          vis.lastShotMs = rp.lastShotMs;
+          if (rp.inPvpZone && !rp.isDead) {
+            vis.recoil = 1.0;
+            vis.flash = 1.0;
+            if (rp.weapon === 'scissors') {
+              vis.meleeSwing = 1.0;
+            } else {
+              const weapons = ensureRemoteWeapons(vis);
+              const isSniper = rp.weapon === 'surgeBlaster';
+              weapons[rp.weapon].muzzleAnchor.getWorldPosition(_remoteMuzzle);
+              const fx = -Math.sin(vis.root.rotation.y);
+              const fz = -Math.cos(vis.root.rotation.y);
+              _remoteBeamEnd.set(
+                _remoteMuzzle.x + fx * (isSniper ? 42 : 26),
+                _remoteMuzzle.y,
+                _remoteMuzzle.z + fz * (isSniper ? 42 : 26),
+              );
+              vfx.spawnBeam(
+                _remoteMuzzle,
+                _remoteBeamEnd,
+                0x38bdf8,
+                isSniper ? 0.055 : 0.024,
+                isSniper ? 0.24 : 0.1,
+              );
+            }
+          }
+        }
+
         vis.recoil = Math.max(0, vis.recoil - dt * 6.5);
         vis.flash = Math.max(0, vis.flash - dt * 14);
         vis.meleeSwing = Math.max(0, vis.meleeSwing - dt * 3.1);
@@ -2640,19 +2701,29 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
 
         // Show remote player's equipped weapon ONLY inside Hospital PVP while alive & not emoting
         const showWeapon = vis.inPvpZone && !vis.isDead && !vis.emote;
-        vis.weapons.surgeGun.group.visible = showWeapon && vis.weapon === 'surgeGun';
-        vis.weapons.surgeBlaster.group.visible = showWeapon && vis.weapon === 'surgeBlaster';
-        vis.weapons.scissors.group.visible = showWeapon && vis.weapon === 'scissors';
+        const weapons = showWeapon ? ensureRemoteWeapons(vis) : vis.weapons;
+        if (weapons) {
+          weapons.surgeGun.group.visible = showWeapon && vis.weapon === 'surgeGun';
+          weapons.surgeBlaster.group.visible = showWeapon && vis.weapon === 'surgeBlaster';
+          weapons.scissors.group.visible = showWeapon && vis.weapon === 'scissors';
+        }
+
+        // Half-rate skeletal pose evaluation for distant players (55m–165m) to keep 15-player fights silky smooth
+        const shouldAnimateThisFrame =
+          distSq < HALF_RATE_DIST_SQ || ((remoteFrameCounter + i) & 1) === 0;
+        if (!shouldAnimateThisFrame) continue;
+
+        const animDt = distSq < HALF_RATE_DIST_SQ ? dt : dt * 2;
 
         if (vis.isDead) {
           vis.rig.root.rotation.x = THREE.MathUtils.lerp(vis.rig.root.rotation.x, -Math.PI * 0.48, lerpAlpha);
           const deadFrame = evaluateAnimationFrame('idle', vis.animPhase, _zeroPose);
-          vis.rig.applyPose(deadFrame.pose, deadFrame.rootOffsetY, dt, false, false);
+          vis.rig.applyPose(deadFrame.pose, deadFrame.rootOffsetY, animDt, false, false);
         } else if (vis.emote) {
           vis.rig.root.rotation.x = THREE.MathUtils.lerp(vis.rig.root.rotation.x, 0, lerpAlpha);
-          vis.emoteTime += dt;
+          vis.emoteTime += animDt;
           const emoteFrame = evaluateAnimationFrame(vis.emote, vis.emoteTime, _zeroPose);
-          vis.rig.applyPose(emoteFrame.pose, emoteFrame.rootOffsetY, dt, true, false, {
+          vis.rig.applyPose(emoteFrame.pose, emoteFrame.rootOffsetY, animDt, true, false, {
             offsetX: emoteFrame.rootOffsetX,
             offsetZ: emoteFrame.rootOffsetZ,
             pitchX: emoteFrame.rootPitchX,
@@ -2685,28 +2756,32 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
             isHeavyMelee: false,
             abilityBurst: 0,
           });
-          vis.rig.applyPose(composed.pose, composed.rootOffsetY, dt, false, false, {
+          vis.rig.applyPose(composed.pose, composed.rootOffsetY, animDt, false, false, {
             pitchX: composed.rootPitchX,
             yawY: composed.rootYawY,
           });
-          vis.weapons[vis.weapon].updateLive({
-            time: vis.animPhase,
-            recoil: vis.recoil,
-            flash: vis.flash,
-            reloadProgress: 0,
-            isReloading: false,
-            meleeSwingProgress: vis.meleeSwing > 0 ? 1 - vis.meleeSwing : 0,
-            meleeComboIndex: 0,
-            isHeavyMelee: false,
-          });
-          const fg = vis.weapons[vis.weapon].foregripAnchor;
-          if (fg) {
-            vis.rig.solveLeftArmTwoHandGrip(fg, 1);
+          if (weapons) {
+            weapons[vis.weapon].updateLive({
+              time: vis.animPhase,
+              recoil: vis.recoil,
+              flash: vis.flash,
+              reloadProgress: 0,
+              isReloading: false,
+              meleeSwingProgress: vis.meleeSwing > 0 ? 1 - vis.meleeSwing : 0,
+              meleeComboIndex: 0,
+              isHeavyMelee: false,
+            });
+            if (distSq < FULL_IK_DIST_SQ || vis.recoil > 0.05) {
+              const fg = weapons[vis.weapon].foregripAnchor;
+              if (fg) {
+                vis.rig.solveLeftArmTwoHandGrip(fg, 1);
+              }
+            }
           }
         } else {
           vis.rig.root.rotation.x = THREE.MathUtils.lerp(vis.rig.root.rotation.x, 0, lerpAlpha);
           const remoteFrame = evaluateAnimationFrame(vis.anim, vis.animPhase, _zeroPose);
-          vis.rig.applyPose(remoteFrame.pose, remoteFrame.rootOffsetY, dt, false, false);
+          vis.rig.applyPose(remoteFrame.pose, remoteFrame.rootOffsetY, animDt, false, false);
         }
       }
 

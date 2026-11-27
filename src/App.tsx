@@ -770,7 +770,7 @@ export default function App() {
               hairPhysics={hairPhysics && graphicsSettings.preset !== 'low'}
               audioMuted={arenaAudioMuted}
               graphics={graphicsSettings}
-              remotePlayers={areaMp.remotePlayers}
+              remotePlayersRef={areaMp.remotePlayersRef}
               onSyncLocalPose={areaMp.publishLocalPose}
               onSendPvpHit={areaMp.sendPvpHit}
               incomingHitQueueRef={incomingPvpHitsRef}
