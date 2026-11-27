@@ -1,0 +1,1282 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  ArrowLeft,
+  Bone,
+  Crosshair,
+  Eye,
+  Maximize2,
+  Minimize2,
+  RotateCw,
+  Shield,
+  SlidersHorizontal,
+  Swords,
+} from 'lucide-react';
+import type {
+  AccessoriesState,
+  AnimationName,
+  AuraStyle,
+  BodyType,
+  CameraPreset,
+  EmoteCategory,
+  EmoteName,
+  EquippedItem,
+  FaceExpression,
+  HairStyle,
+  HeadpieceStyle,
+  ItemHand,
+  JointEulerDeg,
+  JointId,
+  OutfitRecord,
+  RigPoseMap,
+  ShoulderStyle,
+  StudioTheme,
+  WingStyle,
+} from './types/rig';
+import type {
+  AppMode,
+  ArenaCommandBridge,
+  ArenaHudSnapshot,
+  CameraPerspective,
+} from './types/arena';
+import { ARENA_WEAPONS } from './types/arena';
+import { DEFAULT_BETA_OUTFIT_ID, type RoyalePrize } from './types/economy';
+import { createZeroPose, EMOTE_CATALOG, JOINT_META_MAP } from './types/rig';
+import { DEFAULT_OUTFITS } from './three/robloxClothing';
+import { ProceduralBeatEngine } from './three/beatEngine';
+import { usePlayerEconomy } from './hooks/usePlayerEconomy';
+import { useSocialPipeline } from './hooks/useSocialPipeline';
+import { useFullscreenGame } from './hooks/useFullscreenGame';
+import { useAreaMultiplayer } from './hooks/useAreaMultiplayer';
+import { Viewport3D } from './components/Viewport3D';
+import { ControlDock, type DockTab } from './components/ControlDock';
+import { BattleArenaViewport } from './components/BattleArenaViewport';
+import { ArenaHud } from './components/ArenaHud';
+import { LobbyTopBar } from './components/LobbyTopBar';
+import { LobbyOverlay } from './components/LobbyOverlay';
+import { LuckRoyalePanel } from './components/LuckRoyalePanel';
+import { TopUpStorePanel } from './components/TopUpStorePanel';
+import { LobbyChatModal, type ChatModalTab } from './components/LobbyChatModal';
+import { LobbyMailModal, type MailModalTab } from './components/LobbyMailModal';
+import { ProfilePanel } from './components/ProfilePanel';
+import { CharacterSelectPanel } from './components/CharacterSelectPanel';
+import { MobileControls } from './components/MobileControls';
+import { GameButton } from './components/GameButton';
+import { GraphicsSettingsModal } from './components/GraphicsSettingsModal';
+import { AuthGateModal } from './components/AuthGateModal';
+import { SetPermanentNameModal } from './components/SetPermanentNameModal';
+import {
+  loadSavedGraphicsSettings,
+  saveGraphicsSettings,
+  type GraphicsSettings,
+} from './types/graphics';
+
+const INITIAL_ARENA_HUD: ArenaHudSnapshot = {
+  hp: 100,
+  maxHp: 100,
+  stamina: 100,
+  kills: 0,
+  deaths: 0,
+  streak: 0,
+  weapon: 'surgeGun',
+  ammo: ARENA_WEAPONS.surgeGun.magSize,
+  maxAmmo: ARENA_WEAPONS.surgeGun.magSize,
+  isReloading: false,
+  reloadProgress: 0,
+  perspective: 'tpp',
+  isAiming: false,
+  scopeBlend: 0,
+  scopeZoomIndex: 0,
+  isSliding: false,
+  isAirborne: false,
+  spreadPx: 10,
+  botCount: 0,
+  botMode: 'combat',
+  abilityCooldown: 0,
+  abilityMaxCooldown: 5,
+  showcaseEmote: null,
+  hitMarker: 'none',
+  damageFlash: 0,
+  pointerLocked: false,
+  killFeed: [],
+  inPvpZone: false,
+  zoneName: 'Sakura Village',
+  isDead: false,
+  respawnTimer: 0,
+  isRidingMetro: false,
+  isSeatedInMetro: false,
+  metroPrompt: null,
+  zoneToast: null,
+  playerX: 6,
+  playerY: 0,
+  playerZ: 36,
+  playerYaw: Math.PI,
+  trainX: 0,
+  trainZ: 0,
+};
+
+const CUSTOM_OUTFITS_STORAGE_KEY = 'r15-studio-custom-outfits-v1';
+const BODY_TYPE_STORAGE_KEY = 'r15-studio-body-type-v1';
+
+const CAMERA_BUTTONS: Array<{ id: CameraPreset; label: string }> = [
+  { id: 'threeQuarter', label: '3/4' },
+  { id: 'front', label: 'Front' },
+  { id: 'back', label: 'Back' },
+  { id: 'side', label: 'Side' },
+  { id: 'headClose', label: 'Head' },
+  { id: 'legsClose', label: 'Legs' },
+];
+
+function loadSavedBodyType(): BodyType {
+  try {
+    const raw = window.localStorage.getItem(BODY_TYPE_STORAGE_KEY);
+    if (raw === 'boy' || raw === 'girl') return raw;
+  } catch {
+    // ignore storage errors
+  }
+  return 'girl';
+}
+
+function loadSavedCustomOutfits(): OutfitRecord[] {
+  try {
+    const raw = window.localStorage.getItem(CUSTOM_OUTFITS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+export default function App() {
+  const economy = usePlayerEconomy();
+  const fullscreen = useFullscreenGame(economy.showToast);
+
+  // Default landing screen is the Battle Royale Game Lobby
+  const [appMode, setAppMode] = useState<AppMode>('lobby');
+  const [topUpInitialTab, setTopUpInitialTab] = useState<'topup' | 'membership' | 'event' | 'orders' | 'admin'>('topup');
+  const [lobbyPerspective, setLobbyPerspective] = useState<CameraPerspective>('tpp');
+
+  // Social Lobby UI States (Friends Drawer, Global/DM Chat Modal, Mail Modal)
+  const [friendsDrawerOpen, setFriendsDrawerOpen] = useState(false);
+  const [chatModalOpen, setChatModalOpen] = useState(false);
+  const [chatModalTab, setChatModalTab] = useState<ChatModalTab>('world');
+  const [chatTargetUid, setChatTargetUid] = useState<string | null>(null);
+  const [mailModalOpen, setMailModalOpen] = useState(false);
+  const [mailModalTab, setMailModalTab] = useState<MailModalTab>('inbox');
+  const [mailTargetGameId, setMailTargetGameId] = useState<string>('');
+
+  const [arenaHud, setArenaHud] = useState<ArenaHudSnapshot>(INITIAL_ARENA_HUD);
+  const [arenaAudioMuted, setArenaAudioMuted] = useState(false);
+  const [graphicsSettings, setGraphicsSettings] = useState<GraphicsSettings>(
+    loadSavedGraphicsSettings,
+  );
+  const [graphicsModalOpen, setGraphicsModalOpen] = useState(false);
+  const arenaCommandRef = useRef<ArenaCommandBridge | null>(null);
+  const lastArenaKillsRef = useRef(0);
+
+  const handleUpdateGraphics = useCallback((next: GraphicsSettings) => {
+    setGraphicsSettings(next);
+    saveGraphicsSettings(next);
+  }, []);
+
+  const [dockCollapsed, setDockCollapsed] = useState(false);
+  const [activeTab, setActiveTab] = useState<DockTab>('outfits');
+
+  // Animation, Emotes, Beat Audio, Weapon Items & Rig state
+  const [animation, setAnimation] = useState<AnimationName>('idle');
+  const [emoteCategory, setEmoteCategory] = useState<EmoteCategory>('all');
+  const [beatEnabled, setBeatEnabled] = useState(false);
+  const beatEngineRef = useRef<ProceduralBeatEngine | null>(null);
+  const [isPlaying, setIsPlaying] = useState(true);
+  const [speed, setSpeed] = useState(1.0);
+  const [hairPhysics, setHairPhysics] = useState(true);
+  const [equippedItem, setEquippedItem] = useState<EquippedItem>('none');
+  const [itemHand, setItemHand] = useState<ItemHand>('right');
+  const [showBones, setShowBones] = useState(false);
+  const [selectedJoint, setSelectedJoint] = useState<JointId>('neck');
+  const [customPose, setCustomPose] = useState<RigPoseMap>(() => createZeroPose());
+
+  // Outfits & Character Gender (Boy / Girl sculpted mesh) state
+  const [customOutfits, setCustomOutfits] = useState<OutfitRecord[]>(loadSavedCustomOutfits);
+  const allOutfits = [...DEFAULT_OUTFITS, ...customOutfits];
+
+  const [bodyType, setBodyType] = useState<BodyType>(loadSavedBodyType);
+  const initialOutfit =
+    DEFAULT_OUTFITS.find((o) => o.id === DEFAULT_BETA_OUTFIT_ID) ?? DEFAULT_OUTFITS[0];
+  const [activeOutfitId, setActiveOutfitId] = useState<string>(initialOutfit.id);
+  const [activeShirtSrc, setActiveShirtSrc] = useState<string | null>(initialOutfit.shirtSrc);
+  const [activePantsSrc, setActivePantsSrc] = useState<string | null>(initialOutfit.pantsSrc);
+  const [shirtPreviewUrl, setShirtPreviewUrl] = useState('');
+  const [pantsPreviewUrl, setPantsPreviewUrl] = useState('');
+
+  // Character appearance & camera state
+  const [skinColor, setSkinColor] = useState(initialOutfit.presetLook?.skinColor ?? '#f5decb');
+  const [hairStyle, setHairStyle] = useState<HairStyle>(
+    bodyType === 'girl' ? 'longWavy' : 'messyAnime',
+  );
+  const [hairColor, setHairColor] = useState(initialOutfit.presetLook?.hairColor ?? '#1b1615');
+  const [faceExpression, setFaceExpression] = useState<FaceExpression>(
+    bodyType === 'girl' ? 'girlSweet' : 'cool',
+  );
+  const [accessories, setAccessories] = useState<AccessoriesState>({
+    wingStyle: 'none',
+    wingScale: 1.15,
+    capeStyle: 'none',
+    capeColor: '#b91c1c',
+    headphoneStyle: 'none',
+    headpieceStyle: 'none',
+    auraStyle: 'none',
+    shoulderStyle: 'none',
+  });
+  const [studioTheme, setStudioTheme] = useState<StudioTheme>('obsidian');
+  const [cameraPreset, setCameraPreset] = useState<CameraPreset>('threeQuarter');
+  const [cameraRequestNonce, setCameraRequestNonce] = useState(0);
+  const [turntableSpin, setTurntableSpin] = useState(false);
+
+  const handleUpdateAccessories = useCallback((patch: Partial<AccessoriesState>) => {
+    setAccessories((prev) => ({ ...prev, ...patch }));
+  }, []);
+
+  // Real-time Firebase Social Pipeline (Friends, Game ID Directory, World/DM Chat, Mail, Profiles)
+  const social = useSocialPipeline({
+    user: economy.user,
+    authReady: economy.authReady,
+    userDocReady: economy.userDocReady,
+    isAdmin: economy.isAdmin,
+    economyProfile: economy.profile,
+    activeOutfitId,
+    appMode,
+    onGrantMailRewards: economy.grantMailRewards,
+    onSpendGoldForGift: economy.spendGoldForGift,
+    onSyncDisplayName: economy.updateDisplayName,
+    onToast: economy.showToast,
+  });
+
+  // Live 15-player Area Multiplayer Sync (Zero AI bots — real players only)
+  const areaMp = useAreaMultiplayer({
+    enabled:
+      appMode === 'arena' &&
+      Boolean(economy.user) &&
+      (economy.profile.nameLocked || economy.isAdmin),
+    user: economy.user,
+    displayName: economy.profile.displayName,
+    isAdmin: economy.isAdmin,
+    bodyType,
+    skinColor,
+    hairStyle,
+    hairColor,
+    faceExpression,
+    outfitId: activeOutfitId,
+  });
+
+  const handleOpenWorldChat = useCallback(() => {
+    setChatModalTab('world');
+    setChatTargetUid(null);
+    setChatModalOpen(true);
+  }, []);
+
+  const handleOpenDirectChat = useCallback((targetUid: string) => {
+    setChatModalTab('direct');
+    setChatTargetUid(targetUid || null);
+    setChatModalOpen(true);
+  }, []);
+
+  const handleInspectProfile = useCallback(
+    (uid: string) => {
+      void social.inspectPlayerProfile(uid);
+      setAppMode('profile');
+    },
+    [social],
+  );
+
+  const handleOpenOwnProfile = useCallback(() => {
+    social.setInspectedProfile(null);
+    setAppMode('profile');
+  }, [social]);
+
+  const handleOpenMailInbox = useCallback(() => {
+    setMailModalTab('inbox');
+    setMailTargetGameId('');
+    setMailModalOpen(true);
+  }, []);
+
+  const handleOpenSendGift = useCallback((targetGameId: string) => {
+    setMailModalTab('gift');
+    setMailTargetGameId(targetGameId);
+    setMailModalOpen(true);
+  }, []);
+
+  // Persist user-added outfits cleanly to localStorage
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(CUSTOM_OUTFITS_STORAGE_KEY, JSON.stringify(customOutfits));
+    } catch {
+      // Ignore quota errors if user uploads huge raw images
+    }
+  }, [customOutfits]);
+
+  // Persist selected Boy/Girl body mesh to localStorage
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(BODY_TYPE_STORAGE_KEY, bodyType);
+    } catch {
+      // ignore storage errors
+    }
+  }, [bodyType]);
+
+  // Reward +150 Gold per Arena elimination automatically
+  useEffect(() => {
+    if (appMode !== 'arena') {
+      lastArenaKillsRef.current = 0;
+      return;
+    }
+    if (arenaHud.kills > lastArenaKillsRef.current) {
+      const delta = arenaHud.kills - lastArenaKillsRef.current;
+      lastArenaKillsRef.current = arenaHud.kills;
+      void economy.rewardArenaKills(delta);
+    }
+  }, [appMode, arenaHud.kills, economy.rewardArenaKills]);
+
+  // Enforce Beta default Squid Game green tracksuit & Coming Soon screen locks for non-admin players
+  useEffect(() => {
+    if (!economy.user || economy.isAdmin) return;
+    const betaOutfit = DEFAULT_OUTFITS.find((o) => o.id === DEFAULT_BETA_OUTFIT_ID);
+    if (betaOutfit && activeOutfitId !== betaOutfit.id) {
+      setActiveOutfitId(betaOutfit.id);
+      setActiveShirtSrc(betaOutfit.shirtSrc);
+      setActivePantsSrc(betaOutfit.pantsSrc);
+    }
+    setAccessories((prev) => {
+      if (
+        prev.wingStyle === 'none' &&
+        prev.capeStyle === 'none' &&
+        prev.headphoneStyle === 'none' &&
+        prev.headpieceStyle === 'none' &&
+        prev.auraStyle === 'none' &&
+        prev.shoulderStyle === 'none'
+      ) {
+        return prev;
+      }
+      return {
+        ...prev,
+        wingStyle: 'none',
+        capeStyle: 'none',
+        headphoneStyle: 'none',
+        headpieceStyle: 'none',
+        auraStyle: 'none',
+        shoulderStyle: 'none',
+      };
+    });
+    if (equippedItem !== 'none') {
+      setEquippedItem('none');
+    }
+    if (appMode === 'royale' || appMode === 'topup' || appMode === 'studio') {
+      setAppMode('lobby');
+    }
+  }, [economy.user, economy.isAdmin, activeOutfitId, equippedItem, appMode]);
+
+  // Apply Lobby perspective when dropping into Battle Arena
+  useEffect(() => {
+    if (appMode !== 'arena') return;
+    const timer = window.setTimeout(() => {
+      arenaCommandRef.current?.setPerspective(lobbyPerspective);
+    }, 120);
+    return () => window.clearTimeout(timer);
+  }, [appMode, lobbyPerspective]);
+
+  // Sync procedural Web Audio beat synthesizer with emote playback state
+  useEffect(() => {
+    const canPlayBeat = beatEnabled && appMode !== 'arena';
+    if (!beatEngineRef.current && canPlayBeat) {
+      beatEngineRef.current = new ProceduralBeatEngine();
+    }
+    beatEngineRef.current?.update(canPlayBeat, isPlaying, animation, speed);
+  }, [appMode, beatEnabled, isPlaying, animation, speed]);
+
+  useEffect(() => {
+    return () => {
+      beatEngineRef.current?.dispose();
+      beatEngineRef.current = null;
+    };
+  }, []);
+
+  // Studio keyboard shortcuts (only active in Vault mode so Arena controls stay pure)
+  useEffect(() => {
+    if (appMode !== 'studio') return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
+
+      if (e.key >= '1' && e.key <= '9') {
+        const index = Number(e.key) - 1;
+        const list =
+          emoteCategory === 'all'
+            ? EMOTE_CATALOG
+            : EMOTE_CATALOG.filter((em) => em.category === emoteCategory);
+        const targetEmote = list[index];
+        if (targetEmote) {
+          setAnimation(targetEmote.id);
+          setIsPlaying(true);
+        }
+      } else if (e.key === 'h' || e.key === 'H') {
+        setDockCollapsed((prev) => !prev);
+      } else if (e.key === 'b' || e.key === 'B') {
+        setShowBones((prev) => !prev);
+      } else if (e.code === 'Space') {
+        e.preventDefault();
+        setIsPlaying((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [appMode, emoteCategory]);
+
+  const handleSelectJoint = useCallback((joint: JointId) => {
+    setSelectedJoint(joint);
+  }, []);
+
+  const handleAnimationChange = useCallback(
+    (nextAnim: AnimationName) => {
+      setAnimation(nextAnim);
+      setIsPlaying(true);
+      if (nextAnim === 'batSwing' && equippedItem !== 'bat' && equippedItem !== 'scissors') {
+        setEquippedItem('bat');
+      } else if (
+        nextAnim === 'gunShoot' &&
+        equippedItem !== 'pistol' &&
+        equippedItem !== 'rifle' &&
+        equippedItem !== 'surgeGun' &&
+        equippedItem !== 'surgeBlaster'
+      ) {
+        setEquippedItem('surgeGun');
+      } else if (nextAnim === 'eat' && equippedItem !== 'burger') {
+        setEquippedItem('burger');
+      } else if ((nextAnim === 'bikeRide' || nextAnim === 'campfireSit') && equippedItem !== 'none') {
+        setEquippedItem('none');
+      }
+    },
+    [equippedItem],
+  );
+
+  const handleTriggerItemAction = useCallback(
+    (action: 'batSwing' | 'gunShoot' | 'eat') => {
+      if (action === 'batSwing' && equippedItem !== 'bat' && equippedItem !== 'scissors') {
+        setEquippedItem('scissors');
+      } else if (
+        action === 'gunShoot' &&
+        equippedItem !== 'pistol' &&
+        equippedItem !== 'rifle' &&
+        equippedItem !== 'surgeGun' &&
+        equippedItem !== 'surgeBlaster'
+      ) {
+        setEquippedItem('surgeGun');
+      } else if (action === 'eat') {
+        setEquippedItem('burger');
+      }
+      setAnimation(action);
+      setIsPlaying(true);
+    },
+    [equippedItem],
+  );
+
+  const handleJointAngleChange = useCallback(
+    (joint: JointId, axis: keyof JointEulerDeg, value: number) => {
+      setAnimation('custom');
+      setCustomPose((prev) => ({
+        ...prev,
+        [joint]: {
+          ...prev[joint],
+          [axis]: value,
+        },
+      }));
+    },
+    [],
+  );
+
+  const handleResetJoint = useCallback((joint: JointId) => {
+    setCustomPose((prev) => ({
+      ...prev,
+      [joint]: { x: 0, y: 0, z: 0 },
+    }));
+  }, []);
+
+  const handleResetAllPose = useCallback(() => {
+    setCustomPose(createZeroPose());
+    setAnimation('custom');
+  }, []);
+
+  const handleMirrorPose = useCallback(() => {
+    setAnimation('custom');
+    setCustomPose((prev) => {
+      const next = { ...prev };
+      const meta = JOINT_META_MAP[selectedJoint];
+      if (meta.mirrorId) {
+        const src = prev[selectedJoint];
+        next[meta.mirrorId] = { x: src.x, y: -src.y, z: -src.z };
+      } else {
+        const pairs: Array<[JointId, JointId]> = [
+          ['rightShoulder', 'leftShoulder'],
+          ['rightElbow', 'leftElbow'],
+          ['rightWrist', 'leftWrist'],
+          ['rightHip', 'leftHip'],
+          ['rightKnee', 'leftKnee'],
+          ['rightAnkle', 'leftAnkle'],
+          ['rightToe', 'leftToe'],
+        ];
+        for (const [r, l] of pairs) {
+          next[l] = { x: prev[r].x, y: -prev[r].y, z: -prev[r].z };
+        }
+      }
+      return next;
+    });
+  }, [selectedJoint]);
+
+  const handleSelectOutfit = useCallback((outfit: OutfitRecord) => {
+    setActiveOutfitId(outfit.id);
+    setActiveShirtSrc(outfit.shirtSrc);
+    setActivePantsSrc(outfit.pantsSrc);
+    if (outfit.presetLook) {
+      if (outfit.presetLook.bodyType) {
+        setBodyType(outfit.presetLook.bodyType);
+      }
+      setSkinColor(outfit.presetLook.skinColor);
+      setHairStyle(outfit.presetLook.hairStyle);
+      setHairColor(outfit.presetLook.hairColor);
+      setFaceExpression(outfit.presetLook.faceExpression);
+      setAccessories((prev) => ({
+        ...prev,
+        headphoneStyle: outfit.presetLook?.headphones
+          ? prev.headphoneStyle === 'none'
+            ? 'studio'
+            : prev.headphoneStyle
+          : 'none',
+        ...(outfit.presetLook?.accessories ?? {}),
+      }));
+    }
+  }, []);
+
+  const handleSelectBodyType = useCallback(
+    (next: BodyType) => {
+      setBodyType(next);
+      if (!economy.isAdmin) {
+        // Non-admin Beta players wear the single default Squid Game green tracksuit on both Boy & Girl
+        const betaOutfit = DEFAULT_OUTFITS.find((o) => o.id === DEFAULT_BETA_OUTFIT_ID);
+        if (betaOutfit) {
+          setActiveOutfitId(betaOutfit.id);
+          setActiveShirtSrc(betaOutfit.shirtSrc);
+          setActivePantsSrc(betaOutfit.pantsSrc);
+        }
+        setHairStyle(next === 'girl' ? 'longWavy' : 'messyAnime');
+        setFaceExpression(next === 'girl' ? 'girlSweet' : 'cool');
+      } else {
+        const currentOutfit = allOutfits.find((o) => o.id === activeOutfitId);
+        // If currently wearing an opposite-gender built-in outfit, auto-equip a matching starter look
+        if (
+          !currentOutfit ||
+          (currentOutfit.gender &&
+            currentOutfit.gender !== 'unisex' &&
+            currentOutfit.gender !== next)
+        ) {
+          const preferred =
+            DEFAULT_OUTFITS.find(
+              (o) =>
+                o.gender === next &&
+                (economy.isAdmin || economy.profile.ownedOutfits.includes(o.id)),
+            ) ?? DEFAULT_OUTFITS.find((o) => o.gender === next);
+          if (preferred) {
+            handleSelectOutfit(preferred);
+          }
+        }
+      }
+      setCameraPreset('threeQuarter');
+      setCameraRequestNonce((n) => n + 1);
+      economy.showToast(
+        next === 'girl'
+          ? 'Switched to Girl sculpted body mesh'
+          : 'Switched to Boy classic R15 body mesh',
+      );
+    },
+    [activeOutfitId, allOutfits, economy, handleSelectOutfit],
+  );
+
+  const applyRoyalePrizeToRig = useCallback(
+    (prize: RoyalePrize) => {
+      if (!prize.itemId) return;
+      if (prize.kind === 'outfit') {
+        const found = DEFAULT_OUTFITS.find((o) => o.id === prize.itemId);
+        if (found) {
+          handleSelectOutfit(found);
+          setAnimation('idle');
+        }
+      } else if (prize.kind === 'wing') {
+        setAccessories((prev) => ({ ...prev, wingStyle: prize.itemId as WingStyle }));
+      } else if (prize.kind === 'headpiece') {
+        setAccessories((prev) => ({ ...prev, headpieceStyle: prize.itemId as HeadpieceStyle }));
+      } else if (prize.kind === 'shoulder') {
+        setAccessories((prev) => ({ ...prev, shoulderStyle: prize.itemId as ShoulderStyle }));
+      } else if (prize.kind === 'aura') {
+        setAccessories((prev) => ({ ...prev, auraStyle: prize.itemId as AuraStyle }));
+      } else if (prize.kind === 'emote') {
+        setAnimation(prize.itemId as EmoteName);
+        setIsPlaying(true);
+      }
+    },
+    [handleSelectOutfit],
+  );
+
+  const handleUploadShirt = useCallback((dataUrl: string) => {
+    setActiveOutfitId('unsaved-custom');
+    setActiveShirtSrc(dataUrl);
+  }, []);
+
+  const handleUploadPants = useCallback((dataUrl: string) => {
+    setActiveOutfitId('unsaved-custom');
+    setActivePantsSrc(dataUrl);
+  }, []);
+
+  const handleSaveCustomOutfit = useCallback(
+    (name: string) => {
+      const id = `custom-${Date.now()}`;
+      const record: OutfitRecord = {
+        id,
+        name,
+        category: 'Custom',
+        shirtSrc: activeShirtSrc,
+        pantsSrc: activePantsSrc,
+        swatchPrimary: '#f59e0b',
+        swatchSecondary: '#38bdf8',
+        createdAt: Date.now(),
+      };
+      setCustomOutfits((prev) => [...prev, record]);
+      setActiveOutfitId(id);
+    },
+    [activeShirtSrc, activePantsSrc],
+  );
+
+  const handleDeleteCustomOutfit = useCallback(
+    (id: string) => {
+      setCustomOutfits((prev) => prev.filter((o) => o.id !== id));
+      if (activeOutfitId === id) {
+        const fallback = DEFAULT_OUTFITS[0];
+        setActiveOutfitId(fallback.id);
+        setActiveShirtSrc(fallback.shirtSrc);
+        setActivePantsSrc(fallback.pantsSrc);
+      }
+    },
+    [activeOutfitId],
+  );
+
+  const handleNavigate = useCallback(
+    (next: AppMode) => {
+      if (!economy.isAdmin && (next === 'royale' || next === 'topup' || next === 'studio')) {
+        economy.showToast('Coming Soon in Public Beta!');
+        return;
+      }
+      if (next === 'topup') {
+        setTopUpInitialTab('topup');
+      }
+      if (next === 'lobby') {
+        setCameraPreset('threeQuarter');
+        setCameraRequestNonce((n) => n + 1);
+        setShowBones(false);
+      }
+      if (next === 'studio') {
+        setDockCollapsed(false);
+      }
+      setAppMode(next);
+    },
+    [economy],
+  );
+
+  const activeOutfitName =
+    allOutfits.find((o) => o.id === activeOutfitId)?.name ?? 'Player 456 Tracksuit';
+
+  const isRightStageOffset =
+    (appMode === 'studio' && !dockCollapsed) || appMode === 'royale' || appMode === 'character';
+
+  const needsAuthGate = economy.authReady && !economy.user;
+  const needsNameSetup =
+    economy.authReady &&
+    Boolean(economy.user) &&
+    economy.userDocReady &&
+    !economy.profile.nameLocked;
+
+  return (
+    <main className="fixed inset-0 w-full h-[100dvh] overflow-hidden bg-[#0a0d18] select-none">
+      {/* Full-Viewport 3D WebGL Canvas (strictly one WebGL context mounted at a time) */}
+      {appMode === 'arena' ? (
+        <>
+          <BattleArenaViewport
+            bodyType={bodyType}
+            skinColor={skinColor}
+            hairStyle={hairStyle}
+            hairColor={hairColor}
+            faceExpression={faceExpression}
+            accessories={accessories}
+            shirtSrc={activeShirtSrc}
+            pantsSrc={activePantsSrc}
+            hairPhysics={hairPhysics && graphicsSettings.preset !== 'low'}
+            audioMuted={arenaAudioMuted}
+            graphics={graphicsSettings}
+            remotePlayers={areaMp.remotePlayers}
+            onSyncLocalPose={areaMp.publishLocalPose}
+            onHudUpdate={setArenaHud}
+            commandRef={arenaCommandRef}
+          />
+          <ArenaHud
+            hud={arenaHud}
+            commands={arenaCommandRef.current}
+            audioMuted={arenaAudioMuted}
+            onToggleAudioMuted={() => setArenaAudioMuted((m) => !m)}
+            roomLabel={areaMp.roomLabel}
+            playerCount={areaMp.playerCount}
+            maxPlayers={areaMp.maxPlayers}
+            isAdmin={economy.isAdmin}
+          />
+          <MobileControls
+            onJump={() => arenaCommandRef.current?.triggerJump()}
+            onToggleCamera={() => arenaCommandRef.current?.togglePerspective()}
+            onSelectAnimation={(anim) => arenaCommandRef.current?.triggerShowcaseEmote(anim)}
+            onStopAnimation={() => arenaCommandRef.current?.triggerShowcaseEmote(null)}
+            activeAnimation={arenaHud.showcaseEmote}
+            cameraMode={arenaHud.perspective}
+            inPvpZone={arenaHud.inPvpZone}
+            activeWeapon={arenaHud.weapon}
+            ammo={arenaHud.ammo}
+            maxAmmo={arenaHud.maxAmmo}
+            isAiming={arenaHud.isAiming}
+            isReloading={arenaHud.isReloading}
+            abilityCooldown={arenaHud.abilityCooldown}
+            onFireHoldChange={(active) => arenaCommandRef.current?.setFireHeld(active)}
+            onToggleAim={() => arenaCommandRef.current?.toggleAim()}
+            onReload={() => arenaCommandRef.current?.triggerReload()}
+            onSlide={() => arenaCommandRef.current?.triggerSlide()}
+            onSurgeAbility={() => arenaCommandRef.current?.triggerSurgeAbility()}
+            onSelectWeapon={(w) => arenaCommandRef.current?.selectWeapon(w)}
+            onOpenChat={() => {
+              if (document.pointerLockElement) {
+                document.exitPointerLock?.();
+              }
+              handleOpenWorldChat();
+            }}
+            chatOpen={chatModalOpen}
+            allowEmotes={economy.isAdmin}
+          />
+        </>
+      ) : (
+        <Viewport3D
+          animation={animation}
+          isPlaying={isPlaying}
+          speed={speed}
+          customPose={customPose}
+          hairPhysics={hairPhysics}
+          showBones={appMode === 'studio' && showBones}
+          selectedJoint={selectedJoint}
+          onSelectJoint={handleSelectJoint}
+          bodyType={bodyType}
+          skinColor={skinColor}
+          hairStyle={hairStyle}
+          hairColor={hairColor}
+          faceExpression={faceExpression}
+          accessories={accessories}
+          shirtSrc={activeShirtSrc}
+          pantsSrc={activePantsSrc}
+          equippedItem={equippedItem}
+          itemHand={itemHand}
+          cameraPreset={cameraPreset}
+          cameraRequestNonce={cameraRequestNonce}
+          turntableSpin={turntableSpin || appMode === 'royale'}
+          studioTheme={studioTheme}
+          vaultOpen={isRightStageOffset}
+          graphics={graphicsSettings}
+          onTemplatesComposited={({ shirtPreviewUrl: s, pantsPreviewUrl: p }) => {
+            setShirtPreviewUrl(s);
+            setPantsPreviewUrl(p);
+          }}
+        />
+      )}
+
+      {/* Persistent Battle Royale Top Bar (Lobby, Character, Vault, Luck Royale, Top-Up, Profile) */}
+      {appMode !== 'arena' ? (
+        !needsAuthGate && (
+          <LobbyTopBar
+          appMode={appMode}
+          onNavigate={handleNavigate}
+          user={economy.user}
+          authBusy={economy.authBusy}
+          isAdmin={economy.isAdmin}
+          hasUnlimitedCurrency={economy.hasUnlimitedCurrency}
+          profile={economy.profile}
+          gameId={social.myPublicProfile.gameId}
+          guildName={social.myPublicProfile.guildName}
+          unreadMailCount={social.unreadMailCount}
+          pendingRequestCount={social.pendingRequestCount}
+          friendsDrawerOpen={friendsDrawerOpen}
+          onOpenProfile={handleOpenOwnProfile}
+          onToggleFriendsDrawer={() => setFriendsDrawerOpen((o) => !o)}
+          onOpenMail={handleOpenMailInbox}
+          onOpenChat={handleOpenWorldChat}
+          beatEnabled={beatEnabled}
+          onToggleBeat={() => setBeatEnabled((b) => !b)}
+          isFullscreen={fullscreen.isFullscreen}
+          onToggleFullscreen={() => void fullscreen.toggleFullscreen()}
+          onOpenGraphics={() => setGraphicsModalOpen(true)}
+          onSignIn={() => void economy.signInWithGoogle()}
+          onSignOut={() => void economy.signOutUser()}
+          onOpenAdminPanel={() => {
+            if (!economy.isAdmin) return;
+            setTopUpInitialTab('admin');
+            setAppMode('topup');
+          }}
+        />
+        )
+      ) : (
+        /* Compact Translucent Roblox Glass Battle Arena Top Header */
+        <header
+          className="fixed top-2.5 left-2.5 right-2.5 z-20 flex items-center justify-between gap-2 pointer-events-none"
+          style={{
+            top: 'calc(10px + env(safe-area-inset-top, 0px))',
+            left: 'calc(10px + env(safe-area-inset-left, 0px))',
+            right: 'calc(10px + env(safe-area-inset-right, 0px))',
+          }}
+        >
+          <div className="pointer-events-auto flex items-center gap-2">
+            <GameButton
+              variant="glass"
+              onClick={() => handleNavigate('lobby')}
+              className="flex items-center gap-1.5 px-3 h-9 rounded-full text-xs font-display font-bold tracking-wider uppercase whitespace-nowrap"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span>Lobby</span>
+            </GameButton>
+          </div>
+
+          <div className="pointer-events-auto flex items-center gap-1.5 shrink-0">
+            <GameButton
+              variant={arenaHud.inPvpZone ? 'glass' : 'danger'}
+              onClick={() =>
+                arenaCommandRef.current?.teleportToSpot(arenaHud.inPvpZone ? 'village' : 'hosp_gate')
+              }
+              className="flex items-center gap-1.5 px-3 h-9 rounded-full text-xs font-bold whitespace-nowrap"
+            >
+              {arenaHud.inPvpZone ? (
+                <>
+                  <Shield className="w-3.5 h-3.5 text-emerald-300" />
+                  <span className="hidden xs:inline sm:inline">Safe Zone</span>
+                </>
+              ) : (
+                <>
+                  <Swords className="w-3.5 h-3.5" />
+                  <span>PVP Zone</span>
+                </>
+              )}
+            </GameButton>
+
+            <GameButton
+              variant={arenaHud.perspective === 'fpp' ? 'active' : 'glass'}
+              onClick={() => arenaCommandRef.current?.togglePerspective()}
+              className="hidden lg:flex items-center gap-1.5 px-3 h-9 rounded-full text-xs font-bold whitespace-nowrap"
+            >
+              {arenaHud.perspective === 'fpp' ? (
+                <Crosshair className="w-3.5 h-3.5" />
+              ) : (
+                <Eye className="w-3.5 h-3.5" />
+              )}
+              <span>{arenaHud.perspective === 'fpp' ? 'FPP' : 'TPP'}</span>
+            </GameButton>
+
+            <GameButton
+              variant="glass"
+              onClick={() => {
+                if (document.pointerLockElement) {
+                  document.exitPointerLock?.();
+                }
+                setGraphicsModalOpen(true);
+              }}
+              aria-label="Graphics & FPS Settings"
+              title="Graphics & FPS Settings"
+              className="w-9 h-9 rounded-full flex items-center justify-center shrink-0"
+            >
+              <SlidersHorizontal className="w-4 h-4" />
+            </GameButton>
+
+            <GameButton
+              variant={fullscreen.isFullscreen ? 'active' : 'glass'}
+              onClick={() => {
+                if (document.pointerLockElement) {
+                  document.exitPointerLock?.();
+                }
+                void fullscreen.toggleFullscreen();
+              }}
+              aria-label={fullscreen.isFullscreen ? 'Exit Fullscreen' : 'Maximize Fullscreen'}
+              title={fullscreen.isFullscreen ? 'Exit Fullscreen' : 'Maximize Fullscreen'}
+              className="flex items-center justify-center gap-1.5 px-2.5 sm:px-3 h-9 rounded-full text-xs font-bold whitespace-nowrap"
+            >
+              {fullscreen.isFullscreen ? (
+                <Minimize2 className="w-4 h-4 shrink-0" />
+              ) : (
+                <Maximize2 className="w-4 h-4 shrink-0" />
+              )}
+              <span>{fullscreen.isFullscreen ? 'Exit' : 'Max'}</span>
+            </GameButton>
+          </div>
+        </header>
+      )}
+
+      {/* Global Toast Feedback Banner */}
+      {economy.statusToast && (
+        <div className="fixed top-16 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-[4px] bg-[#111524]/95 border border-amber-400/60 text-amber-100 text-xs font-semibold shadow-[0_8px_28px_rgba(0,0,0,0.65)] pointer-events-none">
+          {economy.statusToast}
+        </div>
+      )}
+
+      {/* Auth Error Inline Notice */}
+      {economy.authError && appMode !== 'arena' && (
+        <div className="fixed top-28 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-[4px] bg-rose-950/95 border border-rose-400/50 text-rose-100 text-xs">
+          Sign-in notice: {economy.authError}
+        </div>
+      )}
+
+      {/* SCREEN 1: GAME LOBBY MENU */}
+      {appMode === 'lobby' && !needsAuthGate && (
+        <LobbyOverlay
+          profile={economy.profile}
+          social={social}
+          isSignedIn={Boolean(economy.user)}
+          isAdmin={economy.isAdmin}
+          hasUnlimitedCurrency={economy.hasUnlimitedCurrency}
+          bodyType={bodyType}
+          activeOutfitName={activeOutfitName}
+          activeAnimation={animation}
+          friendsDrawerOpen={friendsDrawerOpen}
+          onToggleFriendsDrawer={() => setFriendsDrawerOpen((o) => !o)}
+          onOpenWorldChat={handleOpenWorldChat}
+          onOpenDirectChat={handleOpenDirectChat}
+          onInspectProfile={handleInspectProfile}
+          onOpenSendGift={handleOpenSendGift}
+          onSignIn={() => void economy.signInWithGoogle()}
+          onToast={economy.showToast}
+          onPlayLobbyEmote={(anim) => {
+            setAnimation(anim);
+            setIsPlaying(true);
+          }}
+          onNavigate={handleNavigate}
+          onOpenVaultTab={(tab) => {
+            if (!economy.isAdmin) {
+              economy.showToast('Coming Soon in Public Beta!');
+              return;
+            }
+            setActiveTab(tab);
+            setDockCollapsed(false);
+            setAppMode('studio');
+          }}
+          onStartBattle={() => {
+            const isMobileTouch =
+              typeof window !== 'undefined' &&
+              (window.matchMedia?.('(pointer: coarse)').matches ||
+                (navigator.maxTouchPoints ?? 0) > 0);
+            if (isMobileTouch && !fullscreen.isFullscreen) {
+              void fullscreen.enterFullscreen(true);
+            }
+            setAppMode('arena');
+          }}
+          lobbyPerspective={lobbyPerspective}
+          onChangeLobbyPerspective={setLobbyPerspective}
+        />
+      )}
+
+      {/* SCREEN 1A: CHARACTER SELECT (BOY / GIRL BODY MESH) */}
+      {appMode === 'character' && (
+        <CharacterSelectPanel
+          bodyType={bodyType}
+          onSelectBodyType={handleSelectBodyType}
+          outfits={allOutfits}
+          activeOutfitId={activeOutfitId}
+          ownedOutfits={economy.profile.ownedOutfits}
+          isAdmin={economy.isAdmin}
+          onSelectOutfit={handleSelectOutfit}
+          skinColor={skinColor}
+          onSkinColorChange={setSkinColor}
+          hairStyle={hairStyle}
+          onHairStyleChange={setHairStyle}
+          hairColor={hairColor}
+          onHairColorChange={setHairColor}
+          faceExpression={faceExpression}
+          onFaceExpressionChange={setFaceExpression}
+          onOpenVault={() => {
+            setActiveTab('outfits');
+            setDockCollapsed(false);
+            setAppMode('studio');
+          }}
+          onOpenRoyale={() => handleNavigate('royale')}
+          onConfirm={() => {
+            economy.showToast(
+              `Saved ${bodyType === 'girl' ? 'Girl' : 'Boy'} character!`,
+            );
+            handleNavigate('lobby');
+          }}
+        />
+      )}
+
+      {/* SCREEN 1B: BATTLE PROFILE SCREEN */}
+      {appMode === 'profile' && (
+        <ProfilePanel
+          social={social}
+          economyProfile={economy.profile}
+          isAdmin={economy.isAdmin}
+          spinLogs={economy.spinLogs}
+          allOutfits={allOutfits}
+          activeOutfitId={activeOutfitId}
+          onPreviewOutfit={(outfit) => {
+            if (!economy.isAdmin) return;
+            handleSelectOutfit(outfit);
+            economy.showToast(`Previewing ${outfit.name}`);
+          }}
+          onOpenDirectChat={handleOpenDirectChat}
+          onOpenSendGift={handleOpenSendGift}
+          onToast={economy.showToast}
+        />
+      )}
+
+      {/* SOCIAL MODALS: GLOBAL + INDIVIDUAL DM CHAT (Works in Lobby & Arena!) & MAIL CENTER */}
+      <LobbyChatModal
+        open={chatModalOpen}
+        initialTab={chatModalTab}
+        initialTargetUid={chatTargetUid}
+        social={social}
+        isSignedIn={Boolean(economy.user)}
+        onClose={() => setChatModalOpen(false)}
+        onInspectProfile={handleInspectProfile}
+        onOpenSendGift={handleOpenSendGift}
+        onSignIn={() => void economy.signInWithGoogle()}
+      />
+
+      {appMode !== 'arena' && (
+        <LobbyMailModal
+          open={mailModalOpen}
+          initialTab={mailModalTab}
+          initialTargetGameId={mailTargetGameId}
+          social={social}
+          isSignedIn={Boolean(economy.user)}
+          isAdmin={economy.isAdmin}
+          onClose={() => setMailModalOpen(false)}
+          onSignIn={() => void economy.signInWithGoogle()}
+        />
+      )}
+
+      {/* SCREEN 2: LUCK ROYALE */}
+      {appMode === 'royale' && (
+        <LuckRoyalePanel
+          profile={economy.profile}
+          isAdmin={economy.isAdmin}
+          hasUnlimitedCurrency={economy.hasUnlimitedCurrency}
+          onSpin={economy.spinRoyale}
+          onPreviewPrize={applyRoyalePrizeToRig}
+          onEquipPrize={(prize) => {
+            applyRoyalePrizeToRig(prize);
+            economy.showToast(`Equipped ${prize.label}!`);
+          }}
+          onOpenTopUp={() => {
+            setTopUpInitialTab('topup');
+            setAppMode('topup');
+          }}
+        />
+      )}
+
+      {/* SCREEN 3: TOP-UP & ADMIN TREASURY STORE */}
+      {appMode === 'topup' && (
+        <TopUpStorePanel
+          key={topUpInitialTab}
+          initialTab={topUpInitialTab}
+          profile={economy.profile}
+          orders={economy.orders}
+          isAdmin={economy.isAdmin}
+          hasUnlimitedCurrency={economy.hasUnlimitedCurrency}
+          onPurchasePack={economy.purchaseTopUpPack}
+          onPurchaseMembership={economy.purchaseMembership}
+          onClaimDailyMembership={economy.claimDailyMembershipDiamonds}
+          onClaimMilestone={economy.claimTopUpMilestone}
+          onToggleAdminUnlimited={economy.toggleAdminUnlimited}
+          onAdminGrantCurrency={economy.adminGrantCurrency}
+          onAdminUnlockAll={economy.adminUnlockAllItems}
+          onAdminResetInventory={economy.adminResetInventory}
+        />
+      )}
+
+      {/* SCREEN 4: VAULT / CHARACTER INVENTORY */}
+      {appMode === 'studio' && (
+        <>
+          {/* Compact Right-Stage Camera & Rig Utility Strip (below TopBar) */}
+          <div className="fixed top-16 right-4 z-20 hidden lg:flex items-center gap-1.5">
+            <nav
+              aria-label="Camera presets"
+              className="flex items-center gap-1 p-1 rounded-[4px] border bg-[#0e121e]/92 border-white/12 text-slate-300"
+            >
+              {CAMERA_BUTTONS.map((cam) => {
+                const active = cameraPreset === cam.id;
+                return (
+                  <button
+                    key={cam.id}
+                    type="button"
+                    onClick={() => {
+                      setCameraPreset(cam.id);
+                      setCameraRequestNonce((n) => n + 1);
+                    }}
+                    className={`px-2 py-1 rounded-[3px] text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                      active
+                        ? 'bg-[#f5b700] text-slate-950'
+                        : 'hover:bg-white/[0.08] hover:text-white'
+                    }`}
+                  >
+                    {cam.label}
+                  </button>
+                );
+              })}
+            </nav>
+
+            <button
+              type="button"
+              onClick={() => setShowBones((b) => !b)}
+              className={`flex items-center gap-1 px-2.5 py-1.5 rounded-[4px] border text-[11px] font-semibold transition-colors cursor-pointer ${
+                showBones
+                  ? 'bg-sky-500 text-slate-950 border-sky-400'
+                  : 'bg-[#0e121e]/92 border-white/12 text-slate-200 hover:bg-[#1a2233]'
+              }`}
+            >
+              <Bone className="w-3.5 h-3.5" />
+              <span>Bones</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setTurntableSpin((s) => !s)}
+              className={`flex items-center gap-1 px-2.5 py-1.5 rounded-[4px] border text-[11px] font-semibold transition-colors cursor-pointer ${
+                turntableSpin
+                  ? 'bg-[#f5b700] text-slate-950 border-amber-400'
+                  : 'bg-[#0e121e]/92 border-white/12 text-slate-200 hover:bg-[#1a2233]'
+              }`}
+            >
+              <RotateCw className="w-3.5 h-3.5" />
+              <span>Spin</span>
+            </button>
+          </div>
+
+          <ControlDock
+            collapsed={dockCollapsed}
+            onToggleCollapsed={() => setDockCollapsed((c) => !c)}
+            activeTab={activeTab}
+            onTabChange={setActiveTab}
+            animation={animation}
+            onAnimationChange={handleAnimationChange}
+            isPlaying={isPlaying}
+            onTogglePlaying={() => setIsPlaying((p) => !p)}
+            speed={speed}
+            onSpeedChange={setSpeed}
+            hairPhysics={hairPhysics}
+            onToggleHairPhysics={() => setHairPhysics((p) => !p)}
+            emoteCategory={emoteCategory}
+            onEmoteCategoryChange={setEmoteCategory}
+            beatEnabled={beatEnabled}
+            onToggleBeat={() => setBeatEnabled((b) => !b)}
+            equippedItem={equippedItem}
+            onEquipItem={setEquippedItem}
+            itemHand={itemHand}
+            onItemHandChange={setItemHand}
+            onTriggerItemAction={handleTriggerItemAction}
+            selectedJoint={selectedJoint}
+            onSelectJoint={handleSelectJoint}
+            customPose={customPose}
+            onJointAngleChange={handleJointAngleChange}
+            onResetJoint={handleResetJoint}
+            onResetAllPose={handleResetAllPose}
+            onMirrorPose={handleMirrorPose}
+            showBones={showBones}
+            onToggleBones={() => setShowBones((b) => !b)}
+            outfits={allOutfits}
+            activeOutfitId={activeOutfitId}
+            onSelectOutfit={handleSelectOutfit}
+            activeShirtSrc={activeShirtSrc}
+            activePantsSrc={activePantsSrc}
+            shirtPreviewUrl={shirtPreviewUrl}
+            pantsPreviewUrl={pantsPreviewUrl}
+            onUploadShirt={handleUploadShirt}
+            onUploadPants={handleUploadPants}
+            onClearShirt={() => {
+              setActiveOutfitId('unsaved-custom');
+              setActiveShirtSrc(null);
+            }}
+            onClearPants={() => {
+              setActiveOutfitId('unsaved-custom');
+              setActivePantsSrc(null);
+            }}
+            onSaveCustomOutfit={handleSaveCustomOutfit}
+            onDeleteCustomOutfit={handleDeleteCustomOutfit}
+            skinColor={skinColor}
+            onSkinColorChange={setSkinColor}
+            hairStyle={hairStyle}
+            onHairStyleChange={setHairStyle}
+            hairColor={hairColor}
+            onHairColorChange={setHairColor}
+            accessories={accessories}
+            onUpdateAccessories={handleUpdateAccessories}
+            faceExpression={faceExpression}
+            onFaceExpressionChange={setFaceExpression}
+            headphones={accessories.headphoneStyle !== 'none'}
+            onToggleHeadphones={() =>
+              setAccessories((prev) => ({
+                ...prev,
+                headphoneStyle: prev.headphoneStyle === 'none' ? 'studio' : 'none',
+              }))
+            }
+            studioTheme={studioTheme}
+            onStudioThemeChange={setStudioTheme}
+            cameraPreset={cameraPreset}
+            onSelectCameraPreset={(preset) => {
+              setCameraPreset(preset);
+              setCameraRequestNonce((n) => n + 1);
+            }}
+            turntableSpin={turntableSpin}
+            onToggleTurntable={() => setTurntableSpin((s) => !s)}
+            ownedOutfits={economy.profile.ownedOutfits}
+            isAdmin={economy.isAdmin}
+            onOpenRoyale={() => handleNavigate('royale')}
+          />
+        </>
+      )}
+
+      {/* Global Live Graphics & FPS Settings Modal (works in Lobby & mid-match Arena) */}
+      <GraphicsSettingsModal
+        open={graphicsModalOpen}
+        settings={graphicsSettings}
+        onChange={handleUpdateGraphics}
+        onClose={() => setGraphicsModalOpen(false)}
+      />
+
+      {/* Verified Real Google/Gmail Sign-In Gate (Required for Public Beta Players) */}
+      {needsAuthGate && (
+        <AuthGateModal
+          authBusy={economy.authBusy}
+          authError={economy.authError}
+          onSignInWithGoogle={() => void economy.signInWithGoogle()}
+        />
+      )}
+
+      {/* First-Time Permanent Player Name Setup Modal (Locked Forever After Confirmation) */}
+      {needsNameSetup && economy.user && (
+        <SetPermanentNameModal
+          suggestedName={
+            economy.user.displayName || economy.user.email?.split('@')[0] || 'Player456'
+          }
+          email={economy.user.email || ''}
+          onConfirmName={async (chosenName) => {
+            const ok = await economy.lockPermanentDisplayName(chosenName);
+            if (ok) {
+              await social.syncPermanentName(chosenName);
+            }
+            return ok;
+          }}
+        />
+      )}
+    </main>
+  );
+}

@@ -1,0 +1,181 @@
+export type GraphicsPreset = 'low' | 'medium' | 'high' | 'ultra';
+export type FpsLimit = 30 | 60 | 90 | 120;
+export type ShadowQuality = 'off' | 'fast' | 'soft';
+export type WorldAnimationLevel = 'minimal' | 'normal' | 'full';
+
+export interface GraphicsSettings {
+  preset: GraphicsPreset;
+  fpsLimit: FpsLimit;
+  resolutionScale: number;
+  shadows: ShadowQuality;
+  drawDistance: number;
+  worldAnimations: WorldAnimationLevel;
+  pvpBoost: boolean;
+  smoothCamera: boolean;
+}
+
+export const GRAPHICS_STORAGE_KEY = 'r15-studio-graphics-v1';
+
+export const GRAPHICS_PRESET_CONFIGS: Record<
+  GraphicsPreset,
+  {
+    label: string;
+    subtitle: string;
+    resolutionScale: number;
+    shadows: ShadowQuality;
+    drawDistance: number;
+    worldAnimations: WorldAnimationLevel;
+  }
+> = {
+  low: {
+    label: 'Smooth',
+    subtitle: 'Low-end phones · Max FPS',
+    resolutionScale: 0.72,
+    shadows: 'off',
+    drawDistance: 280,
+    worldAnimations: 'minimal',
+  },
+  medium: {
+    label: 'Balanced',
+    subtitle: 'Mid-range phones · Smooth',
+    resolutionScale: 1.0,
+    shadows: 'off',
+    drawDistance: 520,
+    worldAnimations: 'normal',
+  },
+  high: {
+    label: 'HD',
+    subtitle: 'Flagship phones & Laptops',
+    resolutionScale: 1.35,
+    shadows: 'fast',
+    drawDistance: 1050,
+    worldAnimations: 'full',
+  },
+  ultra: {
+    label: 'Ultra',
+    subtitle: 'Heavy phones & Gaming PC',
+    resolutionScale: 2.0,
+    shadows: 'soft',
+    drawDistance: 2200,
+    worldAnimations: 'full',
+  },
+};
+
+export function detectRecommendedGraphics(): GraphicsSettings {
+  if (typeof window === 'undefined') {
+    const cfg = GRAPHICS_PRESET_CONFIGS.medium;
+    return {
+      preset: 'medium',
+      fpsLimit: 120,
+      resolutionScale: cfg.resolutionScale,
+      shadows: cfg.shadows,
+      drawDistance: cfg.drawDistance,
+      worldAnimations: cfg.worldAnimations,
+      pvpBoost: true,
+      smoothCamera: true,
+    };
+  }
+
+  const isMobile =
+    window.matchMedia?.('(pointer: coarse)').matches ||
+    (navigator.maxTouchPoints > 0 && Math.min(window.innerWidth, window.innerHeight) < 900);
+  const cores = navigator.hardwareConcurrency || 4;
+  const deviceMemory = (navigator as unknown as { deviceMemory?: number }).deviceMemory;
+
+  let preset: GraphicsPreset = 'high';
+  if (isMobile) {
+    if (cores <= 4 || (typeof deviceMemory === 'number' && deviceMemory <= 4)) {
+      preset = 'low';
+    } else {
+      preset = 'medium';
+    }
+  } else if (cores <= 4) {
+    preset = 'medium';
+  }
+
+  const cfg = GRAPHICS_PRESET_CONFIGS[preset];
+  return {
+    preset,
+    fpsLimit: 120,
+    resolutionScale: cfg.resolutionScale,
+    shadows: cfg.shadows,
+    drawDistance: cfg.drawDistance,
+    worldAnimations: cfg.worldAnimations,
+    pvpBoost: true,
+    smoothCamera: true,
+  };
+}
+
+export function loadSavedGraphicsSettings(): GraphicsSettings {
+  const fallback = detectRecommendedGraphics();
+  if (typeof window === 'undefined') return fallback;
+  try {
+    const raw = window.localStorage.getItem(GRAPHICS_STORAGE_KEY);
+    if (!raw) return fallback;
+    const parsed = JSON.parse(raw) as Partial<GraphicsSettings>;
+    const preset: GraphicsPreset =
+      parsed.preset === 'low' ||
+      parsed.preset === 'medium' ||
+      parsed.preset === 'high' ||
+      parsed.preset === 'ultra'
+        ? parsed.preset
+        : fallback.preset;
+    const fpsLimit: FpsLimit =
+      parsed.fpsLimit === 30 ||
+      parsed.fpsLimit === 60 ||
+      parsed.fpsLimit === 90 ||
+      parsed.fpsLimit === 120
+        ? parsed.fpsLimit
+        : 120;
+    const shadows: ShadowQuality =
+      parsed.shadows === 'off' || parsed.shadows === 'fast' || parsed.shadows === 'soft'
+        ? parsed.shadows
+        : GRAPHICS_PRESET_CONFIGS[preset].shadows;
+    const worldAnimations: WorldAnimationLevel =
+      parsed.worldAnimations === 'minimal' ||
+      parsed.worldAnimations === 'normal' ||
+      parsed.worldAnimations === 'full'
+        ? parsed.worldAnimations
+        : GRAPHICS_PRESET_CONFIGS[preset].worldAnimations;
+    const resolutionScale =
+      typeof parsed.resolutionScale === 'number' && Number.isFinite(parsed.resolutionScale)
+        ? Math.min(2, Math.max(0.6, parsed.resolutionScale))
+        : GRAPHICS_PRESET_CONFIGS[preset].resolutionScale;
+    const drawDistance =
+      typeof parsed.drawDistance === 'number' && Number.isFinite(parsed.drawDistance)
+        ? Math.min(2200, Math.max(220, parsed.drawDistance))
+        : GRAPHICS_PRESET_CONFIGS[preset].drawDistance;
+
+    return {
+      preset,
+      fpsLimit,
+      resolutionScale,
+      shadows,
+      drawDistance,
+      worldAnimations,
+      pvpBoost: typeof parsed.pvpBoost === 'boolean' ? parsed.pvpBoost : true,
+      smoothCamera: typeof parsed.smoothCamera === 'boolean' ? parsed.smoothCamera : true,
+    };
+  } catch {
+    return fallback;
+  }
+}
+
+export function saveGraphicsSettings(settings: GraphicsSettings): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(GRAPHICS_STORAGE_KEY, JSON.stringify(settings));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function computeEffectivePixelRatio(
+  resolutionScale: number,
+  isSoftwareGl: boolean,
+): number {
+  if (isSoftwareGl) return 1;
+  const nativeDpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
+  const maxDpr = Math.min(nativeDpr, 2);
+  return Math.max(0.55, Math.min(resolutionScale, maxDpr));
+}

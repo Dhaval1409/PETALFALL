@@ -1,0 +1,367 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private player economy profile, currency balances (gold and diamonds), VIP prime progress, owned items, and Luck Royale pity counters.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "nameLocked": { "type": "boolean" },
+        "role": { "type": "string", "enum": ["player", "admin"] },
+        "gold": { "type": "number" },
+        "diamonds": { "type": "number" },
+        "unlimitedCurrency": { "type": "boolean" },
+        "primePoints": { "type": "number" },
+        "totalTopUpDiamonds": { "type": "number" },
+        "membershipTier": { "type": "string", "enum": ["none", "weekly", "monthly"] },
+        "membershipExpiresAt": { "type": "number" },
+        "lastDailyClaimAt": { "type": "number" },
+        "ownedOutfits": { "type": "array" },
+        "ownedWings": { "type": "array" },
+        "ownedHeadpieces": { "type": "array" },
+        "ownedShoulders": { "type": "array" },
+        "ownedAuras": { "type": "array" },
+        "ownedEmotes": { "type": "array" },
+        "claimedTopUpMilestones": { "type": "array" },
+        "pityCosmic": { "type": "number" },
+        "pityEmote": { "type": "number" },
+        "pityGirls": { "type": "number" },
+        "pityEvo": { "type": "number" },
+        "pityGold": { "type": "number" },
+        "totalKills": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "uid", "displayName", "role", "gold", "diamonds", "unlimitedCurrency",
+        "primePoints", "totalTopUpDiamonds", "membershipTier", "membershipExpiresAt",
+        "lastDailyClaimAt", "ownedOutfits", "ownedWings", "ownedHeadpieces",
+        "ownedShoulders", "ownedAuras", "ownedEmotes", "claimedTopUpMilestones",
+        "pityCosmic", "pityEmote", "pityGirls", "pityEvo", "pityGold",
+        "totalKills", "createdAt", "updatedAt"
+      ]
+    },
+    "TopUpOrder": {
+      "title": "TopUpOrder",
+      "description": "Append-only receipt of a player's Top-Up diamond or membership purchase.",
+      "type": "object",
+      "properties": {
+        "orderId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "packId": { "type": "string", "minLength": 1, "maxLength": 48, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "packName": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "amountInr": { "type": "number" },
+        "diamondsGranted": { "type": "number" },
+        "paymentMethod": { "type": "string", "enum": ["upi", "card", "netbanking", "admin_grant"] },
+        "status": { "type": "string", "enum": ["completed"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "orderId", "uid", "packId", "packName", "amountInr",
+        "diamondsGranted", "paymentMethod", "status", "createdAt"
+      ]
+    },
+    "SpinLog": {
+      "title": "SpinLog",
+      "description": "Append-only record of a Luck Royale spin action.",
+      "type": "object",
+      "properties": {
+        "spinId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "bannerId": { "type": "string", "minLength": 1, "maxLength": 48, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "spinCount": { "type": "number" },
+        "currencyType": { "type": "string", "enum": ["diamonds", "gold", "admin_free"] },
+        "cost": { "type": "number" },
+        "rewardIds": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "spinId", "uid", "bannerId", "spinCount", "currencyType", "cost", "rewardIds", "createdAt"
+      ]
+    },
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Trusted registry document granting admin privileges to a specific user UID.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "createdAt"]
+    },
+    "PublicProfile": {
+      "title": "PublicProfile",
+      "description": "PII-free public player profile card discoverable by Game ID for Friends, Profile Gallery, Likes, and Leaderboard.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "gameId": { "type": "string", "minLength": 6, "maxLength": 12, "pattern": "^[0-9]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "nameLocked": { "type": "boolean" },
+        "guildName": { "type": "string", "minLength": 0, "maxLength": 32 },
+        "bio": { "type": "string", "minLength": 0, "maxLength": 120 },
+        "language": { "type": "string", "minLength": 1, "maxLength": 24 },
+        "playRole": { "type": "string", "enum": ["Rusher", "Sniper", "Support", "IGL", "Flanker"] },
+        "level": { "type": "number" },
+        "rankTier": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "rankPoints": { "type": "number" },
+        "totalKills": { "type": "number" },
+        "likes": { "type": "number" },
+        "honorScore": { "type": "number" },
+        "activeOutfitId": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "showcaseOutfits": { "type": "array" },
+        "avatarPhotoUrl": { "type": "string", "minLength": 0, "maxLength": 512 },
+        "status": { "type": "string", "enum": ["online", "in_match", "offline"] },
+        "isAdmin": { "type": "boolean" },
+        "isPublic": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "uid", "gameId", "displayName", "guildName", "bio", "language", "playRole",
+        "level", "rankTier", "rankPoints", "totalKills", "likes", "honorScore",
+        "activeOutfitId", "showcaseOutfits", "avatarPhotoUrl", "status",
+        "isAdmin", "isPublic", "createdAt", "updatedAt"
+      ]
+    },
+    "ProfileLiker": {
+      "title": "ProfileLiker",
+      "description": "Deduplication record ensuring a player can like another player's profile once.",
+      "type": "object",
+      "properties": {
+        "likerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "targetUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["likerUid", "targetUid", "createdAt"]
+    },
+    "GameIdEntry": {
+      "title": "GameIdEntry",
+      "description": "O(1) lookup entry mapping a player's numeric Game ID to their Firebase Auth UID.",
+      "type": "object",
+      "properties": {
+        "gameId": { "type": "string", "minLength": 6, "maxLength": 12, "pattern": "^[0-9]+$" },
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["gameId", "uid", "displayName", "createdAt"]
+    },
+    "FriendRequest": {
+      "title": "FriendRequest",
+      "description": "Pending, accepted, or declined friend request initiated via Game ID.",
+      "type": "object",
+      "properties": {
+        "requestId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fromUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fromGameId": { "type": "string", "minLength": 6, "maxLength": 12, "pattern": "^[0-9]+$" },
+        "fromName": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "fromLevel": { "type": "number" },
+        "toUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "toGameId": { "type": "string", "minLength": 6, "maxLength": 12, "pattern": "^[0-9]+$" },
+        "toName": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "status": { "type": "string", "enum": ["pending", "accepted", "declined"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "requestId", "fromUid", "fromGameId", "fromName", "fromLevel",
+        "toUid", "toGameId", "toName", "status", "createdAt", "updatedAt"
+      ]
+    },
+    "Friendship": {
+      "title": "Friendship",
+      "description": "Confirmed bidirectional friendship link keyed by canonical sorted UID pair.",
+      "type": "object",
+      "properties": {
+        "pairId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userA": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userB": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "participants": { "type": "array" },
+        "userAGameId": { "type": "string", "minLength": 6, "maxLength": 12, "pattern": "^[0-9]+$" },
+        "userAName": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "userBGameId": { "type": "string", "minLength": 6, "maxLength": 12, "pattern": "^[0-9]+$" },
+        "userBName": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "pairId", "userA", "userB", "participants",
+        "userAGameId", "userAName", "userBGameId", "userBName", "createdAt"
+      ]
+    },
+    "GlobalMessage": {
+      "title": "GlobalMessage",
+      "description": "Real-time message broadcast in the Lobby World Chat.",
+      "type": "object",
+      "properties": {
+        "messageId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "channel": { "type": "string", "enum": ["world"] },
+        "senderUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderGameId": { "type": "string", "minLength": 6, "maxLength": 12, "pattern": "^[0-9]+$" },
+        "senderName": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "senderLevel": { "type": "number" },
+        "senderIsAdmin": { "type": "boolean" },
+        "text": { "type": "string", "minLength": 1, "maxLength": 240 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "messageId", "channel", "senderUid", "senderGameId",
+        "senderName", "senderLevel", "senderIsAdmin", "text", "createdAt"
+      ]
+    },
+    "DirectChat": {
+      "title": "DirectChat",
+      "description": "Private 1-on-1 direct message conversation metadata between two players.",
+      "type": "object",
+      "properties": {
+        "chatId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userA": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userB": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "participants": { "type": "array" },
+        "userAName": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "userBName": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "lastMessage": { "type": "string", "minLength": 0, "maxLength": 240 },
+        "lastSenderUid": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "chatId", "userA", "userB", "participants", "userAName", "userBName",
+        "lastMessage", "lastSenderUid", "createdAt", "updatedAt"
+      ]
+    },
+    "DirectMessage": {
+      "title": "DirectMessage",
+      "description": "Individual private message inside a 1-on-1 DirectChat thread.",
+      "type": "object",
+      "properties": {
+        "messageId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "chatId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "recipientUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "participants": { "type": "array" },
+        "senderName": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "text": { "type": "string", "minLength": 1, "maxLength": 400 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "messageId", "chatId", "senderUid", "recipientUid",
+        "participants", "senderName", "text", "createdAt"
+      ]
+    },
+    "PlayerMail": {
+      "title": "PlayerMail",
+      "description": "In-game mailbox message with optional Gold/Diamond reward claim state.",
+      "type": "object",
+      "properties": {
+        "mailId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "recipientUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderName": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "category": { "type": "string", "enum": ["system", "reward", "gift", "friend"] },
+        "title": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "body": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "rewardGold": { "type": "number" },
+        "rewardDiamonds": { "type": "number" },
+        "isRead": { "type": "boolean" },
+        "isClaimed": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "mailId", "recipientUid", "senderUid", "senderName", "category",
+        "title", "body", "rewardGold", "rewardDiamonds",
+        "isRead", "isClaimed", "createdAt", "updatedAt"
+      ]
+    },
+    "AreaRoomPlayer": {
+      "title": "AreaRoomPlayer",
+      "description": "Real-time 3D player presence and pose inside a max-15-player Sakura Village area room.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "roomId": { "type": "string", "minLength": 1, "maxLength": 32, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "bodyType": { "type": "string", "enum": ["boy", "girl"] },
+        "skinColor": { "type": "string", "minLength": 1, "maxLength": 16 },
+        "hairStyle": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "hairColor": { "type": "string", "minLength": 1, "maxLength": 16 },
+        "faceExpression": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "outfitId": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "x": { "type": "number" },
+        "y": { "type": "number" },
+        "z": { "type": "number" },
+        "yaw": { "type": "number" },
+        "anim": { "type": "string", "enum": ["idle", "walk", "run", "jump"] },
+        "inPvpZone": { "type": "boolean" },
+        "isAdmin": { "type": "boolean" },
+        "updatedAtMs": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "uid", "roomId", "displayName", "bodyType", "skinColor", "hairStyle", "hairColor",
+        "faceExpression", "outfitId", "x", "y", "z", "yaw", "anim", "inPvpZone",
+        "isAdmin", "updatedAtMs", "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private per-player economy, inventory ownership, VIP progress, and Luck Royale pity state."
+    },
+    "/users/{userId}/topupOrders/{orderId}": {
+      "schema": { "$ref": "#/entities/TopUpOrder" },
+      "description": "Per-player append-only Top-Up purchase receipts."
+    },
+    "/users/{userId}/spinLogs/{spinId}": {
+      "schema": { "$ref": "#/entities/SpinLog" },
+      "description": "Per-player append-only Luck Royale spin records."
+    },
+    "/users/{userId}/mails/{mailId}": {
+      "schema": { "$ref": "#/entities/PlayerMail" },
+      "description": "Per-player Lobby Mail inbox with claimable rewards and friend/system messages."
+    },
+    "/admins/{adminUid}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Trusted admin UID registry."
+    },
+    "/publicProfiles/{userId}": {
+      "schema": { "$ref": "#/entities/PublicProfile" },
+      "description": "Public PII-free player profile card with Game ID, rank, guild, bio, likes, and showcase outfits."
+    },
+    "/publicProfiles/{userId}/likers/{likerUid}": {
+      "schema": { "$ref": "#/entities/ProfileLiker" },
+      "description": "Atomic per-voter like deduplication records."
+    },
+    "/gameIdDirectory/{gameId}": {
+      "schema": { "$ref": "#/entities/GameIdEntry" },
+      "description": "O(1) Game ID to Firebase Auth UID registry for adding friends by Game ID."
+    },
+    "/friendRequests/{requestId}": {
+      "schema": { "$ref": "#/entities/FriendRequest" },
+      "description": "Friend request workflow documents keyed by fromUid_toUid."
+    },
+    "/friendships/{pairId}": {
+      "schema": { "$ref": "#/entities/Friendship" },
+      "description": "Confirmed bidirectional friendships keyed by canonical sorted UID pair."
+    },
+    "/globalMessages/{messageId}": {
+      "schema": { "$ref": "#/entities/GlobalMessage" },
+      "description": "Real-time Lobby World Chat messages."
+    },
+    "/directChats/{chatId}": {
+      "schema": { "$ref": "#/entities/DirectChat" },
+      "description": "1-on-1 private chat conversation headers between two players."
+    },
+    "/directChats/{chatId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/DirectMessage" },
+      "description": "Individual messages inside a private 1-on-1 chat thread."
+    },
+    "/areaRooms/{roomId}/players/{userId}": {
+      "schema": { "$ref": "#/entities/AreaRoomPlayer" },
+      "description": "Real-time multiplayer presence and 3D character pose inside a max-15-player Sakura Village area room."
+    }
+  }
+}

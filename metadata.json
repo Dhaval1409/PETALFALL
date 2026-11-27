@@ -1,0 +1,6 @@
+{
+  "name": "R15 Studio — Roblox Character Rig & Outfit Creator",
+  "description": "Interactive Three.js Roblox R15 character studio with full hierarchical bone rigging, procedural animations, and live 585x559 Shirt & Pants clothing template mapping.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

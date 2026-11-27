@@ -1,0 +1,777 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 0: Global Default-Deny Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Global Hardened Primitives ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidGameId(gid) {
+      return gid is string && gid.size() >= 6 && gid.size() <= 12 && gid.matches('^[0-9]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isVerified() && request.auth.token.email == 'dhavalbofar@gmail.com';
+    }
+
+    function isBoundedStringList(arr, maxLen) {
+      return arr is list && arr.size() <= maxLen && (arr.size() == 0 || arr[0] is string);
+    }
+
+    function isTwoParticipantList(arr, uA, uB) {
+      return arr is list && arr.size() == 2 && arr[0] == uA && arr[1] == uB;
+    }
+
+    // --- Entity Validators (Pillar 2: Validation Blueprints) ---
+    function isValidUserProfile(data) {
+      return data.keys().hasAll([
+          'uid', 'displayName', 'role', 'gold', 'diamonds', 'unlimitedCurrency',
+          'primePoints', 'totalTopUpDiamonds', 'membershipTier', 'membershipExpiresAt',
+          'lastDailyClaimAt', 'ownedOutfits', 'ownedWings', 'ownedHeadpieces',
+          'ownedShoulders', 'ownedAuras', 'ownedEmotes', 'claimedTopUpMilestones',
+          'pityCosmic', 'pityEmote', 'pityGirls', 'pityEvo', 'pityGold',
+          'totalKills', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid', 'displayName', 'nameLocked', 'role', 'gold', 'diamonds', 'unlimitedCurrency',
+          'primePoints', 'totalTopUpDiamonds', 'membershipTier', 'membershipExpiresAt',
+          'lastDailyClaimAt', 'ownedOutfits', 'ownedWings', 'ownedHeadpieces',
+          'ownedShoulders', 'ownedAuras', 'ownedEmotes', 'claimedTopUpMilestones',
+          'pityCosmic', 'pityEmote', 'pityGirls', 'pityEvo', 'pityGold',
+          'totalKills', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.uid) &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 64 &&
+        (!('nameLocked' in data) || data.nameLocked is bool) &&
+        data.role in ['player', 'admin'] &&
+        data.gold is number && data.gold >= 0 && data.gold <= 999999999 &&
+        data.diamonds is number && data.diamonds >= 0 && data.diamonds <= 999999999 &&
+        data.unlimitedCurrency is bool &&
+        data.primePoints is number && data.primePoints >= 0 && data.primePoints <= 10000000 &&
+        data.totalTopUpDiamonds is number && data.totalTopUpDiamonds >= 0 && data.totalTopUpDiamonds <= 10000000 &&
+        data.membershipTier in ['none', 'weekly', 'monthly'] &&
+        data.membershipExpiresAt is number && data.membershipExpiresAt >= 0 &&
+        data.lastDailyClaimAt is number && data.lastDailyClaimAt >= 0 &&
+        isBoundedStringList(data.ownedOutfits, 100) &&
+        isBoundedStringList(data.ownedWings, 50) &&
+        isBoundedStringList(data.ownedHeadpieces, 50) &&
+        isBoundedStringList(data.ownedShoulders, 50) &&
+        isBoundedStringList(data.ownedAuras, 50) &&
+        isBoundedStringList(data.ownedEmotes, 50) &&
+        isBoundedStringList(data.claimedTopUpMilestones, 20) &&
+        data.pityCosmic is number && data.pityCosmic >= 0 && data.pityCosmic <= 50 &&
+        data.pityEmote is number && data.pityEmote >= 0 && data.pityEmote <= 50 &&
+        data.pityGirls is number && data.pityGirls >= 0 && data.pityGirls <= 50 &&
+        data.pityEvo is number && data.pityEvo >= 0 && data.pityEvo <= 50 &&
+        data.pityGold is number && data.pityGold >= 0 && data.pityGold <= 50 &&
+        data.totalKills is number && data.totalKills >= 0 && data.totalKills <= 1000000 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidTopUpOrder(data, userId, orderId) {
+      return data.keys().hasAll([
+          'orderId', 'uid', 'packId', 'packName', 'amountInr',
+          'diamondsGranted', 'paymentMethod', 'status', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'orderId', 'uid', 'packId', 'packName', 'amountInr',
+          'diamondsGranted', 'paymentMethod', 'status', 'createdAt'
+        ]) &&
+        isValidId(data.orderId) && data.orderId == orderId && data.orderId.size() <= 64 &&
+        isValidId(data.uid) && data.uid == userId && data.uid == request.auth.uid &&
+        isValidId(data.packId) && data.packId.size() <= 48 &&
+        data.packName is string && data.packName.size() >= 1 && data.packName.size() <= 64 &&
+        data.amountInr is number && data.amountInr >= 0 && data.amountInr <= 100000 &&
+        data.diamondsGranted is number && data.diamondsGranted >= 0 && data.diamondsGranted <= 1000000 &&
+        data.paymentMethod in ['upi', 'card', 'netbanking', 'admin_grant'] &&
+        data.status == 'completed' &&
+        data.createdAt is timestamp && data.createdAt == request.time;
+    }
+
+    function isValidSpinLog(data, userId, spinId) {
+      return data.keys().hasAll([
+          'spinId', 'uid', 'bannerId', 'spinCount', 'currencyType', 'cost', 'rewardIds', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'spinId', 'uid', 'bannerId', 'spinCount', 'currencyType', 'cost', 'rewardIds', 'createdAt'
+        ]) &&
+        isValidId(data.spinId) && data.spinId == spinId && data.spinId.size() <= 64 &&
+        isValidId(data.uid) && data.uid == userId && data.uid == request.auth.uid &&
+        isValidId(data.bannerId) && data.bannerId.size() <= 48 &&
+        data.spinCount is number && data.spinCount >= 1 && data.spinCount <= 10 &&
+        data.currencyType in ['diamonds', 'gold', 'admin_free'] &&
+        data.cost is number && data.cost >= 0 && data.cost <= 100000 &&
+        data.rewardIds is list && data.rewardIds.size() >= 1 && data.rewardIds.size() <= 10 &&
+        data.rewardIds[0] is string &&
+        data.createdAt is timestamp && data.createdAt == request.time;
+    }
+
+    function isValidAdminRecord(data, adminUid) {
+      return data.keys().hasAll(['uid', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'createdAt']) &&
+        isValidId(data.uid) && data.uid == adminUid &&
+        data.createdAt is timestamp && data.createdAt == request.time;
+    }
+
+    function isValidPublicProfile(data, userId) {
+      return data.keys().hasAll([
+          'uid', 'gameId', 'displayName', 'guildName', 'bio', 'language', 'playRole',
+          'level', 'rankTier', 'rankPoints', 'totalKills', 'likes', 'honorScore',
+          'activeOutfitId', 'showcaseOutfits', 'avatarPhotoUrl', 'status',
+          'isAdmin', 'isPublic', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid', 'gameId', 'displayName', 'nameLocked', 'guildName', 'bio', 'language', 'playRole',
+          'level', 'rankTier', 'rankPoints', 'totalKills', 'likes', 'honorScore',
+          'activeOutfitId', 'showcaseOutfits', 'avatarPhotoUrl', 'status',
+          'isAdmin', 'isPublic', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.uid) && data.uid == userId &&
+        isValidGameId(data.gameId) &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 64 &&
+        (!('nameLocked' in data) || data.nameLocked is bool) &&
+        data.guildName is string && data.guildName.size() <= 32 &&
+        data.bio is string && data.bio.size() <= 120 &&
+        data.language is string && data.language.size() >= 1 && data.language.size() <= 24 &&
+        data.playRole in ['Rusher', 'Sniper', 'Support', 'IGL', 'Flanker'] &&
+        data.level is number && data.level >= 1 && data.level <= 99 &&
+        data.rankTier is string && data.rankTier.size() >= 1 && data.rankTier.size() <= 32 &&
+        data.rankPoints is number && data.rankPoints >= 0 && data.rankPoints <= 100000 &&
+        data.totalKills is number && data.totalKills >= 0 && data.totalKills <= 1000000 &&
+        data.likes is number && data.likes >= 0 && data.likes <= 10000000 &&
+        data.honorScore is number && data.honorScore >= 0 && data.honorScore <= 100 &&
+        data.activeOutfitId is string && data.activeOutfitId.size() >= 1 && data.activeOutfitId.size() <= 64 &&
+        isBoundedStringList(data.showcaseOutfits, 6) &&
+        data.avatarPhotoUrl is string && data.avatarPhotoUrl.size() <= 512 &&
+        data.status in ['online', 'in_match', 'offline'] &&
+        data.isAdmin is bool &&
+        data.isPublic == true &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidProfileLiker(data, targetUid, likerUid) {
+      return data.keys().hasAll(['likerUid', 'targetUid', 'createdAt']) &&
+        data.keys().hasOnly(['likerUid', 'targetUid', 'createdAt']) &&
+        isValidId(data.likerUid) && data.likerUid == likerUid && data.likerUid == request.auth.uid &&
+        isValidId(data.targetUid) && data.targetUid == targetUid &&
+        data.likerUid != data.targetUid &&
+        data.createdAt is timestamp && data.createdAt == request.time;
+    }
+
+    function isValidGameIdEntry(data, gameId) {
+      return data.keys().hasAll(['gameId', 'uid', 'displayName', 'createdAt']) &&
+        data.keys().hasOnly(['gameId', 'uid', 'displayName', 'createdAt']) &&
+        isValidGameId(data.gameId) && data.gameId == gameId &&
+        isValidId(data.uid) &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 64 &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidFriendRequest(data, requestId) {
+      return data.keys().hasAll([
+          'requestId', 'fromUid', 'fromGameId', 'fromName', 'fromLevel',
+          'toUid', 'toGameId', 'toName', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'requestId', 'fromUid', 'fromGameId', 'fromName', 'fromLevel',
+          'toUid', 'toGameId', 'toName', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.requestId) && data.requestId == requestId &&
+        isValidId(data.fromUid) &&
+        isValidGameId(data.fromGameId) &&
+        data.fromName is string && data.fromName.size() >= 1 && data.fromName.size() <= 64 &&
+        data.fromLevel is number && data.fromLevel >= 1 && data.fromLevel <= 99 &&
+        isValidId(data.toUid) &&
+        isValidGameId(data.toGameId) &&
+        data.toName is string && data.toName.size() >= 1 && data.toName.size() <= 64 &&
+        data.fromUid != data.toUid &&
+        data.status in ['pending', 'accepted', 'declined'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidFriendship(data, pairId) {
+      return data.keys().hasAll([
+          'pairId', 'userA', 'userB', 'participants',
+          'userAGameId', 'userAName', 'userBGameId', 'userBName', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'pairId', 'userA', 'userB', 'participants',
+          'userAGameId', 'userAName', 'userBGameId', 'userBName', 'createdAt'
+        ]) &&
+        isValidId(data.pairId) && data.pairId == pairId &&
+        isValidId(data.userA) && isValidId(data.userB) &&
+        data.userA != data.userB &&
+        isTwoParticipantList(data.participants, data.userA, data.userB) &&
+        isValidGameId(data.userAGameId) &&
+        data.userAName is string && data.userAName.size() >= 1 && data.userAName.size() <= 64 &&
+        isValidGameId(data.userBGameId) &&
+        data.userBName is string && data.userBName.size() >= 1 && data.userBName.size() <= 64 &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidGlobalMessage(data, messageId) {
+      return data.keys().hasAll([
+          'messageId', 'channel', 'senderUid', 'senderGameId',
+          'senderName', 'senderLevel', 'senderIsAdmin', 'text', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'messageId', 'channel', 'senderUid', 'senderGameId',
+          'senderName', 'senderLevel', 'senderIsAdmin', 'text', 'createdAt'
+        ]) &&
+        isValidId(data.messageId) && data.messageId == messageId && data.messageId.size() <= 64 &&
+        data.channel == 'world' &&
+        isValidId(data.senderUid) && data.senderUid == request.auth.uid &&
+        isValidGameId(data.senderGameId) &&
+        data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 64 &&
+        data.senderLevel is number && data.senderLevel >= 1 && data.senderLevel <= 99 &&
+        data.senderIsAdmin is bool &&
+        data.text is string && data.text.size() >= 1 && data.text.size() <= 240 &&
+        data.createdAt is timestamp && data.createdAt == request.time;
+    }
+
+    function isValidDirectChat(data, chatId) {
+      return data.keys().hasAll([
+          'chatId', 'userA', 'userB', 'participants', 'userAName', 'userBName',
+          'lastMessage', 'lastSenderUid', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'chatId', 'userA', 'userB', 'participants', 'userAName', 'userBName',
+          'lastMessage', 'lastSenderUid', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.chatId) && data.chatId == chatId &&
+        isValidId(data.userA) && isValidId(data.userB) &&
+        data.userA != data.userB &&
+        isTwoParticipantList(data.participants, data.userA, data.userB) &&
+        data.userAName is string && data.userAName.size() >= 1 && data.userAName.size() <= 64 &&
+        data.userBName is string && data.userBName.size() >= 1 && data.userBName.size() <= 64 &&
+        data.lastMessage is string && data.lastMessage.size() <= 240 &&
+        data.lastSenderUid is string && data.lastSenderUid.size() <= 128 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidDirectMessage(data, chatId, messageId) {
+      return data.keys().hasAll([
+          'messageId', 'chatId', 'senderUid', 'recipientUid',
+          'participants', 'senderName', 'text', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'messageId', 'chatId', 'senderUid', 'recipientUid',
+          'participants', 'senderName', 'text', 'createdAt'
+        ]) &&
+        isValidId(data.messageId) && data.messageId == messageId && data.messageId.size() <= 64 &&
+        isValidId(data.chatId) && data.chatId == chatId &&
+        isValidId(data.senderUid) && data.senderUid == request.auth.uid &&
+        isValidId(data.recipientUid) && data.recipientUid != data.senderUid &&
+        data.participants is list && data.participants.size() == 2 &&
+        data.senderUid in data.participants && data.recipientUid in data.participants &&
+        data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 64 &&
+        data.text is string && data.text.size() >= 1 && data.text.size() <= 400 &&
+        data.createdAt is timestamp && data.createdAt == request.time;
+    }
+
+    function isValidPlayerMail(data, userId, mailId) {
+      return data.keys().hasAll([
+          'mailId', 'recipientUid', 'senderUid', 'senderName', 'category',
+          'title', 'body', 'rewardGold', 'rewardDiamonds',
+          'isRead', 'isClaimed', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'mailId', 'recipientUid', 'senderUid', 'senderName', 'category',
+          'title', 'body', 'rewardGold', 'rewardDiamonds',
+          'isRead', 'isClaimed', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.mailId) && data.mailId == mailId && data.mailId.size() <= 64 &&
+        isValidId(data.recipientUid) && data.recipientUid == userId &&
+        isValidId(data.senderUid) &&
+        data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 64 &&
+        data.category in ['system', 'reward', 'gift', 'friend'] &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 80 &&
+        data.body is string && data.body.size() >= 1 && data.body.size() <= 500 &&
+        data.rewardGold is number && data.rewardGold >= 0 && data.rewardGold <= 100000 &&
+        data.rewardDiamonds is number && data.rewardDiamonds >= 0 && data.rewardDiamonds <= 10000 &&
+        data.isRead is bool &&
+        data.isClaimed is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAreaRoomPlayer(data, roomId, userId) {
+      return data.keys().hasAll([
+          'uid', 'roomId', 'displayName', 'bodyType', 'skinColor', 'hairStyle', 'hairColor',
+          'faceExpression', 'outfitId', 'x', 'y', 'z', 'yaw', 'anim', 'inPvpZone',
+          'isAdmin', 'updatedAtMs', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid', 'roomId', 'displayName', 'bodyType', 'skinColor', 'hairStyle', 'hairColor',
+          'faceExpression', 'outfitId', 'x', 'y', 'z', 'yaw', 'anim', 'inPvpZone',
+          'isAdmin', 'updatedAtMs', 'updatedAt'
+        ]) &&
+        isValidId(data.uid) && data.uid == userId && data.uid == request.auth.uid &&
+        isValidId(data.roomId) && data.roomId == roomId && data.roomId.size() <= 32 &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 64 &&
+        data.bodyType in ['boy', 'girl'] &&
+        data.skinColor is string && data.skinColor.size() >= 1 && data.skinColor.size() <= 16 &&
+        data.hairStyle is string && data.hairStyle.size() >= 1 && data.hairStyle.size() <= 32 &&
+        data.hairColor is string && data.hairColor.size() >= 1 && data.hairColor.size() <= 16 &&
+        data.faceExpression is string && data.faceExpression.size() >= 1 && data.faceExpression.size() <= 32 &&
+        data.outfitId is string && data.outfitId.size() >= 1 && data.outfitId.size() <= 64 &&
+        data.x is number && data.x >= -1200 && data.x <= 1200 &&
+        data.y is number && data.y >= -100 && data.y <= 500 &&
+        data.z is number && data.z >= -1200 && data.z <= 1200 &&
+        data.yaw is number && data.yaw >= -100 && data.yaw <= 100 &&
+        data.anim in ['idle', 'walk', 'run', 'jump'] &&
+        data.inPvpZone is bool &&
+        data.isAdmin is bool &&
+        data.updatedAtMs is number && data.updatedAtMs >= 0 &&
+        data.updatedAt is timestamp && data.updatedAt == request.time;
+    }
+
+    // --- Collection: /admins/{adminUid} ---
+    match /admins/{adminUid} {
+      allow get: if isSignedIn() && isValidId(adminUid) && (request.auth.uid == adminUid || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isAdmin() && isValidId(adminUid) && isValidAdminRecord(incoming(), adminUid);
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(adminUid);
+    }
+
+    // --- Collection: /users/{userId} (Private Economy & Mailbox) ---
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isVerified() &&
+        isValidId(userId) &&
+        isOwner(userId) &&
+        isValidUserProfile(incoming()) &&
+        incoming().uid == userId &&
+        incoming().uid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (incoming().role == 'player' && incoming().unlimitedCurrency == false)
+        );
+
+      allow update: if isVerified() &&
+        isValidId(userId) &&
+        isValidUserProfile(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          (
+            isAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName', 'nameLocked', 'role', 'gold', 'diamonds', 'unlimitedCurrency',
+              'primePoints', 'totalTopUpDiamonds', 'membershipTier', 'membershipExpiresAt',
+              'lastDailyClaimAt', 'ownedOutfits', 'ownedWings', 'ownedHeadpieces',
+              'ownedShoulders', 'ownedAuras', 'ownedEmotes', 'claimedTopUpMilestones',
+              'pityCosmic', 'pityEmote', 'pityGirls', 'pityEvo', 'pityGold',
+              'totalKills', 'updatedAt'
+            ])
+          ) ||
+          (
+            isOwner(userId) &&
+            incoming().role == existing().role &&
+            incoming().unlimitedCurrency == existing().unlimitedCurrency &&
+            (
+              !('nameLocked' in existing()) ||
+              existing().nameLocked == false ||
+              (incoming().displayName == existing().displayName && incoming().nameLocked == true)
+            ) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName', 'nameLocked', 'gold', 'diamonds',
+              'primePoints', 'totalTopUpDiamonds', 'membershipTier', 'membershipExpiresAt',
+              'lastDailyClaimAt', 'ownedOutfits', 'ownedWings', 'ownedHeadpieces',
+              'ownedShoulders', 'ownedAuras', 'ownedEmotes', 'claimedTopUpMilestones',
+              'pityCosmic', 'pityEmote', 'pityGirls', 'pityEvo', 'pityGold',
+              'totalKills', 'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isAdmin() && isValidId(userId);
+
+      // Subcollection: /users/{userId}/topupOrders/{orderId}
+      match /topupOrders/{orderId} {
+        allow get: if isSignedIn() && isValidId(userId) && isValidId(orderId) && (isOwner(userId) || isAdmin());
+        allow list: if isSignedIn() && isValidId(userId) && (resource.data.uid == request.auth.uid || isAdmin());
+        allow create: if isVerified() &&
+          isValidId(userId) &&
+          isValidId(orderId) &&
+          isOwner(userId) &&
+          isValidTopUpOrder(incoming(), userId, orderId) &&
+          (incoming().paymentMethod != 'admin_grant' || isAdmin()) &&
+          exists(/databases/$(database)/documents/users/$(userId));
+        allow update: if false;
+        allow delete: if false;
+      }
+
+      // Subcollection: /users/{userId}/spinLogs/{spinId}
+      match /spinLogs/{spinId} {
+        allow get: if isSignedIn() && isValidId(userId) && isValidId(spinId) && (isOwner(userId) || isAdmin());
+        allow list: if isSignedIn() && isValidId(userId) && (resource.data.uid == request.auth.uid || isAdmin());
+        allow create: if isVerified() &&
+          isValidId(userId) &&
+          isValidId(spinId) &&
+          isOwner(userId) &&
+          isValidSpinLog(incoming(), userId, spinId) &&
+          (incoming().currencyType != 'admin_free' || isAdmin()) &&
+          exists(/databases/$(database)/documents/users/$(userId));
+        allow update: if false;
+        allow delete: if false;
+      }
+
+      // Subcollection: /users/{userId}/mails/{mailId}
+      match /mails/{mailId} {
+        allow get: if isSignedIn() && isValidId(userId) && isValidId(mailId) && (isOwner(userId) || isAdmin());
+        allow list: if isSignedIn() && isValidId(userId) && (resource.data.recipientUid == request.auth.uid || isAdmin());
+
+        allow create: if isVerified() &&
+          isValidId(userId) &&
+          isValidId(mailId) &&
+          isValidPlayerMail(incoming(), userId, mailId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          incoming().isRead == false &&
+          incoming().isClaimed == false &&
+          exists(/databases/$(database)/documents/users/$(userId)) &&
+          (
+            isAdmin() ||
+            (
+              isOwner(userId) &&
+              incoming().senderUid == 'system_hq' &&
+              incoming().category in ['system', 'reward'] &&
+              incoming().rewardGold <= 1500 &&
+              incoming().rewardDiamonds <= 50
+            ) ||
+            (
+              incoming().senderUid == request.auth.uid &&
+              request.auth.uid != userId &&
+              incoming().category in ['friend', 'gift'] &&
+              incoming().rewardGold <= 500 &&
+              incoming().rewardDiamonds == 0
+            )
+          );
+
+        allow update: if isVerified() &&
+          isValidId(userId) &&
+          isValidId(mailId) &&
+          isValidPlayerMail(incoming(), userId, mailId) &&
+          incoming().mailId == existing().mailId &&
+          incoming().recipientUid == existing().recipientUid &&
+          incoming().senderUid == existing().senderUid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          (
+            isAdmin() ||
+            (
+              isOwner(userId) &&
+              incoming().isRead == true &&
+              incoming().isClaimed == existing().isClaimed &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['isRead', 'updatedAt'])
+            ) ||
+            (
+              isOwner(userId) &&
+              existing().isClaimed == false &&
+              incoming().isClaimed == true &&
+              incoming().isRead == true &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['isRead', 'isClaimed', 'updatedAt'])
+            )
+          );
+
+        allow delete: if isVerified() && isValidId(userId) && isValidId(mailId) && (isOwner(userId) || isAdmin());
+      }
+    }
+
+    // --- Collection: /publicProfiles/{userId} (PII-Free Public Social Profile) ---
+    match /publicProfiles/{userId} {
+      allow get: if isSignedIn() && isValidId(userId);
+      allow list: if isSignedIn() && resource.data.isPublic == true;
+
+      allow create: if isVerified() &&
+        isValidId(userId) &&
+        isOwner(userId) &&
+        isValidPublicProfile(incoming(), userId) &&
+        incoming().uid == request.auth.uid &&
+        incoming().likes == 0 &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (incoming().isAdmin == false || isAdmin());
+
+      allow update: if isVerified() &&
+        isValidId(userId) &&
+        isValidPublicProfile(incoming(), userId) &&
+        incoming().uid == existing().uid &&
+        incoming().gameId == existing().gameId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          (
+            isAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName', 'nameLocked', 'guildName', 'bio', 'language', 'playRole',
+              'level', 'rankTier', 'rankPoints', 'totalKills', 'likes',
+              'honorScore', 'activeOutfitId', 'showcaseOutfits', 'avatarPhotoUrl',
+              'status', 'isAdmin', 'updatedAt'
+            ])
+          ) ||
+          (
+            isOwner(userId) &&
+            incoming().likes == existing().likes &&
+            incoming().isAdmin == existing().isAdmin &&
+            (
+              !('nameLocked' in existing()) ||
+              existing().nameLocked == false ||
+              (incoming().displayName == existing().displayName && incoming().nameLocked == true)
+            ) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName', 'nameLocked', 'guildName', 'bio', 'language', 'playRole',
+              'level', 'rankTier', 'rankPoints', 'totalKills', 'honorScore',
+              'activeOutfitId', 'showcaseOutfits', 'avatarPhotoUrl', 'status', 'updatedAt'
+            ])
+          ) ||
+          (
+            request.auth.uid != userId &&
+            incoming().likes == existing().likes + 1 &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['likes', 'updatedAt']) &&
+            existsAfter(/databases/$(database)/documents/publicProfiles/$(userId)/likers/$(request.auth.uid))
+          )
+        );
+
+      allow delete: if isAdmin() && isValidId(userId);
+
+      match /likers/{likerUid} {
+        allow get: if isSignedIn() && isValidId(userId) && isValidId(likerUid) &&
+          (request.auth.uid == likerUid || isOwner(userId) || isAdmin());
+        allow list: if isSignedIn() && isValidId(userId) && (resource.data.targetUid == request.auth.uid || isAdmin());
+        allow create: if isVerified() &&
+          isValidId(userId) &&
+          isValidId(likerUid) &&
+          request.auth.uid == likerUid &&
+          isValidProfileLiker(incoming(), userId, likerUid) &&
+          exists(/databases/$(database)/documents/publicProfiles/$(userId));
+        allow update: if false;
+        allow delete: if isAdmin() && isValidId(userId) && isValidId(likerUid);
+      }
+    }
+
+    // --- Collection: /gameIdDirectory/{gameId} (Unique Game ID Lookup) ---
+    match /gameIdDirectory/{gameId} {
+      allow get: if isSignedIn() && isValidGameId(gameId);
+      allow list: if false;
+
+      allow create: if isVerified() &&
+        isValidGameId(gameId) &&
+        isValidGameIdEntry(incoming(), gameId) &&
+        incoming().uid == request.auth.uid &&
+        incoming().createdAt == request.time;
+
+      allow update: if isVerified() &&
+        isValidGameId(gameId) &&
+        isValidGameIdEntry(incoming(), gameId) &&
+        existing().uid == request.auth.uid &&
+        incoming().uid == existing().uid &&
+        incoming().gameId == existing().gameId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['displayName']) &&
+        (
+          isAdmin() ||
+          incoming().displayName == get(/databases/$(database)/documents/users/$(request.auth.uid)).data.displayName
+        );
+
+      allow delete: if isAdmin() && isValidGameId(gameId);
+    }
+
+    // --- Collection: /friendRequests/{requestId} ---
+    match /friendRequests/{requestId} {
+      allow get: if isSignedIn() && isValidId(requestId) &&
+        (existing().fromUid == request.auth.uid || existing().toUid == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() &&
+        (resource.data.fromUid == request.auth.uid || resource.data.toUid == request.auth.uid || isAdmin());
+
+      allow create: if isVerified() &&
+        isValidId(requestId) &&
+        isValidFriendRequest(incoming(), requestId) &&
+        incoming().fromUid == request.auth.uid &&
+        incoming().status == 'pending' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        exists(/databases/$(database)/documents/publicProfiles/$(incoming().toUid));
+
+      allow update: if isVerified() &&
+        isValidId(requestId) &&
+        isValidFriendRequest(incoming(), requestId) &&
+        incoming().requestId == existing().requestId &&
+        incoming().fromUid == existing().fromUid &&
+        incoming().toUid == existing().toUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            existing().toUid == request.auth.uid &&
+            existing().status == 'pending' &&
+            incoming().status in ['accepted', 'declined'] &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isVerified() && isValidId(requestId) &&
+        (existing().fromUid == request.auth.uid || existing().toUid == request.auth.uid || isAdmin());
+    }
+
+    // --- Collection: /friendships/{pairId} ---
+    match /friendships/{pairId} {
+      allow get: if isSignedIn() && isValidId(pairId) &&
+        (existing().userA == request.auth.uid || existing().userB == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() &&
+        (request.auth.uid in resource.data.participants || isAdmin());
+
+      allow create: if isVerified() &&
+        isValidId(pairId) &&
+        isValidFriendship(incoming(), pairId) &&
+        (incoming().userA == request.auth.uid || incoming().userB == request.auth.uid) &&
+        incoming().createdAt == request.time &&
+        exists(/databases/$(database)/documents/publicProfiles/$(incoming().userA)) &&
+        exists(/databases/$(database)/documents/publicProfiles/$(incoming().userB));
+
+      allow update: if false;
+
+      allow delete: if isVerified() && isValidId(pairId) &&
+        (existing().userA == request.auth.uid || existing().userB == request.auth.uid || isAdmin());
+    }
+
+    // --- Collection: /globalMessages/{messageId} ---
+    match /globalMessages/{messageId} {
+      allow get: if isSignedIn() && isValidId(messageId);
+      allow list: if isSignedIn() && resource.data.channel == 'world';
+
+      allow create: if isVerified() &&
+        isValidId(messageId) &&
+        isValidGlobalMessage(incoming(), messageId) &&
+        (incoming().senderIsAdmin == false || isAdmin());
+
+      allow update: if false;
+
+      allow delete: if isVerified() && isValidId(messageId) &&
+        (existing().senderUid == request.auth.uid || isAdmin());
+    }
+
+    // --- Collection: /directChats/{chatId} & /messages/{messageId} ---
+    match /directChats/{chatId} {
+      allow get: if isSignedIn() && isValidId(chatId) &&
+        (existing().userA == request.auth.uid || existing().userB == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() &&
+        (request.auth.uid in resource.data.participants || isAdmin());
+
+      allow create: if isVerified() &&
+        isValidId(chatId) &&
+        isValidDirectChat(incoming(), chatId) &&
+        (incoming().userA == request.auth.uid || incoming().userB == request.auth.uid) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        exists(/databases/$(database)/documents/publicProfiles/$(incoming().userA)) &&
+        exists(/databases/$(database)/documents/publicProfiles/$(incoming().userB));
+
+      allow update: if isVerified() &&
+        isValidId(chatId) &&
+        isValidDirectChat(incoming(), chatId) &&
+        incoming().chatId == existing().chatId &&
+        incoming().userA == existing().userA &&
+        incoming().userB == existing().userB &&
+        incoming().participants == existing().participants &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            (existing().userA == request.auth.uid || existing().userB == request.auth.uid) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['lastMessage', 'lastSenderUid', 'userAName', 'userBName', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isAdmin() && isValidId(chatId);
+
+      match /messages/{messageId} {
+        allow get: if isSignedIn() && isValidId(chatId) && isValidId(messageId) &&
+          (
+            isAdmin() ||
+            get(/databases/$(database)/documents/directChats/$(chatId)).data.userA == request.auth.uid ||
+            get(/databases/$(database)/documents/directChats/$(chatId)).data.userB == request.auth.uid
+          );
+
+        allow list: if isSignedIn() && isValidId(chatId) &&
+          (request.auth.uid in resource.data.participants || isAdmin());
+
+        allow create: if isVerified() &&
+          isValidId(chatId) &&
+          isValidId(messageId) &&
+          isValidDirectMessage(incoming(), chatId, messageId) &&
+          (
+            get(/databases/$(database)/documents/directChats/$(chatId)).data.userA == request.auth.uid ||
+            get(/databases/$(database)/documents/directChats/$(chatId)).data.userB == request.auth.uid
+          );
+
+        allow update: if false;
+
+        allow delete: if isVerified() && isValidId(chatId) && isValidId(messageId) &&
+          (existing().senderUid == request.auth.uid || isAdmin());
+      }
+    }
+
+    // --- Collection: /areaRooms/{roomId}/players/{userId} (Live 15-Player Area Sync) ---
+    match /areaRooms/{roomId}/players/{userId} {
+      allow get: if isSignedIn() && isValidId(roomId) && isValidId(userId);
+      allow list: if isSignedIn() && isValidId(roomId) && resource.data.roomId == roomId;
+
+      allow create: if isVerified() &&
+        isValidId(roomId) &&
+        isValidId(userId) &&
+        isOwner(userId) &&
+        isValidAreaRoomPlayer(incoming(), roomId, userId) &&
+        (incoming().isAdmin == false || isAdmin());
+
+      allow update: if isVerified() &&
+        isValidId(roomId) &&
+        isValidId(userId) &&
+        isOwner(userId) &&
+        isValidAreaRoomPlayer(incoming(), roomId, userId) &&
+        incoming().uid == existing().uid &&
+        incoming().roomId == existing().roomId &&
+        (incoming().isAdmin == false || isAdmin());
+
+      allow delete: if isSignedIn() && isValidId(roomId) && isValidId(userId) && (isOwner(userId) || isAdmin());
+    }
+  }
+}

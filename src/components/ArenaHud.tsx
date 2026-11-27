@@ -1,0 +1,872 @@
+import { useEffect, useRef, useState } from 'react';
+import {
+  Crosshair,
+  Eye,
+  Flame,
+  Map as MapIcon,
+  RotateCcw,
+  Scissors,
+  Shield,
+  Skull,
+  Sparkles,
+  Swords,
+  TrainFront,
+  Users,
+  Volume2,
+  VolumeX,
+  X,
+  Zap,
+} from 'lucide-react';
+import type {
+  ArenaCommandBridge,
+  ArenaHudSnapshot,
+  ArenaWeaponId,
+} from '../types/arena';
+import { ARENA_WEAPON_LIST, ARENA_WEAPONS } from '../types/arena';
+import type { AnimationName } from '../types/rig';
+import { FAST_TRAVEL_SPOTS } from '../three/sakuraTextures';
+
+interface ArenaHudProps {
+  hud: ArenaHudSnapshot;
+  commands: ArenaCommandBridge | null;
+  audioMuted: boolean;
+  onToggleAudioMuted: () => void;
+  roomLabel: string;
+  playerCount: number;
+  maxPlayers: number;
+  isAdmin: boolean;
+}
+
+const QUICK_EMOTES: Array<{ id: AnimationName; label: string }> = [
+  { id: 'fly', label: 'Fly' },
+  { id: 'backflip', label: 'Backflip' },
+  { id: 'siuuu', label: 'Siuuu' },
+  { id: 'griddy', label: 'Griddy' },
+];
+
+const PVP_SPOTS = FAST_TRAVEL_SPOTS.filter((s) => s.isPvp);
+const SAFE_SPOTS = FAST_TRAVEL_SPOTS.filter((s) => !s.isPvp);
+
+function detectTouchHud(): boolean {
+  if (typeof window === 'undefined') return false;
+  return (
+    window.matchMedia?.('(pointer: coarse)').matches ||
+    (navigator.maxTouchPoints > 0 && window.innerWidth < 1100)
+  );
+}
+
+export function ArenaHud({
+  hud,
+  commands,
+  audioMuted,
+  onToggleAudioMuted,
+  roomLabel,
+  playerCount,
+  maxPlayers,
+  isAdmin,
+}: ArenaHudProps) {
+  const [mapOpen, setMapOpen] = useState(false);
+  const [isTouch, setIsTouch] = useState<boolean>(detectTouchHud);
+  const minimapCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const radarCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const [radarLayout, setRadarLayout] = useState<{ dx: number; dy: number; scale: number; editing: boolean }>(() => {
+    const existing = (window as unknown as { __HUD_MAP_LAYOUT__?: { dx: number; dy: number; scale: number; editing?: boolean } }).__HUD_MAP_LAYOUT__;
+    return existing
+      ? { dx: existing.dx || 0, dy: existing.dy || 0, scale: existing.scale || 1, editing: Boolean(existing.editing) }
+      : { dx: 0, dy: 0, scale: 1, editing: false };
+  });
+
+  useEffect(() => {
+    const update = () => setIsTouch(detectTouchHud());
+    const mq = window.matchMedia?.('(pointer: coarse)');
+    mq?.addEventListener?.('change', update);
+    window.addEventListener('resize', update);
+    return () => {
+      mq?.removeEventListener?.('change', update);
+      window.removeEventListener('resize', update);
+    };
+  }, []);
+
+  // Listen for live HUD layout editor updates for the circular radar minimap
+  useEffect(() => {
+    const onMapLayout = (e: Event) => {
+      const detail = (e as CustomEvent).detail as { dx: number; dy: number; scale: number; editing?: boolean } | undefined;
+      if (detail) {
+        setRadarLayout({
+          dx: detail.dx || 0,
+          dy: detail.dy || 0,
+          scale: detail.scale || 1,
+          editing: Boolean(detail.editing),
+        });
+      }
+    };
+    window.addEventListener('hudMapLayout', onMapLayout);
+    return () => window.removeEventListener('hudMapLayout', onMapLayout);
+  }, []);
+
+  // Toggle Sakura Map & Fast Travel drawer with [M]
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
+      if (e.code === 'KeyM') {
+        e.preventDefault();
+        setMapOpen((prev) => {
+          const next = !prev;
+          if (next && document.pointerLockElement) {
+            document.exitPointerLock?.();
+          }
+          return next;
+        });
+      } else if (e.code === 'Escape' && mapOpen) {
+        setMapOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [mapOpen]);
+
+  // Redraw live Sakura Circular Radar & Full Map Drawer throttled to ~8Hz so 2D canvas doesn't bottleneck mobile FPS
+  const lastRadarDrawRef = useRef({ time: 0, x: Number.NaN, z: Number.NaN, yaw: Number.NaN, bots: -1 });
+  useEffect(() => {
+    const now = performance.now();
+    const prev = lastRadarDrawRef.current;
+    const moved = Math.hypot(hud.playerX - prev.x, hud.playerZ - prev.z) > 0.35;
+    const turned = Math.abs(hud.playerYaw - prev.yaw) > 0.07;
+    const botsChanged = hud.botCount !== prev.bots;
+    const elapsedOk = now - prev.time >= 120;
+
+    if (radarCanvasRef.current && (Number.isNaN(prev.x) || botsChanged || (elapsedOk && (moved || turned || now - prev.time >= 450)))) {
+      prev.time = now;
+      prev.x = hud.playerX;
+      prev.z = hud.playerZ;
+      prev.yaw = hud.playerYaw;
+      prev.bots = hud.botCount;
+      commands?.drawMinimap(radarCanvasRef.current);
+    }
+    if (mapOpen && minimapCanvasRef.current) {
+      commands?.drawMinimap(minimapCanvasRef.current);
+    }
+  }, [mapOpen, commands, hud.playerX, hud.playerZ, hud.playerYaw, hud.trainX, hud.trainZ, hud.botCount]);
+
+  const combatActive = hud.inPvpZone && !hud.isDead && !hud.isRidingMetro;
+  const activeSpec = ARENA_WEAPONS[hud.weapon];
+  const isScoped = combatActive && hud.weapon === 'surgeBlaster' && hud.scopeBlend > 0.35;
+  const scopeOpacity = Math.min(1, Math.max(0, (hud.scopeBlend - 0.35) / 0.55));
+  const isArScoped = combatActive && hud.weapon === 'surgeGun' && hud.scopeBlend > 0.28;
+  const arScopeOpacity = Math.min(1, Math.max(0, (hud.scopeBlend - 0.28) / 0.45));
+  const abilityReady = hud.abilityCooldown <= 0.05;
+  const hpPct = Math.max(0, Math.min(100, (hud.hp / hud.maxHp) * 100));
+
+  return (
+    <div className="fixed inset-0 z-10 pointer-events-none select-none overflow-hidden">
+      {/* 1. Red Damage Vignette Flash */}
+      {hud.damageFlash > 0.02 && (
+        <div
+          className="absolute inset-0 transition-opacity duration-75"
+          style={{
+            opacity: hud.damageFlash * 0.72,
+            background:
+              'radial-gradient(circle at center, rgba(239,68,68,0) 48%, rgba(220,38,38,0.58) 100%)',
+          }}
+        />
+      )}
+
+      {/* 1A. Live Circular Roblox-Style Translucent Radar Minimap (Synced with HUD Layout Editor) */}
+      <button
+        type="button"
+        onClick={() => {
+          if (!radarLayout.editing) setMapOpen(true);
+        }}
+        title="Tap to open Sakura Map & Fast Travel [M]"
+        className="fixed z-20 w-[88px] h-[88px] sm:w-[100px] sm:h-[100px] [@media(max-height:420px)]:w-[70px] [@media(max-height:420px)]:h-[70px] [@media(max-height:290px)]:w-[56px] [@media(max-height:290px)]:h-[56px] rounded-full overflow-hidden bg-black/45 border border-white/50 backdrop-blur-[2px] shadow-[0_6px_22px_rgba(0,0,0,0.45)] pointer-events-auto active:scale-95 transition-transform cursor-pointer"
+        style={{
+          left: 'calc(12px + env(safe-area-inset-left, 0px))',
+          top: 'calc(54px + env(safe-area-inset-top, 0px))',
+          transform: `translate(${radarLayout.dx}px, ${radarLayout.dy}px) scale(${radarLayout.scale})`,
+          transformOrigin: 'left top',
+          WebkitTapHighlightColor: 'transparent',
+        }}
+      >
+        <canvas ref={radarCanvasRef} width={160} height={160} className="w-full h-full block" />
+        <span className="absolute bottom-1 left-1/2 -translate-x-1/2 px-1.5 py-0.5 rounded-full bg-black/65 border border-white/25 text-[8px] font-bold uppercase tracking-wider text-white/90">
+          MAP
+        </span>
+      </button>
+
+      {/* 1B. Top-Center Zone Indicator + Compact Mobile Vitals Strip */}
+      <div
+        className="fixed left-1/2 -translate-x-1/2 z-20 flex flex-col items-center gap-1.5 max-w-[44vw] sm:max-w-[38vw] lg:max-w-none"
+        style={{ top: 'calc(10px + env(safe-area-inset-top, 0px))' }}
+      >
+        <div
+          className={`flex items-center gap-1.5 px-2.5 sm:px-3 h-9 rounded-full border backdrop-blur-[3px] text-[10px] sm:text-xs font-semibold tracking-wide shadow-[0_6px_24px_rgba(0,0,0,0.45)] ${
+            hud.inPvpZone
+              ? 'bg-rose-950/60 border-rose-300/60 text-white'
+              : 'bg-black/40 border-white/45 text-white'
+          }`}
+        >
+          {hud.inPvpZone ? (
+            <Swords className="w-3.5 h-3.5 text-rose-300 shrink-0" />
+          ) : (
+            <Shield className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
+          )}
+          <span className="uppercase font-bold whitespace-nowrap">
+            {hud.inPvpZone ? 'Hospital PVP' : 'Safe Zone'}
+          </span>
+          <span className="opacity-45">·</span>
+          <span className="inline-flex items-center gap-1 font-mono text-[10px] sm:text-[11px] text-emerald-200 whitespace-nowrap">
+            <Users className="w-3 h-3 shrink-0" />
+            <span>{playerCount}/{maxPlayers}</span>
+          </span>
+          <span className="opacity-45 hidden lg:inline">·</span>
+          <span className="text-white/85 truncate max-w-[130px] hidden lg:inline">{roomLabel}</span>
+        </div>
+
+        {/* Compact Mobile HP / Kills Strip (Visible on mobile/tablet where desktop bottom dock is hidden) */}
+        {hud.inPvpZone && (
+          <div className="lg:hidden flex items-center gap-2.5 px-3 py-1 rounded-full bg-black/40 border border-white/40 backdrop-blur-[3px] text-[11px] text-white">
+            <div className="flex items-center gap-1.5">
+              <span className="font-mono font-bold text-[10px] text-white/80">HP</span>
+              <div className="w-16 h-2 rounded-full bg-black/55 border border-white/25 overflow-hidden">
+                <div
+                  className={`h-full transition-all duration-100 ${
+                    hpPct > 50 ? 'bg-emerald-400' : hpPct > 25 ? 'bg-amber-400' : 'bg-rose-500'
+                  }`}
+                  style={{ width: `${hpPct}%` }}
+                />
+              </div>
+              <span className="font-mono font-bold tabular-nums">{hud.hp}</span>
+            </div>
+            <span className="opacity-40">|</span>
+            <span className="font-mono">
+              K <strong className="text-sky-300">{hud.kills}</strong>
+            </span>
+          </div>
+        )}
+
+        {/* Zone Transition Toast */}
+        {hud.zoneToast && (
+          <div className="px-3.5 py-1 rounded-full bg-black/55 backdrop-blur-[3px] border border-white/35 text-[11px] font-medium text-white shadow-lg text-center max-w-[85vw]">
+            {hud.zoneToast}
+          </div>
+        )}
+      </div>
+
+      {/* 2. AMP-10 Optical Sniper Scope Overlay (ONLY inside Hospital PVP) */}
+      {isScoped && (
+        <div
+          className="absolute inset-0 flex items-center justify-center"
+          style={{ opacity: scopeOpacity }}
+        >
+          <div
+            className="absolute inset-0"
+            style={{
+              background:
+                'radial-gradient(circle at center, rgba(2,6,23,0) 0%, rgba(2,6,23,0.08) 33%, rgba(2,6,23,0.96) 44%, rgba(2,6,23,1) 60%)',
+            }}
+          />
+
+          <svg
+            viewBox="0 0 600 600"
+            className="relative w-[min(78vmin,640px)] h-[min(78vmin,640px)]"
+            aria-hidden="true"
+          >
+            <circle cx="300" cy="300" r="268" fill="none" stroke="rgba(56, 189, 248, 0.5)" strokeWidth="2" />
+            <circle
+              cx="300"
+              cy="300"
+              r="254"
+              fill="none"
+              stroke="rgba(148, 163, 184, 0.22)"
+              strokeWidth="1"
+              strokeDasharray="6 10"
+            />
+            <line x1="34" y1="300" x2="286" y2="300" stroke="rgba(224,242,254,0.75)" strokeWidth="1.2" />
+            <line x1="314" y1="300" x2="566" y2="300" stroke="rgba(224,242,254,0.75)" strokeWidth="1.2" />
+            <line x1="300" y1="34" x2="300" y2="286" stroke="rgba(224,242,254,0.75)" strokeWidth="1.2" />
+            <line x1="300" y1="314" x2="300" y2="566" stroke="rgba(224,242,254,0.75)" strokeWidth="1.2" />
+            <line x1="34" y1="300" x2="155" y2="300" stroke="#38bdf8" strokeWidth="3.2" />
+            <line x1="445" y1="300" x2="566" y2="300" stroke="#38bdf8" strokeWidth="3.2" />
+            <line x1="300" y1="445" x2="300" y2="566" stroke="#38bdf8" strokeWidth="3.2" />
+            {[-90, -60, -30, 30, 60, 90].map((off) => (
+              <g key={off}>
+                <line x1={300 + off} y1="294" x2={300 + off} y2="306" stroke="rgba(56,189,248,0.85)" strokeWidth="1.4" />
+                <line x1="294" y1={300 + off} x2="306" y2={300 + off} stroke="rgba(56,189,248,0.85)" strokeWidth="1.4" />
+              </g>
+            ))}
+            <circle cx="300" cy="300" r="3.2" fill="#38bdf8" />
+            <circle cx="300" cy="300" r="1.4" fill="#ffffff" />
+          </svg>
+
+          <div className="absolute top-1/2 left-1/2 translate-x-[min(22vmin,170px)] -translate-y-4 font-mono-num text-xs text-sky-300 tracking-wider">
+            <div className="font-semibold">{hud.scopeZoomIndex === 1 ? '5.0×' : '2.5×'} ZOOM</div>
+            <div className="text-[10px] text-sky-400/80">SCROLL / Z</div>
+          </div>
+        </div>
+      )}
+
+      {/* 2B. MED-50 AR Crystal-Clear See-Through Red-Dot Scope Overlay (ONLY inside Hospital PVP) */}
+      {isArScoped && (
+        <div
+          className="absolute inset-0 flex items-center justify-center"
+          style={{ opacity: arScopeOpacity }}
+        >
+          <div
+            className="absolute inset-0"
+            style={{
+              background:
+                'radial-gradient(circle at center, rgba(2,6,23,0) 0%, rgba(2,6,23,0) 42%, rgba(2,6,23,0.38) 100%)',
+            }}
+          />
+
+          <svg
+            viewBox="0 0 420 420"
+            className="relative w-[min(54vmin,420px)] h-[min(54vmin,420px)]"
+            aria-hidden="true"
+          >
+            <rect x="190" y="24" width="40" height="22" rx="4" fill="#141820" stroke="#2c3442" strokeWidth="1.5" />
+            <rect x="374" y="190" width="20" height="40" rx="4" fill="#141820" stroke="#2c3442" strokeWidth="1.5" />
+            <circle cx="210" cy="210" r="160" fill="rgba(56, 189, 248, 0.025)" stroke="#12161e" strokeWidth="22" />
+            <circle cx="210" cy="210" r="171" fill="none" stroke="rgba(148, 163, 184, 0.35)" strokeWidth="1.5" />
+            <circle cx="210" cy="210" r="149" fill="none" stroke="rgba(203, 213, 225, 0.22)" strokeWidth="1.5" />
+            <line x1="210" y1="168" x2="210" y2="186" stroke="rgba(255, 59, 92, 0.55)" strokeWidth="1.5" strokeLinecap="round" />
+            <line x1="210" y1="234" x2="210" y2="252" stroke="rgba(255, 59, 92, 0.55)" strokeWidth="1.5" strokeLinecap="round" />
+            <line x1="168" y1="210" x2="186" y2="210" stroke="rgba(255, 59, 92, 0.55)" strokeWidth="1.5" strokeLinecap="round" />
+            <line x1="234" y1="210" x2="252" y2="210" stroke="rgba(255, 59, 92, 0.55)" strokeWidth="1.5" strokeLinecap="round" />
+            <circle cx="210" cy="210" r="6.5" fill="rgba(255, 42, 75, 0.25)" />
+            <circle cx="210" cy="210" r="2.8" fill="#ff2a4b" />
+            <circle cx="210" cy="210" r="1.2" fill="#ffffff" />
+          </svg>
+        </div>
+      )}
+
+      {/* 3. Dynamic Center Crosshair (ONLY inside Hospital PVP when unscoped) */}
+      {combatActive && !isScoped && !isArScoped && !hud.showcaseEmote && !mapOpen && (
+        <div className="absolute inset-0 flex items-center justify-center">
+          <div className="relative flex items-center justify-center">
+            {hud.weapon === 'scissors' ? (
+              <svg width="44" height="44" viewBox="0 0 44 44" aria-hidden="true">
+                <path
+                  d="M12 14 L18 22 L12 30"
+                  fill="none"
+                  stroke="#22d3ee"
+                  strokeWidth="2.2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+                <path
+                  d="M32 14 L26 22 L32 30"
+                  fill="none"
+                  stroke="#22d3ee"
+                  strokeWidth="2.2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+                <circle cx="22" cy="22" r="2.2" fill="#e0f2fe" />
+              </svg>
+            ) : (
+              <div className="relative w-16 h-16 flex items-center justify-center">
+                <div className="w-1 h-1 rounded-full bg-sky-200 shadow-[0_0_6px_rgba(56,189,248,0.9)]" />
+                <div className="absolute w-0.5 h-2.5 bg-sky-300" style={{ transform: `translateY(${-hud.spreadPx}px)` }} />
+                <div className="absolute w-0.5 h-2.5 bg-sky-300" style={{ transform: `translateY(${hud.spreadPx}px)` }} />
+                <div className="absolute h-0.5 w-2.5 bg-sky-300" style={{ transform: `translateX(${-hud.spreadPx}px)` }} />
+                <div className="absolute h-0.5 w-2.5 bg-sky-300" style={{ transform: `translateX(${hud.spreadPx}px)` }} />
+              </div>
+            )}
+
+            {hud.isReloading && (
+              <div className="absolute top-9 flex flex-col items-center gap-1">
+                <div className="w-16 h-1.5 rounded-full bg-slate-900/85 overflow-hidden border border-white/15">
+                  <div
+                    className="h-full bg-sky-400 transition-all duration-75"
+                    style={{ width: `${Math.round(hud.reloadProgress * 100)}%` }}
+                  />
+                </div>
+                <span className="text-[10px] font-semibold tracking-wider text-sky-300 uppercase">
+                  Reloading
+                </span>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* 4. Crisp Hit Marker */}
+      {combatActive && hud.hitMarker !== 'none' && (
+        <div className="absolute inset-0 flex items-center justify-center">
+          <svg width="34" height="34" viewBox="0 0 34 34" aria-hidden="true" className="scale-110">
+            {(() => {
+              const stroke =
+                hud.hitMarker === 'kill'
+                  ? '#f43f5e'
+                  : hud.hitMarker === 'head'
+                    ? '#facc15'
+                    : '#f8fafc';
+              return (
+                <>
+                  <line x1="6" y1="6" x2="13" y2="13" stroke={stroke} strokeWidth="2.4" strokeLinecap="round" />
+                  <line x1="28" y1="6" x2="21" y2="13" stroke={stroke} strokeWidth="2.4" strokeLinecap="round" />
+                  <line x1="6" y1="28" x2="13" y2="21" stroke={stroke} strokeWidth="2.4" strokeLinecap="round" />
+                  <line x1="28" y1="28" x2="21" y2="21" stroke={stroke} strokeWidth="2.4" strokeLinecap="round" />
+                </>
+              );
+            })()}
+          </svg>
+        </div>
+      )}
+
+      {/* 5. Top-Right Kill Feed */}
+      {hud.killFeed.length > 0 && (
+        <div className="fixed top-16 right-5 flex flex-col items-end gap-1.5">
+          {hud.killFeed.map((entry) => (
+            <div
+              key={entry.id}
+              className="flex items-center gap-2 px-3 py-1 rounded-lg bg-[#0c1220]/88 border border-white/10 text-xs"
+            >
+              <span className={entry.killer === 'YOU' ? 'font-semibold text-sky-300' : 'font-semibold text-rose-400'}>
+                {entry.killer}
+              </span>
+              <span className="text-slate-400">[{entry.weapon}]</span>
+              {entry.isHeadshot && <span className="text-amber-400 font-bold">HS</span>}
+              <span className={entry.victim === 'YOU' ? 'font-semibold text-sky-300' : 'font-semibold text-rose-300'}>
+                {entry.victim}
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* 6. Death & Instant Hospital Respawn Overlay */}
+      {hud.isDead && (
+        <div className="fixed inset-0 z-30 flex items-center justify-center bg-slate-950/65 backdrop-blur-sm pointer-events-auto">
+          <div className="w-[min(420px,92vw)] rounded-2xl bg-[#0e1322]/96 border border-rose-500/50 p-6 text-center shadow-[0_24px_64px_rgba(0,0,0,0.75)]">
+            <div className="mx-auto mb-3 w-12 h-12 rounded-full bg-rose-500/20 border border-rose-400/50 flex items-center justify-center">
+              <Skull className="w-6 h-6 text-rose-400" />
+            </div>
+            <h2 className="font-display text-xl font-bold tracking-wide uppercase text-white">
+              Eliminated in Hospital PVP
+            </h2>
+            <p className="mt-1.5 text-xs text-slate-300">
+              Auto-respawning at Sakura Hospital Courtyard in{' '}
+              <span className="font-mono-num font-bold text-rose-300">
+                {hud.respawnTimer.toFixed(1)}s
+              </span>
+            </p>
+
+            <div className="mt-5 flex flex-col sm:flex-row gap-2.5 justify-center">
+              <button
+                type="button"
+                onClick={() => commands?.respawnNow()}
+                className="flex-1 flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-lg bg-rose-500 hover:bg-rose-400 text-white text-xs font-bold uppercase tracking-wider cursor-pointer transition-colors"
+              >
+                <Swords className="w-4 h-4" />
+                <span>Respawn at Hospital</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => commands?.resetPlayer()}
+                className="flex-1 flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-lg bg-white/[0.08] hover:bg-white/[0.16] border border-white/15 text-emerald-200 text-xs font-semibold uppercase tracking-wider cursor-pointer transition-colors"
+              >
+                <Shield className="w-4 h-4" />
+                <span>Exit to Safe Zone</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 7. Sakura Village & Hospital Map + Fast Travel Drawer [M] */}
+      {mapOpen && (
+        <div className="fixed inset-0 z-30 flex items-center justify-center bg-slate-950/60 backdrop-blur-xs pointer-events-auto p-4">
+          <div className="w-[min(760px,96vw)] max-h-[88vh] overflow-y-auto rounded-2xl bg-[#0d1222]/96 border border-white/15 p-5 shadow-[0_24px_70px_rgba(0,0,0,0.75)]">
+            <div className="flex items-center justify-between gap-3 pb-3 border-b border-white/10">
+              <div className="flex items-center gap-2">
+                <MapIcon className="w-4 h-4 text-pink-300" />
+                <h3 className="font-display text-sm font-bold tracking-wider uppercase text-white">
+                  Sakura Village &amp; Hospital PVP Map
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMapOpen(false)}
+                className="p-1.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.15] text-slate-300 hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="mt-4 grid grid-cols-1 md:grid-cols-12 gap-4 items-start">
+              {/* Live Canvas Minimap */}
+              <div className="md:col-span-5 flex flex-col items-center gap-2.5">
+                <canvas
+                  ref={minimapCanvasRef}
+                  width={260}
+                  height={260}
+                  className="w-[260px] h-[260px] rounded-xl border border-white/15 bg-[#0a0f24]"
+                />
+                <div className="flex flex-wrap items-center justify-center gap-3 text-[11px] text-slate-300">
+                  <span className="flex items-center gap-1">
+                    <span className="w-2.5 h-2.5 rounded-xs bg-rose-500/80 border border-rose-300 inline-block" />
+                    Hospital PVP
+                  </span>
+                  <span className="flex items-center gap-1">
+                    <span className="w-2 h-2 rounded-full bg-sky-400 inline-block" />
+                    You
+                  </span>
+                  <span className="flex items-center gap-1">
+                    <span className="w-2 h-2 rounded-full bg-yellow-300 inline-block" />
+                    Metro
+                  </span>
+                </div>
+              </div>
+
+              {/* Fast Travel Landmarks */}
+              <div className="md:col-span-7 flex flex-col gap-3">
+                <div>
+                  <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-rose-300 mb-1.5">
+                    <Swords className="w-3.5 h-3.5" />
+                    <span>Sakura General Hospital (PVP Zone · Weapons Equipped)</span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {PVP_SPOTS.map((spot) => (
+                      <button
+                        key={spot.id}
+                        type="button"
+                        onClick={() => {
+                          commands?.teleportToSpot(spot.id);
+                          setMapOpen(false);
+                        }}
+                        className="flex items-center gap-2 px-3 py-2 rounded-lg bg-rose-500/15 hover:bg-rose-500/30 border border-rose-400/40 text-left text-xs font-semibold text-rose-100 cursor-pointer transition-colors"
+                      >
+                        <span>{spot.icon}</span>
+                        <span className="truncate">{spot.name}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div>
+                  <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-emerald-300 mb-1.5">
+                    <Shield className="w-3.5 h-3.5" />
+                    <span>Sakura Village (Safe Zone · No PVP · Weapons Removed)</span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {SAFE_SPOTS.map((spot) => (
+                      <button
+                        key={spot.id}
+                        type="button"
+                        onClick={() => {
+                          commands?.teleportToSpot(spot.id);
+                          setMapOpen(false);
+                        }}
+                        className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-white/[0.05] hover:bg-emerald-500/20 border border-white/10 hover:border-emerald-400/40 text-left text-xs text-slate-200 hover:text-white cursor-pointer transition-colors"
+                      >
+                        <span>{spot.icon}</span>
+                        <span className="truncate">{spot.name}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 8. Sakura Metro Interactive Prompt (Roblox translucent glass pill) */}
+      {hud.metroPrompt && !hud.isDead && (
+        <div className="fixed top-16 sm:top-20 left-1/2 -translate-x-1/2 z-20 pointer-events-auto flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-black/45 border border-white/50 backdrop-blur-[3px] text-xs text-white shadow-lg">
+          <TrainFront className="w-4 h-4 text-amber-300 shrink-0" />
+          <span className="font-medium whitespace-nowrap hidden sm:inline">{hud.metroPrompt}</span>
+          <button
+            type="button"
+            onClick={() => commands?.toggleMetroRide()}
+            className="px-3 py-1 rounded-full bg-white/85 hover:bg-white text-[#191919] font-bold text-[11px] cursor-pointer active:scale-95 transition"
+          >
+            {hud.isRidingMetro ? 'Exit Metro' : 'Board Metro'}
+          </button>
+          {hud.isRidingMetro && (
+            <button
+              type="button"
+              onClick={() => commands?.toggleMetroSit()}
+              className="px-3 py-1 rounded-full bg-black/40 hover:bg-black/60 border border-white/50 text-white font-semibold text-[11px] cursor-pointer active:scale-95 transition"
+            >
+              {hud.isSeatedInMetro ? 'Stand' : 'Sit'}
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* Desktop-only bottom dock (no floating keyboard-hint clutter on mobile or desktop) */}
+
+      {/* 10. Desktop Bottom HUD Dock (Hidden on Mobile/Touch so Roblox MobileControls stay clean & unobstructed) */}
+      {!isTouch && (
+        <div className="hidden lg:block fixed bottom-4 left-1/2 -translate-x-1/2 w-[min(1080px,96vw)] pointer-events-auto">
+        {hud.inPvpZone ? (
+          /* FULL HOSPITAL PVP COMBAT DOCK */
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-2.5 items-stretch rounded-2xl bg-black/40 backdrop-blur-[4px] border border-white/45 px-3.5 py-2.5 shadow-[0_18px_45px_rgba(0,0,0,0.45)]">
+            {/* LEFT: Vitals */}
+            <div className="lg:col-span-3 flex flex-col justify-between gap-1.5">
+              <div className="flex items-center justify-between text-xs">
+                <div className="flex items-center gap-2 font-mono-num">
+                  <span className="text-slate-400 text-[11px] uppercase tracking-wide">HP</span>
+                  <span className={`font-bold ${hpPct < 30 ? 'text-rose-400' : 'text-white'}`}>
+                    {hud.hp}
+                  </span>
+                </div>
+                <div className="flex items-center gap-3 font-mono-num text-[11px]">
+                  <span className="text-slate-300">
+                    K <strong className="text-sky-300">{hud.kills}</strong>
+                  </span>
+                  <span className="text-slate-400">
+                    Streak <strong className="text-amber-300">{hud.streak}</strong>
+                  </span>
+                </div>
+              </div>
+
+              <div className="w-full h-2 rounded-full bg-slate-800 overflow-hidden">
+                <div
+                  className={`h-full transition-all duration-100 ${
+                    hpPct > 50 ? 'bg-sky-400' : hpPct > 25 ? 'bg-amber-400' : 'bg-rose-500'
+                  }`}
+                  style={{ width: `${hpPct}%` }}
+                />
+              </div>
+
+              <div className="flex items-center gap-2">
+                <span className="text-[10px] uppercase tracking-wide text-slate-400 whitespace-nowrap">
+                  {hud.isSliding ? 'Sliding' : hud.isAirborne ? 'Airborne' : 'Slide'}
+                </span>
+                <div className="flex-1 h-1.5 rounded-full bg-slate-800 overflow-hidden">
+                  <div
+                    className="h-full bg-cyan-400 transition-all duration-75"
+                    style={{ width: `${hud.stamina}%` }}
+                  />
+                </div>
+                <button
+                  type="button"
+                  title="Respawn at Hospital Courtyard"
+                  onClick={() => commands?.respawnNow()}
+                  className="p-1 rounded-md bg-white/[0.05] hover:bg-white/[0.12] text-slate-300 hover:text-white cursor-pointer"
+                >
+                  <RotateCcw className="w-3 h-3" />
+                </button>
+              </div>
+            </div>
+
+            {/* CENTER: 3 Weapons + Ammo + Surge Nova + Emotes */}
+            <div className="lg:col-span-5 lg:border-l lg:border-r lg:border-white/10 lg:px-3 flex flex-col justify-between gap-2">
+              <div className="grid grid-cols-3 gap-1.5">
+                {ARENA_WEAPON_LIST.map((w) => {
+                  const active = hud.weapon === w.id;
+                  const Icon = w.id === 'scissors' ? Scissors : w.id === 'surgeBlaster' ? Crosshair : Zap;
+                  return (
+                    <button
+                      key={w.id}
+                      type="button"
+                      onClick={() => commands?.selectWeapon(w.id as ArenaWeaponId)}
+                      className={`flex items-center justify-between gap-1.5 px-2.5 py-1.5 rounded-xl border text-left transition-colors cursor-pointer ${
+                        active
+                          ? 'bg-sky-500/20 border-sky-400 text-white'
+                          : 'bg-white/[0.04] border-white/10 text-slate-300 hover:bg-white/[0.09] hover:text-white'
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1 text-xs font-semibold truncate">
+                          <Icon className="w-3.5 h-3.5 text-sky-300 shrink-0" />
+                          <span className="truncate">{w.shortName}</span>
+                        </div>
+                        <div className="text-[10px] text-slate-400 truncate">{w.role}</div>
+                      </div>
+                      <span className="font-mono-num text-[10px] text-slate-400 shrink-0">[{w.slot}]</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  {activeSpec.isMelee ? (
+                    <span className="text-xs font-medium text-cyan-300 whitespace-nowrap">
+                      LMB Snip · RMB Heavy Lunge
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => commands?.triggerReload()}
+                      className="flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-white/[0.05] hover:bg-white/[0.1] cursor-pointer"
+                    >
+                      <span className="font-mono-num text-sm font-bold text-white">{hud.ammo}</span>
+                      <span className="font-mono-num text-xs text-slate-400">/ {hud.maxAmmo}</span>
+                      <span className="text-[10px] text-sky-300 ml-1">[R]</span>
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => commands?.triggerSurgeAbility()}
+                    disabled={!abilityReady}
+                    className={`flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-semibold transition-colors whitespace-nowrap ${
+                      abilityReady
+                        ? 'bg-blue-500/25 border-blue-400 text-blue-100 hover:bg-blue-500/35 cursor-pointer'
+                        : 'bg-white/[0.04] border-white/10 text-slate-500 cursor-not-allowed'
+                    }`}
+                  >
+                    <Flame className="w-3 h-3 text-sky-300" />
+                    <span>{abilityReady ? 'Surge Nova [E]' : `${hud.abilityCooldown.toFixed(1)}s`}</span>
+                  </button>
+                </div>
+
+                {isAdmin && (
+                  <div className="flex items-center gap-1">
+                    <Sparkles className="w-3 h-3 text-amber-400 mr-0.5 shrink-0" />
+                    {QUICK_EMOTES.map((em) => {
+                      const active = hud.showcaseEmote === em.id;
+                      return (
+                        <button
+                          key={em.id}
+                          type="button"
+                          onClick={() => commands?.triggerShowcaseEmote(active ? null : em.id)}
+                          className={`px-1.5 py-0.5 rounded text-[10px] font-medium border cursor-pointer whitespace-nowrap ${
+                            active
+                              ? 'bg-amber-500 text-slate-950 border-amber-400 font-semibold'
+                              : 'bg-white/[0.04] border-white/10 text-slate-300 hover:bg-white/[0.1] hover:text-white'
+                          }`}
+                        >
+                          {em.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* RIGHT: Live Area Players + Map + TPP/FPP + Audio */}
+            <div className="lg:col-span-4 flex flex-col justify-between gap-2">
+              <div className="flex items-center justify-between gap-1.5">
+                <div className="flex items-center gap-1.5 text-xs text-slate-300 whitespace-nowrap">
+                  <Users className="w-3.5 h-3.5 text-emerald-400" />
+                  <span>{roomLabel}</span>
+                  <span className="font-mono-num font-bold text-white">
+                    {playerCount}/{maxPlayers}
+                  </span>
+                </div>
+
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => setMapOpen(true)}
+                    className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-pink-500/20 border border-pink-400/45 hover:bg-pink-500/35 text-[11px] font-semibold text-pink-100 cursor-pointer whitespace-nowrap"
+                  >
+                    <MapIcon className="w-3 h-3" />
+                    <span>Map</span>
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex items-center justify-end gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => commands?.togglePerspective()}
+                  className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-sky-500 text-slate-950 hover:bg-sky-400 text-[11px] font-bold cursor-pointer whitespace-nowrap"
+                >
+                  <Eye className="w-3 h-3" />
+                  <span>{hud.perspective.toUpperCase()}</span>
+                </button>
+                <button
+                  type="button"
+                  title={audioMuted ? 'Unmute Audio' : 'Mute Audio'}
+                  onClick={onToggleAudioMuted}
+                  className="p-1.5 rounded-lg bg-white/[0.05] border border-white/10 hover:bg-white/[0.12] text-slate-300 hover:text-white cursor-pointer"
+                >
+                  {audioMuted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
+                </button>
+              </div>
+            </div>
+          </div>
+        ) : (
+          /* SAKURA VILLAGE SAFE ZONE EXPLORATION BAR (Translucent Roblox Glass) */
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-black/40 backdrop-blur-[4px] border border-white/45 px-4 py-2.5 shadow-[0_18px_45px_rgba(0,0,0,0.45)]">
+            <div className="flex items-center gap-3">
+              <div className="flex items-center gap-1.5 text-xs font-semibold text-emerald-300">
+                <Shield className="w-4 h-4" />
+                <span>Safe Zone</span>
+              </div>
+              <span className="hidden sm:inline text-slate-600">|</span>
+              <div className="hidden sm:flex items-center gap-2 font-mono-num text-[11px] text-slate-300">
+                <Users className="w-3.5 h-3.5 text-emerald-300" />
+                <span>
+                  {roomLabel} <strong className="text-white">{playerCount}/{maxPlayers}</strong>
+                </span>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => commands?.teleportToSpot('hosp_gate')}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-rose-500 hover:bg-rose-400 text-white text-xs font-bold tracking-wide cursor-pointer transition-colors whitespace-nowrap"
+              >
+                <Swords className="w-3.5 h-3.5" />
+                <span>Enter Hospital PVP</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setMapOpen(true)}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-pink-500/20 border border-pink-400/45 hover:bg-pink-500/35 text-pink-100 text-xs font-semibold cursor-pointer whitespace-nowrap"
+              >
+                <MapIcon className="w-3.5 h-3.5" />
+                <span>Sakura Map</span>
+              </button>
+
+              {isAdmin && (
+                <div className="hidden md:flex items-center gap-1 pl-1">
+                  <Sparkles className="w-3 h-3 text-amber-400 mr-0.5 shrink-0" />
+                  {QUICK_EMOTES.map((em) => {
+                    const active = hud.showcaseEmote === em.id;
+                    return (
+                      <button
+                        key={em.id}
+                        type="button"
+                        onClick={() => commands?.triggerShowcaseEmote(active ? null : em.id)}
+                        className={`px-2 py-1 rounded text-[11px] font-medium border cursor-pointer whitespace-nowrap ${
+                          active
+                            ? 'bg-amber-500 text-slate-950 border-amber-400 font-semibold'
+                            : 'bg-white/[0.04] border-white/10 text-slate-300 hover:bg-white/[0.1] hover:text-white'
+                        }`}
+                      >
+                        {em.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              <button
+                type="button"
+                onClick={() => commands?.togglePerspective()}
+                className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-sky-500 text-slate-950 hover:bg-sky-400 text-xs font-bold cursor-pointer whitespace-nowrap"
+              >
+                <Eye className="w-3.5 h-3.5" />
+                <span>{hud.perspective.toUpperCase()} [V]</span>
+              </button>
+
+              <button
+                type="button"
+                title={audioMuted ? 'Unmute Audio' : 'Mute Audio'}
+                onClick={onToggleAudioMuted}
+                className="p-1.5 rounded-lg bg-white/[0.05] border border-white/10 hover:bg-white/[0.12] text-slate-300 hover:text-white cursor-pointer"
+              >
+                {audioMuted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
+              </button>
+            </div>
+          </div>
+        )}
+        </div>
+      )}
+    </div>
+  );
+}

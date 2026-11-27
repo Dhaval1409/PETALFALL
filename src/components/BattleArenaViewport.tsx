@@ -1,0 +1,2369 @@
+import { useEffect, useRef, useState, type MutableRefObject } from 'react';
+import * as THREE from 'three';
+import type {
+  ArenaCommandBridge,
+  ArenaHudSnapshot,
+  ArenaWeaponId,
+  BotBehaviorMode,
+  CameraPerspective,
+  KillFeedEntry,
+} from '../types/arena';
+import { ARENA_WEAPONS } from '../types/arena';
+import type {
+  AccessoriesState,
+  AnimationName,
+  BodyType,
+  FaceExpression,
+  HairStyle,
+} from '../types/rig';
+import { createZeroPose } from '../types/rig';
+import { evaluateAnimationFrame } from '../three/animations';
+import { RobloxCharacterRig } from '../three/robloxRig';
+import { buildSakuraWorld } from '../three/sakuraWorld';
+import { FAST_TRAVEL_SPOTS } from '../three/sakuraTextures';
+import {
+  createArenaWeaponModel,
+  FirstPersonWeaponRig,
+  type ArenaWeaponModelHandle,
+} from '../three/arenaWeapons';
+import { composeCombatPose } from '../three/arenaCombatPose';
+import { ArenaBotManager, ArenaVfxManager } from '../three/arenaVfxAndBots';
+import { CombatAudioEngine } from '../three/combatAudio';
+import { DEFAULT_OUTFITS } from '../three/robloxClothing';
+import { computeEffectivePixelRatio, type GraphicsSettings } from '../types/graphics';
+import type { LocalArenaPose, RemoteArenaPlayer } from '../hooks/useAreaMultiplayer';
+
+export interface BattleArenaViewportProps {
+  bodyType: BodyType;
+  skinColor: string;
+  hairStyle: HairStyle;
+  hairColor: string;
+  faceExpression: FaceExpression;
+  accessories: AccessoriesState;
+  shirtSrc: string | null;
+  pantsSrc: string | null;
+  hairPhysics: boolean;
+  audioMuted: boolean;
+  graphics: GraphicsSettings;
+  remotePlayers: RemoteArenaPlayer[];
+  onSyncLocalPose?: (pose: LocalArenaPose) => void;
+  onHudUpdate: (snapshot: ArenaHudSnapshot) => void;
+  commandRef: MutableRefObject<ArenaCommandBridge | null>;
+}
+
+function createPlayerNameplateSprite(name: string, isAdmin: boolean): THREE.Sprite {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 96;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    const label = (isAdmin ? `★ ${name}` : name).slice(0, 24);
+    ctx.font = 'bold 34px system-ui, -apple-system, sans-serif';
+    const textW = Math.min(440, Math.ceil(ctx.measureText(label).width));
+    const pillW = Math.max(150, textW + 56);
+    const pillH = 62;
+    const px = (canvas.width - pillW) / 2;
+    const py = (canvas.height - pillH) / 2;
+
+    ctx.fillStyle = isAdmin ? 'rgba(30, 20, 6, 0.84)' : 'rgba(8, 12, 22, 0.78)';
+    ctx.strokeStyle = isAdmin ? 'rgba(251, 191, 36, 0.9)' : 'rgba(255, 255, 255, 0.5)';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.roundRect(px, py, pillW, pillH, 31);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = isAdmin ? '#fde68a' : '#f8fafc';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(label, canvas.width / 2, canvas.height / 2 + 1, 440);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  const mat = new THREE.SpriteMaterial({
+    map: tex,
+    transparent: true,
+    depthTest: true,
+    depthWrite: false,
+  });
+  const sprite = new THREE.Sprite(mat);
+  sprite.scale.set(2.3, 0.44, 1);
+  sprite.position.set(0, 2.45, 0);
+  return sprite;
+}
+
+const SHOWCASE_EMOTE_CYCLE: AnimationName[] = ['fly', 'backflip', 'siuuu', 'griddy', 'dance', 'wave'];
+const ABILITY_MAX_COOLDOWN = 5.0;
+const _zeroPose = createZeroPose();
+
+// Zero-GC scratch vectors for per-frame combat & camera math
+const _camForward = new THREE.Vector3();
+const _camRight = new THREE.Vector3();
+const _moveWish = new THREE.Vector3();
+const _slideDir = new THREE.Vector3();
+const _rayOrigin = new THREE.Vector3();
+const _rayDir = new THREE.Vector3();
+const _shotDir = new THREE.Vector3();
+const _aimTarget = new THREE.Vector3();
+const _muzzlePos = new THREE.Vector3();
+const _tppPivot = new THREE.Vector3();
+const _tppDesired = new THREE.Vector3();
+const _tppArmDir = new THREE.Vector3();
+const _fppEye = new THREE.Vector3();
+const _lookPoint = new THREE.Vector3();
+const _crosshairWorldPt = new THREE.Vector3();
+const _knockDir = new THREE.Vector3();
+const _sparkPos = new THREE.Vector3();
+
+const AVATAR_SCALE = 0.38;
+const SLIDE_DURATION = 1.15;
+const SWITCH_DURATION = 0.42;
+const RESPAWN_DELAY = 2.5;
+
+// 10 interior Metro bench seats (left & right rows inside cabin)
+const METRO_SEATS: Array<{ x: number; z: number; faceYaw: number }> = [
+  { x: -1.16, z: -4.2, faceYaw: Math.PI / 2 },
+  { x: -1.16, z: -2.1, faceYaw: Math.PI / 2 },
+  { x: -1.16, z: 0.0, faceYaw: Math.PI / 2 },
+  { x: -1.16, z: 2.1, faceYaw: Math.PI / 2 },
+  { x: -1.16, z: 4.2, faceYaw: Math.PI / 2 },
+  { x: 1.16, z: -4.2, faceYaw: -Math.PI / 2 },
+  { x: 1.16, z: -2.1, faceYaw: -Math.PI / 2 },
+  { x: 1.16, z: 0.0, faceYaw: -Math.PI / 2 },
+  { x: 1.16, z: 2.1, faceYaw: -Math.PI / 2 },
+  { x: 1.16, z: 4.2, faceYaw: -Math.PI / 2 },
+];
+
+export function BattleArenaViewport(props: BattleArenaViewportProps) {
+  const mountRef = useRef<HTMLDivElement | null>(null);
+  const [contextLost, setContextLost] = useState(false);
+
+  const propsRef = useRef(props);
+  propsRef.current = props;
+
+  const playerRigRef = useRef<RobloxCharacterRig | null>(null);
+  const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
+  const audioRef = useRef<CombatAudioEngine | null>(null);
+
+  useEffect(() => {
+    audioRef.current?.setMuted(props.audioMuted);
+  }, [props.audioMuted]);
+
+  useEffect(() => {
+    playerRigRef.current?.setAccessories(props.accessories);
+  }, [props.accessories]);
+
+  useEffect(() => {
+    const rig = playerRigRef.current;
+    const renderer = rendererRef.current;
+    if (!rig || !renderer) return;
+    const maxAniso = Math.min(renderer.capabilities.getMaxAnisotropy(), 8);
+    rig.applyAppearance(
+      {
+        bodyType: props.bodyType,
+        skinColor: props.skinColor,
+        hairStyle: props.hairStyle,
+        hairColor: props.hairColor,
+        faceExpression: props.faceExpression,
+        shirtSrc: props.shirtSrc,
+        pantsSrc: props.pantsSrc,
+      },
+      maxAniso,
+    );
+  }, [
+    props.bodyType,
+    props.skinColor,
+    props.hairStyle,
+    props.hairColor,
+    props.faceExpression,
+    props.shirtSrc,
+    props.pantsSrc,
+  ]);
+
+  useEffect(() => {
+    const container = mountRef.current;
+    if (!container) return;
+
+    const isSoftwareGl = (() => {
+      const probe = document.createElement('canvas').getContext('webgl2');
+      if (!probe) return true;
+      const ext = probe.getExtension('WEBGL_debug_renderer_info');
+      const param = ext ? ext.UNMASKED_RENDERER_WEBGL : probe.RENDERER;
+      const gpu = String(probe.getParameter(param));
+      probe.getExtension('WEBGL_lose_context')?.loseContext();
+      return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
+    })();
+
+    const width = container.clientWidth || window.innerWidth;
+    const height = container.clientHeight || window.innerHeight;
+
+    const initialGfx = propsRef.current.graphics;
+    const renderer = new THREE.WebGLRenderer({
+      antialias: !isSoftwareGl && initialGfx.preset !== 'low',
+      powerPreference: 'high-performance',
+      preserveDrawingBuffer: false,
+    });
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.25;
+    renderer.setPixelRatio(computeEffectivePixelRatio(initialGfx.resolutionScale, isSoftwareGl));
+    renderer.domElement.style.display = 'block';
+    renderer.domElement.style.width = '100%';
+    renderer.domElement.style.height = '100%';
+    renderer.domElement.style.touchAction = 'none';
+    renderer.setSize(width, height, false);
+    const initialShadows = !isSoftwareGl && initialGfx.shadows !== 'off';
+    renderer.shadowMap.enabled = initialShadows;
+    renderer.shadowMap.type =
+      initialGfx.shadows === 'soft' ? THREE.PCFSoftShadowMap : THREE.BasicShadowMap;
+    container.appendChild(renderer.domElement);
+    rendererRef.current = renderer;
+
+    const handleContextLost = (e: Event) => {
+      e.preventDefault();
+      setContextLost(true);
+    };
+    const handleContextRestored = () => setContextLost(false);
+    renderer.domElement.addEventListener('webglcontextlost', handleContextLost);
+    renderer.domElement.addEventListener('webglcontextrestored', handleContextRestored);
+
+    const maxAniso = Math.min(renderer.capabilities.getMaxAnisotropy(), initialGfx.preset === 'low' ? 2 : 8);
+
+    // Sakura Village & Sakura General Hospital twilight/night atmosphere
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x0a0f2a);
+    const fog = new THREE.FogExp2(0x151a3c, 0.0011);
+    scene.fog = fog;
+
+    const camera = new THREE.PerspectiveCamera(65, width / height, 0.12, initialGfx.drawDistance);
+    scene.add(camera);
+
+    const hemiLight = new THREE.HemisphereLight(0x8fa8ff, 0x3b2c4e, 1.15);
+    scene.add(hemiLight);
+
+    const ambLight = new THREE.AmbientLight(0x6e82cc, 0.55);
+    scene.add(ambLight);
+
+    const sunLight = new THREE.DirectionalLight(0xc8d8ff, 1.35);
+    sunLight.position.set(45, 75, 40);
+    sunLight.castShadow = initialShadows;
+    const initShadowRes = isSoftwareGl ? 512 : initialGfx.shadows === 'soft' ? 2048 : 1024;
+    sunLight.shadow.mapSize.set(initShadowRes, initShadowRes);
+    sunLight.shadow.camera.near = 2;
+    sunLight.shadow.camera.far = 280;
+    sunLight.shadow.camera.left = -95;
+    sunLight.shadow.camera.right = 95;
+    sunLight.shadow.camera.top = 95;
+    sunLight.shadow.camera.bottom = -95;
+    sunLight.shadow.bias = -0.0005;
+    scene.add(sunLight);
+    scene.add(sunLight.target);
+
+    const rimLight = new THREE.DirectionalLight(0xffb7d5, 0.55);
+    rimLight.position.set(-40, 28, -45);
+    scene.add(rimLight);
+
+    // Build complete Sakura Village + Sakura General Hospital 3D World
+    const world = buildSakuraWorld(maxAniso);
+    scene.add(world.root);
+
+    const vfx = new ArenaVfxManager();
+    scene.add(vfx.group);
+
+    const botManager = new ArenaBotManager(maxAniso);
+    scene.add(botManager.group);
+
+    const audio = new CombatAudioEngine();
+    audio.setMuted(propsRef.current.audioMuted);
+    audioRef.current = audio;
+
+    // Player R15 Character Rig scaled to match Sakura Village & Hospital proportions (0.38)
+    const playerRig = new RobloxCharacterRig();
+    playerRig.root.scale.setScalar(AVATAR_SCALE);
+    playerRig.applyAppearance(
+      {
+        bodyType: propsRef.current.bodyType,
+        skinColor: propsRef.current.skinColor,
+        hairStyle: propsRef.current.hairStyle,
+        hairColor: propsRef.current.hairColor,
+        faceExpression: propsRef.current.faceExpression,
+        shirtSrc: propsRef.current.shirtSrc,
+        pantsSrc: propsRef.current.pantsSrc,
+      },
+      maxAniso,
+    );
+    playerRig.setAccessories(propsRef.current.accessories);
+    scene.add(playerRig.root);
+    playerRigRef.current = playerRig;
+
+    // Mount all 3 TPP Arena Weapons onto right hand (strictly hidden outside Hospital PVP!)
+    const tppWeapons: Record<ArenaWeaponId, ArenaWeaponModelHandle> = {
+      surgeGun: createArenaWeaponModel('surgeGun'),
+      surgeBlaster: createArenaWeaponModel('surgeBlaster'),
+      scissors: createArenaWeaponModel('scissors'),
+    };
+    tppWeapons.surgeGun.group.visible = false;
+    tppWeapons.surgeBlaster.group.visible = false;
+    tppWeapons.scissors.group.visible = false;
+    const handMount = playerRig.getHandMount('right');
+    handMount.add(tppWeapons.surgeGun.group, tppWeapons.surgeBlaster.group, tppWeapons.scissors.group);
+
+    // Dedicated FPP Weapon Viewmodel Rig mounted onto Camera (hidden outside Hospital PVP!)
+    const fppRig = new FirstPersonWeaponRig();
+    fppRig.root.visible = false;
+    camera.add(fppRig.root);
+
+    // =========================================================================
+    // LIVE MOVEMENT, ZONE, METRO & HOSPITAL PVP COMBAT STATE
+    // =========================================================================
+    // Start in Sakura Village Centre facing south straight toward Sakura General Hospital
+    const playerPos = new THREE.Vector3(6, 0, 36);
+    const playerVel = new THREE.Vector3();
+    let yaw = Math.PI; // -sin(PI)=0, -cos(PI)=+1 => facing +Z (Hospital Avenue)
+    let pitch = -0.04;
+    let bodyYaw = 0;
+
+    let hp = 100;
+    const maxHp = 100;
+    let stamina = 100;
+    let kills = 0;
+    let deaths = 0;
+    let streak = 0;
+    let timeSinceDamaged = 5;
+    let damageFlash = 0;
+
+    // Zone & Death/Respawn state
+    let inPvpZone = false;
+    let zoneName = world.getZoneName(playerPos.x, playerPos.y, playerPos.z, false);
+    let zoneToast: string | null = '🌸 Welcome to Sakura Village (Safe Zone) — Enter Sakura Hospital for PVP!';
+    let zoneToastTimer = 4.2;
+    let isDead = false;
+    let respawnTimer = 0;
+
+    // Sakura Metro riding state
+    let isRidingMetro = false;
+    let ridingCarIdx = -1;
+    let isSeatedInMetro = false;
+    let metroSeatIdx = 0;
+    let metroLocalX = 0;
+    let metroLocalZ = 0;
+    let metroPrompt: string | null = null;
+
+    // Weapons (active ONLY inside Sakura General Hospital PVP Zone)
+    let activeWeapon: ArenaWeaponId = 'surgeGun';
+    let displayedWeapon: ArenaWeaponId = 'surgeGun';
+    const ammoByWeapon: Record<ArenaWeaponId, number> = {
+      surgeGun: ARENA_WEAPONS.surgeGun.magSize,
+      surgeBlaster: ARENA_WEAPONS.surgeBlaster.magSize,
+      scissors: 0,
+    };
+    let isReloading = false;
+    let reloadElapsed = 0;
+    const reloadStageDone = { out: false, in: false, rack: false };
+    let fireCooldown = 0;
+    let recoil = 0;
+    let muzzleFlash = 0;
+    let isSwitching = false;
+    let switchElapsed = 0;
+    let equipProgress = 1;
+    let combatReadyTimer = 0;
+    let combatReadyBlend = 0;
+    let leftHandIkWeight = 1;
+
+    // Melee Scissors state
+    let meleeSwingTimer = 0;
+    let meleeSwingDuration = 0.34;
+    let meleeComboIndex = 0;
+    let isHeavyMelee = false;
+    let meleeHitApplied = false;
+
+    // Perspective & Scope state
+    let perspective: CameraPerspective = 'tpp';
+    let perspectiveBlend = 0;
+    let isRightMouseHeld = false;
+    let isAimToggled = false;
+    let aimBlend = 0;
+    let scopeBlend = 0;
+    let scopeZoomIndex: 0 | 1 = 0;
+
+    // Movement & Slide state (calibrated for 0.38 scale)
+    let isAirborne = false;
+    let isSliding = false;
+    let slideElapsed = 0;
+    let slideBlend = 0;
+    let slideSparkAccum = 0;
+    let eyeHeightCur = 1.62;
+    let tppPivotYCur = 1.66;
+
+    // Surge Nova & Emotes
+    let abilityCooldown = 0;
+    let abilityBurstTimer = 0;
+    let showcaseEmote: AnimationName | null = null;
+    let showcaseTime = 0;
+    let showcaseCycleIdx = 0;
+
+    // Hit marker & kill feed
+    let hitMarker: 'none' | 'body' | 'head' | 'kill' = 'none';
+    let hitMarkerTimer = 0;
+    let killFeed: KillFeedEntry[] = [];
+    let nextKillId = 1;
+
+    // Live server mode: zero AI bots spawned! Real multiplayer players render in remotePlayersGroup.
+    let botMode: BotBehaviorMode = 'combat';
+
+    interface RemotePlayerVisual {
+      uid: string;
+      root: THREE.Group;
+      rig: RobloxCharacterRig;
+      nameSprite: THREE.Sprite;
+      lookSig: string;
+      nameSig: string;
+      targetPos: THREE.Vector3;
+      targetYaw: number;
+      anim: 'idle' | 'walk' | 'run' | 'jump';
+      animPhase: number;
+    }
+
+    const remotePlayersGroup = new THREE.Group();
+    scene.add(remotePlayersGroup);
+    const remoteVisuals = new Map<string, RemotePlayerVisual>();
+
+    const disposeRemoteVisual = (vis: RemotePlayerVisual) => {
+      remotePlayersGroup.remove(vis.root);
+      vis.rig.dispose();
+      const mat = vis.nameSprite.material as THREE.SpriteMaterial;
+      mat.map?.dispose();
+      mat.dispose();
+    };
+
+    // Input tracking
+    const keys = new Set<string>();
+    let isLeftMouseHeld = false;
+    let pointerLocked = false;
+    let isDragLooking = false;
+    let lastMouseX = 0;
+    let lastMouseY = 0;
+
+    let hudDirty = true;
+    let hudEmitTimer = 0;
+    let elapsedTime = 0;
+
+    const showZoneToast = (msg: string, duration = 3.6) => {
+      zoneToast = msg;
+      zoneToastTimer = duration;
+      hudDirty = true;
+    };
+
+    const pushKillFeed = (killer: string, victim: string, weaponName: string, isHeadshot: boolean) => {
+      killFeed = [
+        {
+          id: nextKillId++,
+          killer,
+          victim,
+          weapon: weaponName,
+          isHeadshot,
+          timestamp: performance.now(),
+        },
+        ...killFeed.slice(0, 3),
+      ];
+      hudDirty = true;
+    };
+
+    const disarmForSafeZone = () => {
+      isReloading = false;
+      reloadElapsed = 0;
+      isAimToggled = false;
+      isRightMouseHeld = false;
+      isLeftMouseHeld = false;
+      isSliding = false;
+      slideElapsed = 0;
+      slideBlend = 0;
+      recoil = 0;
+      muzzleFlash = 0;
+      meleeSwingTimer = 0;
+      aimBlend = 0;
+      scopeBlend = 0;
+      combatReadyBlend = 0;
+      combatReadyTimer = 0;
+      tppWeapons.surgeGun.group.visible = false;
+      tppWeapons.surgeBlaster.group.visible = false;
+      tppWeapons.scissors.group.visible = false;
+      fppRig.root.visible = false;
+      hp = maxHp;
+    };
+
+    const syncPvpZoneState = (silent = false) => {
+      const nowInPvp = !isRidingMetro && world.isInHospitalPvpZone(playerPos.x, playerPos.z);
+      if (nowInPvp !== inPvpZone) {
+        inPvpZone = nowInPvp;
+        if (nowInPvp) {
+          displayedWeapon = activeWeapon;
+          isSwitching = true;
+          switchElapsed = 0;
+          equipProgress = 0;
+          audio.playWeaponSwitch(activeWeapon === 'scissors');
+          if (!silent) {
+            showZoneToast('⚔️ Entered Sakura Hospital PVP Zone — Weapons Equipped!');
+          }
+        } else {
+          disarmForSafeZone();
+          if (!silent) {
+            showZoneToast('🛡️ Safe Zone — Weapons Removed (No PVP Outside Hospital)');
+          }
+        }
+        hudDirty = true;
+      }
+    };
+
+    const exitMetroCar = (forceSafe = false) => {
+      if (!isRidingMetro || ridingCarIdx < 0) return;
+      const metro = world.getMetroState();
+      if (!forceSafe && metro.speed >= 10) {
+        showZoneToast('🚇 Wait for the Sakura Metro to stop at a station to exit!', 2.2);
+        return;
+      }
+      const exitT = world.getMetroExitTransform(ridingCarIdx);
+      world.setMetroCarInterior(ridingCarIdx, false);
+      isRidingMetro = false;
+      isSeatedInMetro = false;
+      ridingCarIdx = -1;
+      playerPos.set(exitT.x, exitT.y, exitT.z);
+      playerVel.set(0, 0, 0);
+      yaw = exitT.yaw;
+      showZoneToast(`🚇 Exited at ${exitT.stationName}`, 2.6);
+      syncPvpZoneState(true);
+      hudDirty = true;
+    };
+
+    const toggleMetroRide = () => {
+      if (isDead || inPvpZone) return;
+      if (isRidingMetro) {
+        exitMetroCar(false);
+        return;
+      }
+      const metro = world.getMetroState();
+      const nearCar = world.findNearMetroCar(playerPos.x, playerPos.y, playerPos.z);
+      if (nearCar >= 0 && metro.speed < 10) {
+        ridingCarIdx = nearCar;
+        isRidingMetro = true;
+        isSeatedInMetro = false;
+        metroLocalX = 0;
+        metroLocalZ = 0;
+        showcaseEmote = null;
+        disarmForSafeZone();
+        world.setMetroCarInterior(nearCar, true);
+        showZoneToast('🚇 Boarded Sakura Metro! Press [F] to Sit, [R] to Exit at Station', 3.2);
+        hudDirty = true;
+      }
+    };
+
+    const toggleMetroSit = () => {
+      if (!isRidingMetro) return;
+      if (isSeatedInMetro) {
+        isSeatedInMetro = false;
+        metroLocalX = 0;
+        showZoneToast('Standing in Metro cabin', 1.6);
+      } else {
+        // Pick closest seat to current cabin position
+        let bestIdx = 0;
+        let bestD = 1e9;
+        for (let i = 0; i < METRO_SEATS.length; i++) {
+          const s = METRO_SEATS[i];
+          const d = Math.hypot(s.x - metroLocalX, s.z - metroLocalZ);
+          if (d < bestD) {
+            bestD = d;
+            bestIdx = i;
+          }
+        }
+        metroSeatIdx = bestIdx;
+        isSeatedInMetro = true;
+        metroLocalX = METRO_SEATS[bestIdx].x;
+        metroLocalZ = METRO_SEATS[bestIdx].z;
+        showZoneToast('🪑 Seated on Sakura Metro — Press [F] to Stand', 1.8);
+      }
+      hudDirty = true;
+    };
+
+    const respawnAtHospital = () => {
+      if (isRidingMetro) exitMetroCar(true);
+      isDead = false;
+      respawnTimer = 0;
+      playerPos.set(0, 0, 348);
+      playerPos.y = world.getGroundHeightAt(playerPos.x, playerPos.z, 0.5);
+      playerVel.set(0, 0, 0);
+      yaw = Math.PI;
+      pitch = -0.04;
+      bodyYaw = 0;
+      playerRig.root.rotation.x = 0;
+      hp = maxHp;
+      stamina = 100;
+      isSliding = false;
+      slideElapsed = 0;
+      slideBlend = 0;
+      isReloading = false;
+      reloadElapsed = 0;
+      isAimToggled = false;
+      isRightMouseHeld = false;
+      isLeftMouseHeld = false;
+      showcaseEmote = null;
+      ammoByWeapon.surgeGun = ARENA_WEAPONS.surgeGun.magSize;
+      ammoByWeapon.surgeBlaster = ARENA_WEAPONS.surgeBlaster.magSize;
+      inPvpZone = true;
+      displayedWeapon = activeWeapon;
+      isSwitching = true;
+      switchElapsed = 0;
+      equipProgress = 0;
+      vfx.spawnShockwave(new THREE.Vector3(playerPos.x, playerPos.y + 0.25, playerPos.z), 0x38bdf8, 2.2, 0.42);
+      showZoneToast('🏥 Respawned at Sakura Hospital PVP Courtyard!', 2.8);
+      hudDirty = true;
+    };
+
+    const resetPlayer = () => {
+      if (isRidingMetro) exitMetroCar(true);
+      isDead = false;
+      respawnTimer = 0;
+      playerPos.set(6, 0, 36);
+      playerPos.y = world.getGroundHeightAt(playerPos.x, playerPos.z, 0.5);
+      playerVel.set(0, 0, 0);
+      yaw = Math.PI;
+      pitch = -0.04;
+      bodyYaw = 0;
+      playerRig.root.rotation.x = 0;
+      hp = maxHp;
+      stamina = 100;
+      showcaseEmote = null;
+      ammoByWeapon.surgeGun = ARENA_WEAPONS.surgeGun.magSize;
+      ammoByWeapon.surgeBlaster = ARENA_WEAPONS.surgeBlaster.magSize;
+      disarmForSafeZone();
+      inPvpZone = false;
+      showZoneToast('🌸 Returned to Sakura Village Safe Zone (Weapons Removed)', 2.8);
+      hudDirty = true;
+    };
+
+    const teleportToSpot = (spotId: string) => {
+      const spot = FAST_TRAVEL_SPOTS.find((s) => s.id === spotId);
+      if (!spot) return;
+      if (isRidingMetro) exitMetroCar(true);
+      isDead = false;
+      respawnTimer = 0;
+      playerRig.root.rotation.x = 0;
+      playerPos.set(spot.x, spot.y, spot.z);
+      playerPos.y = world.getGroundHeightAt(spot.x, spot.z, spot.y + 0.5);
+      playerVel.set(0, 0, 0);
+      yaw = spot.yaw;
+      pitch = -0.04;
+      bodyYaw = yaw + Math.PI;
+      showcaseEmote = null;
+      isSliding = false;
+      slideElapsed = 0;
+      slideBlend = 0;
+      hp = maxHp;
+      ammoByWeapon.surgeGun = ARENA_WEAPONS.surgeGun.magSize;
+      ammoByWeapon.surgeBlaster = ARENA_WEAPONS.surgeBlaster.magSize;
+
+      const destPvp = world.isInHospitalPvpZone(playerPos.x, playerPos.z);
+      inPvpZone = destPvp;
+      if (destPvp) {
+        displayedWeapon = activeWeapon;
+        isSwitching = true;
+        switchElapsed = 0;
+        equipProgress = 0;
+        audio.playWeaponSwitch(activeWeapon === 'scissors');
+        vfx.spawnShockwave(new THREE.Vector3(playerPos.x, playerPos.y + 0.25, playerPos.z), 0xf43f5e, 2.2, 0.4);
+        showZoneToast(`⚔️ Teleported to ${spot.name} (PVP Active — Weapons Equipped!)`, 3.2);
+      } else {
+        disarmForSafeZone();
+        showZoneToast(`${spot.icon} Teleported to ${spot.name} (Safe Zone — No PVP)`, 2.8);
+      }
+      hudDirty = true;
+    };
+
+    const selectWeapon = (next: ArenaWeaponId) => {
+      if (!inPvpZone || isDead || isRidingMetro) return;
+      if (next === activeWeapon) return;
+      activeWeapon = next;
+      isSwitching = true;
+      switchElapsed = 0;
+      equipProgress = 0;
+      isReloading = false;
+      reloadElapsed = 0;
+      recoil = 0;
+      muzzleFlash = 0;
+      meleeSwingTimer = 0;
+      if (next === 'scissors') {
+        isAimToggled = false;
+      }
+      audio.playWeaponSwitch(next === 'scissors');
+      hudDirty = true;
+    };
+
+    const startReload = () => {
+      if (!inPvpZone || isDead || isRidingMetro) return;
+      const spec = ARENA_WEAPONS[activeWeapon];
+      if (spec.isMelee || isReloading || (isSwitching && equipProgress < 0.72)) return;
+      if (ammoByWeapon[activeWeapon] >= spec.magSize) return;
+      isReloading = true;
+      reloadElapsed = 0;
+      reloadStageDone.out = false;
+      reloadStageDone.in = false;
+      reloadStageDone.rack = false;
+      isAimToggled = false;
+      hudDirty = true;
+    };
+
+    const startSlide = () => {
+      if (!inPvpZone || isDead || isRidingMetro) return;
+      if (isSliding || isAirborne || stamina < 20) return;
+      showcaseEmote = null;
+      isSliding = true;
+      slideElapsed = 0;
+      stamina = Math.max(0, stamina - 26);
+
+      _camForward.set(-Math.sin(yaw), 0, -Math.cos(yaw)).normalize();
+      _camRight.set(Math.cos(yaw), 0, -Math.sin(yaw)).normalize();
+      _slideDir.set(0, 0, 0);
+      if (keys.has('KeyW') || keys.has('ArrowUp')) _slideDir.add(_camForward);
+      if (keys.has('KeyS') || keys.has('ArrowDown')) _slideDir.sub(_camForward);
+      if (keys.has('KeyD') || keys.has('ArrowRight')) _slideDir.add(_camRight);
+      if (keys.has('KeyA') || keys.has('ArrowLeft')) _slideDir.sub(_camRight);
+      if (_slideDir.lengthSq() < 0.01) {
+        _slideDir.copy(_camForward);
+      } else {
+        _slideDir.normalize();
+      }
+
+      playerVel.x = THREE.MathUtils.lerp(playerVel.x, _slideDir.x * 16.5, 0.72);
+      playerVel.z = THREE.MathUtils.lerp(playerVel.z, _slideDir.z * 16.5, 0.72);
+      audio.playSlideWhoosh();
+      hudDirty = true;
+    };
+
+    const triggerSurgeAbility = () => {
+      if (!inPvpZone || isDead || isRidingMetro) return;
+      if (abilityCooldown > 0) return;
+      showcaseEmote = null;
+      abilityCooldown = ABILITY_MAX_COOLDOWN;
+      abilityBurstTimer = 0.52;
+
+      _camForward.set(-Math.sin(yaw), 0, -Math.cos(yaw)).normalize();
+      playerVel.x = _camForward.x * 15.5;
+      playerVel.z = _camForward.z * 15.5;
+      playerVel.y = Math.max(playerVel.y, 7.6);
+      isAirborne = true;
+      isSliding = false;
+
+      _sparkPos.set(playerPos.x, playerPos.y + 0.65, playerPos.z);
+      vfx.spawnShockwave(_sparkPos, 0x38bdf8, 6.2, 0.48);
+      _sparkPos.set(playerPos.x, playerPos.y + 1.05, playerPos.z);
+      vfx.spawnShockwave(_sparkPos, 0x60a5fa, 4.4, 0.36);
+      vfx.spawnSparks(_sparkPos, 20, 'cyan', 9);
+      audio.playSurgeAbility();
+
+      let hitAny = false;
+      let killedAny = false;
+      for (let i = 0; i < botManager.bots.length; i++) {
+        const bot = botManager.bots[i];
+        if (!bot.alive) continue;
+        const dist = bot.pos.distanceTo(playerPos);
+        if (dist <= 7.2) {
+          _knockDir.subVectors(bot.pos, playerPos);
+          _knockDir.y = 0;
+          if (_knockDir.lengthSq() > 0.001) _knockDir.normalize();
+          else _knockDir.copy(_camForward);
+
+          const killed = botManager.damageBot(bot, 58, _knockDir, 11);
+          vfx.spawnSparks(new THREE.Vector3(bot.pos.x, bot.pos.y + 1.15, bot.pos.z), 10, 'cyan', 8);
+          hitAny = true;
+          if (killed) {
+            kills++;
+            streak++;
+            killedAny = true;
+            pushKillFeed('YOU', bot.name, 'Surge Nova', false);
+          }
+        }
+      }
+
+      if (hitAny) {
+        hitMarker = killedAny ? 'kill' : 'body';
+        hitMarkerTimer = killedAny ? 0.3 : 0.18;
+        audio.playHitMarker(killedAny ? 'kill' : 'body');
+      }
+      hudDirty = true;
+    };
+
+    const triggerMeleeSwing = (heavy: boolean) => {
+      if (!inPvpZone || isDead || isRidingMetro) return;
+      if (fireCooldown > 0 || (isSwitching && equipProgress < 0.72)) return;
+      showcaseEmote = null;
+      const spec = ARENA_WEAPONS.scissors;
+      isHeavyMelee = heavy;
+      meleeSwingDuration = heavy ? 0.44 : 0.32;
+      meleeSwingTimer = 1.0;
+      meleeHitApplied = false;
+      fireCooldown = heavy ? 0.54 : spec.fireInterval;
+      meleeComboIndex = (meleeComboIndex + 1) % 3;
+
+      _camForward.set(-Math.sin(yaw), 0, -Math.cos(yaw)).normalize();
+      if (!isSliding) {
+        const dashBoost = heavy ? 12.5 : 7.0;
+        playerVel.x = THREE.MathUtils.lerp(playerVel.x, _camForward.x * dashBoost, 0.65);
+        playerVel.z = THREE.MathUtils.lerp(playerVel.z, _camForward.z * dashBoost, 0.65);
+      }
+
+      audio.playScissorsSnip(heavy);
+      hudDirty = true;
+    };
+
+    const performMeleeHitDetection = () => {
+      if (!inPvpZone || isDead) return;
+      const spec = ARENA_WEAPONS.scissors;
+      const reach = isHeavyMelee ? spec.range + 1.1 : spec.range;
+      const dmg = isHeavyMelee ? 160 : spec.damage;
+
+      camera.getWorldPosition(_rayOrigin);
+      camera.getWorldDirection(_rayDir);
+      _camForward.set(_rayDir.x, 0, _rayDir.z);
+      if (_camForward.lengthSq() > 0.0001) _camForward.normalize();
+      else _camForward.set(-Math.sin(yaw), 0, -Math.cos(yaw));
+
+      const directHit = botManager.raycastBots(_rayOrigin, _rayDir, reach + 2.4);
+      const hitSet = new Set<number>();
+
+      let hitBest: 'none' | 'body' | 'head' | 'kill' = 'none';
+      const applyScissorHit = (botIdx: number) => {
+        const bot = botManager.bots[botIdx];
+        if (!bot || !bot.alive || hitSet.has(bot.id)) return;
+        hitSet.add(bot.id);
+
+        const dx = bot.pos.x - playerPos.x;
+        const dz = bot.pos.z - playerPos.z;
+        _knockDir.set(dx, 0, dz);
+        if (_knockDir.lengthSq() > 0.001) _knockDir.normalize();
+        else _knockDir.copy(_camForward);
+
+        const killed = botManager.damageBot(bot, dmg, _knockDir, isHeavyMelee ? 11 : 7);
+        _sparkPos.set(bot.pos.x, bot.pos.y + 1.15, bot.pos.z);
+        vfx.spawnSparks(_sparkPos, isHeavyMelee ? 14 : 10, isHeavyMelee ? 'gold' : 'cyan', 9);
+        vfx.spawnShockwave(_sparkPos, 0x22d3ee, isHeavyMelee ? 2.1 : 1.5, 0.28);
+
+        if (killed) {
+          kills++;
+          streak++;
+          hitBest = 'kill';
+          pushKillFeed('YOU', bot.name, isHeavyMelee ? 'Scissors X-Snip' : 'Scissors', false);
+        } else if (hitBest !== 'kill') {
+          hitBest = isHeavyMelee ? 'head' : 'body';
+        }
+      };
+
+      if (directHit) {
+        const dPlayer = directHit.bot.pos.distanceTo(playerPos);
+        if (dPlayer <= reach + 0.65) {
+          const idx = botManager.bots.indexOf(directHit.bot);
+          if (idx !== -1) applyScissorHit(idx);
+        }
+      }
+
+      for (let i = 0; i < botManager.bots.length; i++) {
+        const bot = botManager.bots[i];
+        if (!bot.alive || hitSet.has(bot.id)) continue;
+        const dx = bot.pos.x - playerPos.x;
+        const dy = Math.abs(bot.pos.y - playerPos.y);
+        const dz = bot.pos.z - playerPos.z;
+        const dist = Math.hypot(dx, dz);
+        if (dist > reach || dy > 2.2) continue;
+
+        _knockDir.set(dx, 0, dz);
+        if (_knockDir.lengthSq() > 0.001) _knockDir.normalize();
+        const dot = _knockDir.dot(_camForward);
+        if (dot > 0.12 || dist < 1.6) {
+          applyScissorHit(i);
+        }
+      }
+
+      if (hitBest !== 'none') {
+        hitMarker = hitBest;
+        hitMarkerTimer = hitBest === 'kill' ? 0.32 : 0.16;
+        audio.playHitMarker(hitBest);
+        hudDirty = true;
+      }
+    };
+
+    const fireRangedWeapon = () => {
+      if (!inPvpZone || isDead || isRidingMetro) return;
+      const spec = ARENA_WEAPONS[activeWeapon];
+      if (spec.isMelee || fireCooldown > 0 || isReloading || (isSwitching && equipProgress < 0.72)) return;
+
+      if (ammoByWeapon[activeWeapon] <= 0) {
+        startReload();
+        return;
+      }
+
+      showcaseEmote = null;
+      ammoByWeapon[activeWeapon] -= 1;
+      fireCooldown = spec.fireInterval;
+      recoil = 1.0;
+      muzzleFlash = 1.0;
+      combatReadyTimer = 0.55;
+
+      const isSniper = activeWeapon === 'surgeBlaster';
+      const aimFactor = 1 - aimBlend * 0.52;
+      pitch = THREE.MathUtils.clamp(
+        pitch + (isSniper ? 0.032 : 0.0072) * aimFactor,
+        -1.25,
+        1.22,
+      );
+
+      if (isSniper) audio.playSurgeBlasterShot();
+      else audio.playSurgeGunShot();
+
+      camera.getWorldPosition(_rayOrigin);
+      camera.getWorldDirection(_rayDir);
+
+      let spreadRad = isSniper ? 0.011 : 0.013;
+      if (isSniper && scopeBlend > 0.55) {
+        spreadRad = 0.00025;
+      } else if (aimBlend > 0.35) {
+        spreadRad *= 0.34;
+      }
+      if (isAirborne) spreadRad *= isSniper && scopeBlend > 0.55 ? 1.8 : 1.35;
+      if (isSliding) spreadRad *= 1.05;
+
+      _shotDir
+        .copy(_rayDir)
+        .add(
+          new THREE.Vector3(
+            (Math.random() - 0.5) * spreadRad,
+            (Math.random() - 0.5) * spreadRad,
+            (Math.random() - 0.5) * spreadRad,
+          ),
+        )
+        .normalize();
+
+      const worldDist = world.raycastWorldDistance(_rayOrigin, _shotDir, spec.range);
+      const botHit = botManager.raycastBots(_rayOrigin, _shotDir, worldDist);
+
+      let finalDist = worldDist;
+      if (botHit) {
+        finalDist = botHit.distance;
+        _aimTarget.copy(botHit.hitPoint);
+      } else {
+        _aimTarget.copy(_rayOrigin).addScaledVector(_shotDir, finalDist);
+      }
+
+      const isScopedView =
+        (isSniper && scopeBlend > 0.65) || (activeWeapon === 'surgeGun' && scopeBlend > 0.32);
+      const isUsingFppRig = perspectiveBlend > 0.55 && !isScopedView;
+      if (isUsingFppRig) {
+        fppRig.getActiveMuzzleWorldPos(activeWeapon, _muzzlePos);
+      } else if (isScopedView) {
+        _muzzlePos.copy(_rayOrigin).addScaledVector(_rayDir, 0.7);
+        _muzzlePos.y -= 0.1;
+      } else {
+        tppWeapons[activeWeapon].muzzleAnchor.getWorldPosition(_muzzlePos);
+      }
+
+      if (isSniper) {
+        vfx.spawnBeam(_muzzlePos, _aimTarget, 0x38bdf8, 0.065, 0.32);
+        vfx.spawnBeam(_muzzlePos, _aimTarget, 0xe0f2fe, 0.025, 0.22);
+        vfx.spawnShockwave(_aimTarget, 0x38bdf8, 1.6, 0.32);
+      } else {
+        vfx.spawnBeam(_muzzlePos, _aimTarget, 0x38bdf8, 0.026, 0.11);
+      }
+
+      if (botHit) {
+        const dmg = Math.round(spec.damage * (botHit.isHeadshot ? spec.headMultiplier : 1));
+        _knockDir.copy(_shotDir);
+        _knockDir.y = 0;
+        if (_knockDir.lengthSq() > 0.001) _knockDir.normalize();
+
+        const killed = botManager.damageBot(botHit.bot, dmg, _knockDir, isSniper ? 10 : 3.0);
+        vfx.spawnSparks(
+          botHit.hitPoint,
+          isSniper ? 16 : 8,
+          botHit.isHeadshot ? 'gold' : 'cyan',
+          isSniper ? 10 : 6.5,
+        );
+
+        if (killed) {
+          kills++;
+          streak++;
+          hitMarker = 'kill';
+          hitMarkerTimer = 0.34;
+          audio.playHitMarker('kill');
+          pushKillFeed('YOU', botHit.bot.name, spec.shortName, botHit.isHeadshot);
+        } else {
+          hitMarker = botHit.isHeadshot ? 'head' : 'body';
+          hitMarkerTimer = 0.17;
+          audio.playHitMarker(botHit.isHeadshot ? 'head' : 'body');
+        }
+      } else if (finalDist < spec.range - 0.5) {
+        vfx.spawnSparks(_aimTarget, isSniper ? 10 : 5, 'cyan', 5.5);
+      }
+
+      if (ammoByWeapon[activeWeapon] <= 0) {
+        startReload();
+      }
+      hudDirty = true;
+    };
+
+    // Expose live Command Bridge to React HUD / Top Bar
+    propsRef.current.commandRef.current = {
+      spawnBots(_count: number) {
+        // AI bots are removed from live servers
+      },
+      clearBots() {
+        botManager.clearAll();
+        hudDirty = true;
+      },
+      setBotMode(mode: BotBehaviorMode) {
+        botMode = mode;
+        hudDirty = true;
+      },
+      selectWeapon,
+      cycleWeapon() {
+        const order: ArenaWeaponId[] = ['surgeGun', 'surgeBlaster', 'scissors'];
+        const curIdx = order.indexOf(activeWeapon);
+        selectWeapon(order[(curIdx + 1) % order.length]);
+      },
+      setPerspective(next: CameraPerspective) {
+        perspective = next;
+        hudDirty = true;
+      },
+      togglePerspective() {
+        perspective = perspective === 'tpp' ? 'fpp' : 'tpp';
+        hudDirty = true;
+      },
+      triggerJump() {
+        if (isDead) {
+          respawnAtHospital();
+          return;
+        }
+        if (!isAirborne && !isRidingMetro) {
+          showcaseEmote = null;
+          isSliding = false;
+          playerVel.y = 10.2;
+          isAirborne = true;
+          audio.playJump(false);
+          hudDirty = true;
+        }
+      },
+      setFireHeld(active: boolean) {
+        if (!active) {
+          isLeftMouseHeld = false;
+          return;
+        }
+        if (!inPvpZone || isDead || isRidingMetro) {
+          isLeftMouseHeld = false;
+          return;
+        }
+        isLeftMouseHeld = true;
+        if (activeWeapon === 'scissors') {
+          triggerMeleeSwing(false);
+        } else {
+          fireRangedWeapon();
+        }
+      },
+      toggleAim() {
+        if (!inPvpZone || isDead || isRidingMetro) return;
+        if (activeWeapon === 'scissors') {
+          triggerMeleeSwing(true);
+        } else {
+          isAimToggled = !isAimToggled;
+          hudDirty = true;
+        }
+      },
+      triggerSlide: startSlide,
+      triggerHeavyMelee() {
+        if (inPvpZone && !isDead && !isRidingMetro && activeWeapon === 'scissors') {
+          triggerMeleeSwing(true);
+        }
+      },
+      triggerReload: startReload,
+      triggerSurgeAbility,
+      triggerShowcaseEmote(anim: AnimationName | null) {
+        if (isRidingMetro || isDead) return;
+        showcaseEmote = anim;
+        showcaseTime = 0;
+        if (anim) {
+          perspective = 'tpp';
+          isAimToggled = false;
+        }
+        hudDirty = true;
+      },
+      resetPlayer,
+      respawnNow: respawnAtHospital,
+      teleportToSpot,
+      toggleMetroRide,
+      toggleMetroSit,
+      drawMinimap(canvas: HTMLCanvasElement) {
+        const remoteCoords = Array.from(remoteVisuals.values()).map((v) => ({
+          x: v.root.position.x,
+          z: v.root.position.z,
+        }));
+        world.drawMinimap(canvas, playerPos.x, playerPos.z, yaw, remoteCoords);
+      },
+      requestPointerLock() {
+        try {
+          renderer.domElement.requestPointerLock?.();
+        } catch {
+          // Ignore pointer lock rejection inside restricted sandboxes
+        }
+      },
+    };
+
+    // =========================================================================
+    // INPUT & POINTER LOCK HANDLERS
+    // =========================================================================
+    const onPointerLockChange = () => {
+      pointerLocked = document.pointerLockElement === renderer.domElement;
+      if (!pointerLocked) {
+        isLeftMouseHeld = false;
+        isRightMouseHeld = false;
+      }
+      hudDirty = true;
+    };
+
+    const onCanvasMouseDown = (e: MouseEvent) => {
+      if (isDead) return;
+      if (e.button === 0) {
+        if (!pointerLocked) {
+          try {
+            renderer.domElement.requestPointerLock?.();
+          } catch {
+            // Fallback drag-aim works seamlessly if pointer lock is unavailable
+          }
+          isDragLooking = true;
+          lastMouseX = e.clientX;
+          lastMouseY = e.clientY;
+        }
+        // Only fire/slash when strictly inside Sakura General Hospital PVP Zone!
+        if (inPvpZone && !isRidingMetro) {
+          isLeftMouseHeld = true;
+          if (activeWeapon === 'scissors') {
+            triggerMeleeSwing(false);
+          } else {
+            fireRangedWeapon();
+          }
+        }
+      } else if (e.button === 2) {
+        e.preventDefault();
+        if (!inPvpZone || isRidingMetro) return;
+        if (activeWeapon === 'scissors') {
+          triggerMeleeSwing(true);
+        } else {
+          isRightMouseHeld = true;
+          hudDirty = true;
+        }
+      }
+    };
+
+    const onWindowMouseUp = (e: MouseEvent) => {
+      if (e.button === 0) {
+        isLeftMouseHeld = false;
+        isDragLooking = false;
+      } else if (e.button === 2) {
+        isRightMouseHeld = false;
+        hudDirty = true;
+      }
+    };
+
+    const onWindowMouseMove = (e: MouseEvent) => {
+      const sensitivityBase =
+        inPvpZone && activeWeapon === 'surgeBlaster' && scopeBlend > 0.5
+          ? scopeZoomIndex === 1
+            ? 0.00055
+            : 0.00105
+          : inPvpZone && activeWeapon === 'surgeGun' && scopeBlend > 0.4
+            ? 0.00165
+            : 0.0023;
+
+      if (pointerLocked) {
+        yaw -= e.movementX * sensitivityBase;
+        pitch = THREE.MathUtils.clamp(pitch - e.movementY * sensitivityBase, -1.22, 1.18);
+      } else if (isDragLooking) {
+        const dx = e.clientX - lastMouseX;
+        const dy = e.clientY - lastMouseY;
+        lastMouseX = e.clientX;
+        lastMouseY = e.clientY;
+        yaw -= dx * sensitivityBase * 1.4;
+        pitch = THREE.MathUtils.clamp(pitch - dy * sensitivityBase * 1.4, -1.22, 1.18);
+      }
+    };
+
+    // Multi-touch camera look drag directly on the 3D canvas for mobile devices
+    let lookTouchId: number | null = null;
+    let lastTouchX = 0;
+    let lastTouchY = 0;
+    let pendingTouchYaw = 0;
+    let pendingTouchPitch = 0;
+    let smoothedArmLength = 4.8;
+
+    const onCanvasTouchStart = (e: TouchEvent) => {
+      if (isDead) return;
+      if (lookTouchId !== null) return;
+      const touch = e.changedTouches[0];
+      if (!touch) return;
+      lookTouchId = touch.identifier;
+      lastTouchX = touch.clientX;
+      lastTouchY = touch.clientY;
+    };
+
+    const onCanvasTouchMove = (e: TouchEvent) => {
+      if (lookTouchId === null) return;
+      for (let i = 0; i < e.changedTouches.length; i++) {
+        const t = e.changedTouches[i];
+        if (t.identifier === lookTouchId) {
+          e.preventDefault();
+          const dx = t.clientX - lastTouchX;
+          const dy = t.clientY - lastTouchY;
+          lastTouchX = t.clientX;
+          lastTouchY = t.clientY;
+          const touchSens =
+            inPvpZone && activeWeapon === 'surgeBlaster' && scopeBlend > 0.5
+              ? scopeZoomIndex === 1
+                ? 0.0012
+                : 0.0024
+              : inPvpZone && activeWeapon === 'surgeGun' && scopeBlend > 0.4
+                ? 0.0034
+                : 0.0052;
+          if (propsRef.current.graphics.smoothCamera) {
+            pendingTouchYaw -= dx * touchSens;
+            pendingTouchPitch -= dy * touchSens;
+          } else {
+            yaw -= dx * touchSens;
+            pitch = THREE.MathUtils.clamp(pitch - dy * touchSens, -1.22, 1.18);
+          }
+          break;
+        }
+      }
+    };
+
+    const onCanvasTouchEnd = (e: TouchEvent) => {
+      if (lookTouchId === null) return;
+      for (let i = 0; i < e.changedTouches.length; i++) {
+        if (e.changedTouches[i].identifier === lookTouchId) {
+          lookTouchId = null;
+          break;
+        }
+      }
+    };
+
+    const onCanvasWheel = (e: WheelEvent) => {
+      if (!inPvpZone || isDead || isRidingMetro) return;
+      if (activeWeapon === 'surgeBlaster' && (isRightMouseHeld || isAimToggled)) {
+        e.preventDefault();
+        scopeZoomIndex = e.deltaY < 0 ? 1 : 0;
+        hudDirty = true;
+      } else if (pointerLocked) {
+        e.preventDefault();
+        const order: ArenaWeaponId[] = ['surgeGun', 'surgeBlaster', 'scissors'];
+        const curIdx = order.indexOf(activeWeapon);
+        const nextIdx = (curIdx + (e.deltaY > 0 ? 1 : order.length - 1)) % order.length;
+        selectWeapon(order[nextIdx]);
+      }
+    };
+
+    const onContextMenu = (e: MouseEvent) => e.preventDefault();
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
+
+      keys.add(e.code);
+
+      if (isDead) {
+        if (e.code === 'Space' || e.code === 'Enter') {
+          e.preventDefault();
+          respawnAtHospital();
+        }
+        return;
+      }
+
+      if (e.code === 'Space') {
+        e.preventDefault();
+        if (!isAirborne && !isRidingMetro) {
+          showcaseEmote = null;
+          isSliding = false;
+          playerVel.y = 10.2;
+          isAirborne = true;
+          audio.playJump(false);
+          hudDirty = true;
+        }
+      } else if (e.code === 'KeyC' || e.code === 'ControlLeft') {
+        if (!e.repeat && inPvpZone && !isRidingMetro) startSlide();
+      } else if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') {
+        // Inside Hospital PVP, tapping Shift slides while moving; in Safe Zone Shift sprints!
+        if (!e.repeat && inPvpZone && !isRidingMetro && Math.hypot(playerVel.x, playerVel.z) > 4.5) {
+          startSlide();
+        }
+      } else if (e.code === 'Digit1') {
+        selectWeapon('surgeGun');
+      } else if (e.code === 'Digit2') {
+        selectWeapon('surgeBlaster');
+      } else if (e.code === 'Digit3') {
+        selectWeapon('scissors');
+      } else if (e.code === 'KeyR') {
+        if (inPvpZone) {
+          startReload();
+        } else {
+          toggleMetroRide();
+        }
+      } else if (e.code === 'KeyV') {
+        perspective = perspective === 'tpp' ? 'fpp' : 'tpp';
+        hudDirty = true;
+      } else if (e.code === 'KeyQ') {
+        if (!inPvpZone || isRidingMetro) return;
+        if (activeWeapon === 'scissors') {
+          triggerMeleeSwing(true);
+        } else {
+          isAimToggled = !isAimToggled;
+          hudDirty = true;
+        }
+      } else if (e.code === 'KeyZ') {
+        if (inPvpZone && activeWeapon === 'surgeBlaster' && (isRightMouseHeld || isAimToggled)) {
+          scopeZoomIndex = scopeZoomIndex === 0 ? 1 : 0;
+          hudDirty = true;
+        }
+      } else if (e.code === 'KeyE') {
+        if (inPvpZone) triggerSurgeAbility();
+      } else if (e.code === 'KeyF') {
+        if (isRidingMetro) {
+          toggleMetroSit();
+        } else {
+          if (showcaseEmote) {
+            showcaseCycleIdx = (showcaseCycleIdx + 1) % SHOWCASE_EMOTE_CYCLE.length;
+            showcaseEmote = SHOWCASE_EMOTE_CYCLE[showcaseCycleIdx];
+          } else {
+            showcaseEmote = SHOWCASE_EMOTE_CYCLE[showcaseCycleIdx];
+            perspective = 'tpp';
+            isAimToggled = false;
+          }
+          showcaseTime = 0;
+          hudDirty = true;
+        }
+      }
+    };
+
+    const onKeyUp = (e: KeyboardEvent) => {
+      keys.delete(e.code);
+    };
+
+    document.addEventListener('pointerlockchange', onPointerLockChange);
+    renderer.domElement.addEventListener('mousedown', onCanvasMouseDown);
+    renderer.domElement.addEventListener('touchstart', onCanvasTouchStart, { passive: true });
+    renderer.domElement.addEventListener('touchmove', onCanvasTouchMove, { passive: false });
+    renderer.domElement.addEventListener('touchend', onCanvasTouchEnd, { passive: true });
+    renderer.domElement.addEventListener('touchcancel', onCanvasTouchEnd, { passive: true });
+    renderer.domElement.addEventListener('contextmenu', onContextMenu);
+    renderer.domElement.addEventListener('wheel', onCanvasWheel, { passive: false });
+    window.addEventListener('mouseup', onWindowMouseUp);
+    window.addEventListener('mousemove', onWindowMouseMove);
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+
+    let lastViewportW = width;
+    let lastViewportH = height;
+    let appliedPixelRatio = computeEffectivePixelRatio(initialGfx.resolutionScale, isSoftwareGl);
+    let appliedShadows: 'off' | 'fast' | 'soft' = initialShadows ? initialGfx.shadows : 'off';
+    let appliedFar = initialGfx.drawDistance;
+
+    const syncViewportSize = (force = false) => {
+      const gfx = propsRef.current.graphics;
+      const targetDpr = computeEffectivePixelRatio(gfx.resolutionScale, isSoftwareGl);
+      const w = Math.max(1, Math.floor(container.clientWidth || window.innerWidth));
+      const h = Math.max(1, Math.floor(container.clientHeight || window.innerHeight));
+      const dprChanged = Math.abs(targetDpr - appliedPixelRatio) > 0.01;
+      if (!force && !dprChanged && w === lastViewportW && h === lastViewportH) return;
+      lastViewportW = w;
+      lastViewportH = h;
+      appliedPixelRatio = targetDpr;
+      renderer.setPixelRatio(targetDpr);
+      camera.aspect = w / h;
+      camera.updateProjectionMatrix();
+      renderer.setSize(w, h, false);
+    };
+
+    const syncLiveGraphics = () => {
+      const gfx = propsRef.current.graphics;
+      const pvpTrim = gfx.pvpBoost && inPvpZone;
+
+      // 1. Dynamic Shadows (Off / Fast 1024 / Soft 2048; PVP Boost trims Soft -> Off on Low/Med or Fast on High)
+      const desiredShadows: 'off' | 'fast' | 'soft' = isSoftwareGl
+        ? 'off'
+        : pvpTrim && gfx.preset !== 'ultra'
+          ? 'off'
+          : gfx.shadows;
+      if (desiredShadows !== appliedShadows) {
+        appliedShadows = desiredShadows;
+        const enableShadow = desiredShadows !== 'off';
+        renderer.shadowMap.enabled = enableShadow;
+        sunLight.castShadow = enableShadow;
+        if (enableShadow) {
+          const nextRes = desiredShadows === 'soft' ? 2048 : 1024;
+          const nextType =
+            desiredShadows === 'soft' ? THREE.PCFSoftShadowMap : THREE.BasicShadowMap;
+          if (renderer.shadowMap.type !== nextType) {
+            renderer.shadowMap.type = nextType;
+          }
+          if (sunLight.shadow.mapSize.width !== nextRes) {
+            sunLight.shadow.mapSize.set(nextRes, nextRes);
+            sunLight.shadow.map?.dispose();
+            sunLight.shadow.map = null;
+          }
+        }
+        renderer.shadowMap.needsUpdate = true;
+      }
+
+      // 2. Camera Far Draw Distance + matching atmospheric fog density
+      const desiredFar = pvpTrim ? Math.min(gfx.drawDistance, 420) : gfx.drawDistance;
+      if (Math.abs(desiredFar - appliedFar) > 5) {
+        appliedFar = desiredFar;
+        camera.far = desiredFar;
+        camera.updateProjectionMatrix();
+        fog.density =
+          desiredFar <= 320
+            ? 0.0036
+            : desiredFar <= 580
+              ? 0.0022
+              : desiredFar <= 1150
+                ? 0.0014
+                : 0.0011;
+      }
+    };
+
+    const onViewportResizeEvent = () => syncViewportSize(true);
+    const resizeObserver = new ResizeObserver(() => syncViewportSize(false));
+    resizeObserver.observe(container);
+    window.addEventListener('resize', onViewportResizeEvent);
+    window.addEventListener('orientationchange', onViewportResizeEvent);
+    document.addEventListener('fullscreenchange', onViewportResizeEvent);
+    document.addEventListener('webkitfullscreenchange', onViewportResizeEvent);
+    window.visualViewport?.addEventListener('resize', onViewportResizeEvent);
+
+    // =========================================================================
+    // MAIN SIMULATION & RENDER LOOP (with Software-WebGL fence pacing)
+    // =========================================================================
+    const gl = renderer.getContext() as WebGL2RenderingContext;
+    const afterDraw = (next: () => void) => {
+      if (!isSoftwareGl) {
+        rafId = requestAnimationFrame(next);
+        return;
+      }
+      const fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+      gl.flush();
+      const poll = () => {
+        if (disposed) {
+          if (fence) gl.deleteSync(fence);
+          return;
+        }
+        if (!fence || gl.getSyncParameter(fence, gl.SYNC_STATUS) === gl.SIGNALED) {
+          if (fence) gl.deleteSync(fence);
+          rafId = requestAnimationFrame(next);
+        } else {
+          rafId = requestAnimationFrame(poll);
+        }
+      };
+      rafId = requestAnimationFrame(poll);
+    };
+
+    let disposed = false;
+    let rafId = 0;
+    let lastTime = performance.now();
+    let lastFrameRenderTime = lastTime;
+
+    const tick = () => {
+      if (disposed) return;
+
+      const now = performance.now();
+      const gfx = propsRef.current.graphics;
+      // Optional FPS cap for battery saver / 30 / 60 / 90 Hz; 120 = uncapped native refresh!
+      if (!isSoftwareGl && gfx.fpsLimit < 120) {
+        const minFrameMs = 1000 / gfx.fpsLimit - 1.5;
+        if (now - lastFrameRenderTime < minFrameMs) {
+          rafId = requestAnimationFrame(tick);
+          return;
+        }
+      }
+      lastFrameRenderTime = now;
+
+      syncViewportSize(false);
+      syncLiveGraphics();
+
+      const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
+      lastTime = now;
+      elapsedTime += dt;
+
+      // Consume smooth touch look deltas with silky high-refresh exponential damping
+      if (pendingTouchYaw !== 0 || pendingTouchPitch !== 0) {
+        const step = gfx.smoothCamera ? 1 - Math.exp(-42 * dt) : 1;
+        const dyaw = pendingTouchYaw * step;
+        const dpitch = pendingTouchPitch * step;
+        yaw += dyaw;
+        pitch = THREE.MathUtils.clamp(pitch + dpitch, -1.22, 1.18);
+        pendingTouchYaw -= dyaw;
+        pendingTouchPitch -= dpitch;
+        if (Math.abs(pendingTouchYaw) < 1e-5) pendingTouchYaw = 0;
+        if (Math.abs(pendingTouchPitch) < 1e-5) pendingTouchPitch = 0;
+      }
+
+      // Zone toast decay
+      if (zoneToastTimer > 0) {
+        zoneToastTimer -= dt;
+        if (zoneToastTimer <= 0) {
+          zoneToast = null;
+          hudDirty = true;
+        }
+      }
+
+      // 1. Death Countdown & Auto-Respawn inside Sakura Hospital PVP
+      if (isDead) {
+        respawnTimer = Math.max(0, respawnTimer - dt);
+        playerRig.root.rotation.x = THREE.MathUtils.damp(playerRig.root.rotation.x, -Math.PI * 0.48, 8, dt);
+        tppWeapons.surgeGun.group.visible = false;
+        tppWeapons.surgeBlaster.group.visible = false;
+        tppWeapons.scissors.group.visible = false;
+        fppRig.root.visible = false;
+        if (respawnTimer <= 0) {
+          respawnAtHospital();
+        }
+      }
+
+      // 2. Timers & Cooldowns
+      fireCooldown = Math.max(0, fireCooldown - dt);
+      recoil = Math.max(0, recoil - dt * (activeWeapon === 'surgeBlaster' ? 3.2 : 8.5));
+      muzzleFlash = Math.max(0, muzzleFlash - dt * 15);
+      if (isSwitching) {
+        switchElapsed += dt;
+        equipProgress = Math.min(1, switchElapsed / SWITCH_DURATION);
+        if (equipProgress >= 0.38 && displayedWeapon !== activeWeapon) {
+          displayedWeapon = activeWeapon;
+        }
+        if (equipProgress >= 1) {
+          isSwitching = false;
+          displayedWeapon = activeWeapon;
+        }
+      } else {
+        equipProgress = Math.min(1, equipProgress + dt * 4.2);
+      }
+      abilityCooldown = Math.max(0, abilityCooldown - dt);
+      abilityBurstTimer = Math.max(0, abilityBurstTimer - dt);
+      combatReadyTimer = Math.max(0, combatReadyTimer - dt);
+      damageFlash = Math.max(0, damageFlash - dt * 2.4);
+      timeSinceDamaged += dt;
+
+      if (hitMarkerTimer > 0) {
+        hitMarkerTimer -= dt;
+        if (hitMarkerTimer <= 0) {
+          hitMarker = 'none';
+          hudDirty = true;
+        }
+      }
+
+      if (!isDead && hp < maxHp && (timeSinceDamaged > 3.2 || !inPvpZone)) {
+        hp = Math.min(maxHp, hp + (inPvpZone ? 10 : 40) * dt);
+      }
+
+      // 3. Reload, Auto-fire & Melee (ONLY inside Hospital PVP Zone!)
+      const spec = ARENA_WEAPONS[activeWeapon];
+      if (inPvpZone && !isDead && !isRidingMetro) {
+        if (isReloading) {
+          reloadElapsed += dt;
+          const reloadP = Math.min(1, reloadElapsed / Math.max(0.1, spec.reloadTime));
+          if (!reloadStageDone.out && reloadP >= 0.20) {
+            reloadStageDone.out = true;
+            audio.playReloadStage('out');
+          }
+          if (!reloadStageDone.in && reloadP >= 0.72) {
+            reloadStageDone.in = true;
+            audio.playReloadStage('in');
+          }
+          if (!reloadStageDone.rack && reloadP >= 0.84) {
+            reloadStageDone.rack = true;
+            audio.playReloadStage('rack');
+          }
+          if (reloadElapsed >= spec.reloadTime) {
+            isReloading = false;
+            reloadElapsed = 0;
+            ammoByWeapon[activeWeapon] = spec.magSize;
+            hudDirty = true;
+          }
+        }
+
+        if (isLeftMouseHeld && fireCooldown <= 0 && !isReloading && !(isSwitching && equipProgress < 0.72)) {
+          if (activeWeapon === 'surgeGun') {
+            fireRangedWeapon();
+          } else if (activeWeapon === 'scissors') {
+            triggerMeleeSwing(false);
+          }
+        }
+      }
+
+      let meleeProgress = 0;
+      if (meleeSwingTimer > 0) {
+        meleeSwingTimer = Math.max(0, meleeSwingTimer - dt / meleeSwingDuration);
+        meleeProgress = 1 - meleeSwingTimer;
+        if (!meleeHitApplied && meleeProgress >= 0.36) {
+          meleeHitApplied = true;
+          performMeleeHitDetection();
+        }
+      }
+
+      // 4. Player Movement (Sakura Metro Riding OR On-Foot Safe Zone / Hospital PVP)
+      _camForward.set(-Math.sin(yaw), 0, -Math.cos(yaw)).normalize();
+      _camRight.set(Math.cos(yaw), 0, -Math.sin(yaw)).normalize();
+
+      const forwardCmd =
+        isDead
+          ? 0
+          : (keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0) -
+            (keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0);
+      const strafeCmd =
+        isDead
+          ? 0
+          : (keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0) -
+            (keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0);
+
+      if (forwardCmd !== 0 || strafeCmd !== 0) {
+        showcaseEmote = null;
+      }
+
+      const isAimingNow =
+        inPvpZone &&
+        !isDead &&
+        !isRidingMetro &&
+        !spec.isMelee &&
+        !isReloading &&
+        !(isSwitching && equipProgress < 0.65) &&
+        (isRightMouseHeld || isAimToggled);
+
+      let horizSpeed = 0;
+
+      if (isRidingMetro && ridingCarIdx >= 0) {
+        const carT = world.getMetroCarTransform(ridingCarIdx);
+        if (carT) {
+          if (!isSeatedInMetro && (forwardCmd !== 0 || strafeCmd !== 0)) {
+            const c = Math.cos(carT.ry);
+            const s = Math.sin(carT.ry);
+            const wx = _camForward.x * forwardCmd + _camRight.x * strafeCmd;
+            const wz = _camForward.z * forwardCmd + _camRight.z * strafeCmd;
+            const len = Math.hypot(wx, wz) || 1;
+            const nx = wx / len;
+            const nz = wz / len;
+            // Transform world wish direction into car local coordinates
+            const lx = nx * c - nz * s;
+            const lz = nx * s + nz * c;
+            metroLocalX = THREE.MathUtils.clamp(metroLocalX + lx * 3.8 * dt, -1.18, 1.18);
+            metroLocalZ = THREE.MathUtils.clamp(metroLocalZ + lz * 3.8 * dt, -6.1, 6.1);
+            horizSpeed = 3.8;
+          }
+          const cosR = Math.cos(carT.ry);
+          const sinR = Math.sin(carT.ry);
+          playerPos.set(
+            carT.x + metroLocalX * cosR + metroLocalZ * sinR,
+            carT.y + 0.92,
+            carT.z - metroLocalX * sinR + metroLocalZ * cosR,
+          );
+          playerVel.set(0, 0, 0);
+          isAirborne = false;
+        }
+      } else if (!isDead) {
+        if (isSliding && inPvpZone) {
+          slideElapsed += dt;
+          const p = Math.min(1, slideElapsed / SLIDE_DURATION);
+          let slideSpeed: number;
+          if (p < 0.16) {
+            const u = p / 0.16;
+            slideSpeed = THREE.MathUtils.lerp(13.0, 18.2, u * u * (3 - 2 * u));
+          } else if (p < 0.68) {
+            const u = (p - 0.16) / 0.52;
+            slideSpeed = THREE.MathUtils.lerp(18.2, 14.5, u);
+          } else {
+            const u = (p - 0.68) / 0.32;
+            slideSpeed = THREE.MathUtils.lerp(14.5, 10.2, u * u * (3 - 2 * u));
+          }
+
+          const steerX = _camRight.x * strafeCmd * 3.8;
+          const steerZ = _camRight.z * strafeCmd * 3.8;
+          playerVel.x = THREE.MathUtils.damp(playerVel.x, _slideDir.x * slideSpeed + steerX, 11, dt);
+          playerVel.z = THREE.MathUtils.damp(playerVel.z, _slideDir.z * slideSpeed + steerZ, 11, dt);
+
+          slideSparkAccum += dt;
+          if (slideSparkAccum >= 0.05 && p < 0.85) {
+            slideSparkAccum = 0;
+            _sparkPos.set(playerPos.x, playerPos.y + 0.08, playerPos.z);
+            vfx.spawnSparks(_sparkPos, 2, 'cyan', 4.5);
+          }
+
+          if (slideElapsed >= SLIDE_DURATION) {
+            isSliding = false;
+            hudDirty = true;
+          }
+        } else {
+          isSliding = false;
+          stamina = Math.min(100, stamina + 28 * dt);
+          _moveWish.set(0, 0, 0);
+          _moveWish.addScaledVector(_camForward, forwardCmd);
+          _moveWish.addScaledVector(_camRight, strafeCmd);
+          if (_moveWish.lengthSq() > 0.001) _moveWish.normalize();
+
+          const isShiftHeld = keys.has('ShiftLeft') || keys.has('ShiftRight');
+          const moveSpeed = inPvpZone
+            ? isAimingNow
+              ? 7.2
+              : activeWeapon === 'scissors'
+                ? isShiftHeld
+                  ? 14.5
+                  : 12.5
+                : isShiftHeld
+                  ? 13.6
+                  : 11.2
+            : isShiftHeld
+              ? 15.5
+              : 8.5;
+          const accel = isAirborne ? 6.0 : 15.0;
+          playerVel.x = THREE.MathUtils.damp(playerVel.x, _moveWish.x * moveSpeed, accel, dt);
+          playerVel.z = THREE.MathUtils.damp(playerVel.z, _moveWish.z * moveSpeed, accel, dt);
+        }
+
+        // Apply station escalator conveyor assist
+        const esc = world.getEscalatorPush(playerPos.x, playerPos.y, playerPos.z);
+        if (esc) {
+          playerPos.x += esc.dx * dt;
+          playerPos.z += esc.dz * dt;
+        }
+
+        playerVel.y -= 25.0 * dt;
+        playerPos.x += playerVel.x * dt;
+        playerPos.z += playerVel.z * dt;
+        playerPos.y += playerVel.y * dt;
+
+        world.resolveHorizontalCollision(playerPos, 0.48, isSliding ? 1.0 : 1.88);
+        const groundY = world.getGroundHeightAt(playerPos.x, playerPos.z, playerPos.y);
+        if (playerPos.y <= groundY) {
+          playerPos.y = groundY;
+          playerVel.y = 0;
+          if (isAirborne) {
+            isAirborne = false;
+            hudDirty = true;
+          }
+        } else {
+          isAirborne = true;
+        }
+
+        horizSpeed = Math.hypot(playerVel.x, playerVel.z);
+
+        // Immediately enforce Hospital PVP <-> Safe Zone transition & weapon auto-equip/remove!
+        syncPvpZoneState(false);
+      }
+
+      // Compute Metro prompt & live zone name
+      const metroState = world.getMetroState();
+      if (isRidingMetro) {
+        metroPrompt =
+          metroState.speed < 10
+            ? `[R] Exit at ${metroState.currentStationName} · [F] ${isSeatedInMetro ? 'Stand' : 'Sit'}`
+            : `Riding Sakura Metro · [F] ${isSeatedInMetro ? 'Stand' : 'Sit'}`;
+      } else if (!inPvpZone && !isDead) {
+        const nearCar = world.findNearMetroCar(playerPos.x, playerPos.y, playerPos.z);
+        if (nearCar >= 0 && metroState.speed < 10) {
+          metroPrompt = `[R] Board Sakura Metro (${metroState.currentStationName})`;
+        } else {
+          metroPrompt = null;
+        }
+      } else {
+        metroPrompt = null;
+      }
+
+      zoneName = world.getZoneName(playerPos.x, playerPos.y, playerPos.z, isRidingMetro);
+
+      // Smooth slide/aim/scope/perspective blends
+      slideBlend = THREE.MathUtils.damp(slideBlend, isSliding ? 1 : 0, isSliding ? 15 : 10, dt);
+      aimBlend = THREE.MathUtils.damp(aimBlend, isAimingNow ? 1 : 0, 12, dt);
+      const wantsCombatReady = inPvpZone && (isAimingNow || combatReadyTimer > 0 || recoil > 0.04);
+      combatReadyBlend = THREE.MathUtils.damp(
+        combatReadyBlend,
+        wantsCombatReady ? 1 : 0,
+        wantsCombatReady ? 22 : 6.5,
+        dt,
+      );
+      const wantsScope =
+        inPvpZone && (activeWeapon === 'surgeBlaster' || activeWeapon === 'surgeGun') && isAimingNow;
+      scopeBlend = THREE.MathUtils.damp(scopeBlend, wantsScope ? 1 : 0, 14, dt);
+      perspectiveBlend = THREE.MathUtils.damp(perspectiveBlend, perspective === 'fpp' ? 1 : 0, 10, dt);
+
+      // Dynamic Camera FOV
+      let targetFov = THREE.MathUtils.lerp(65, 75, slideBlend);
+      if (inPvpZone && activeWeapon === 'surgeBlaster' && scopeBlend > 0.01) {
+        const scopedFov = scopeZoomIndex === 1 ? (spec.secondaryScopeFov ?? 10) : spec.adsFov;
+        targetFov = THREE.MathUtils.lerp(targetFov, scopedFov, scopeBlend);
+      } else if (inPvpZone && activeWeapon === 'surgeGun' && scopeBlend > 0.01) {
+        targetFov = THREE.MathUtils.lerp(targetFov, spec.adsFov, scopeBlend);
+      }
+      if (Math.abs(camera.fov - targetFov) > 0.05) {
+        camera.fov = THREE.MathUtils.damp(camera.fov, targetFov, 14, dt);
+        camera.updateProjectionMatrix();
+      }
+
+      // 5. Camera Placement (TPP Over-Shoulder in PVP, Centered in Safe Zone, FPP + Scope)
+      const baseEye = isSeatedInMetro ? 1.22 : 1.62;
+      const targetEyeY = THREE.MathUtils.lerp(baseEye, 0.95, slideBlend);
+      eyeHeightCur = THREE.MathUtils.damp(eyeHeightCur, targetEyeY, 14, dt);
+
+      const targetTppPivotY = THREE.MathUtils.lerp(1.66, 1.08, slideBlend) - aimBlend * 0.08;
+      tppPivotYCur = THREE.MathUtils.damp(tppPivotYCur, targetTppPivotY, 12, dt);
+
+      const cosP = Math.cos(pitch);
+      _rayDir.set(-Math.sin(yaw) * cosP, Math.sin(pitch), -Math.cos(yaw) * cosP).normalize();
+      _camRight.set(Math.cos(yaw), 0, -Math.sin(yaw)).normalize();
+
+      _fppEye.set(playerPos.x, playerPos.y + eyeHeightCur, playerPos.z);
+
+      const tppRightOffset =
+        !inPvpZone || showcaseEmote || isRidingMetro || isDead
+          ? 0.0
+          : THREE.MathUtils.lerp(0.92, 0.78, aimBlend);
+      const tppArmLength = isDead
+        ? 5.6
+        : isRidingMetro
+          ? 2.2
+          : showcaseEmote
+            ? 4.6
+            : inPvpZone
+              ? THREE.MathUtils.lerp(4.4, 3.3, aimBlend) + slideBlend * 0.45
+              : 4.8;
+
+      _tppPivot.set(
+        playerPos.x + _camRight.x * tppRightOffset,
+        playerPos.y + tppPivotYCur,
+        playerPos.z + _camRight.z * tppRightOffset,
+      );
+      _tppArmDir.copy(_rayDir).negate();
+
+      let finalArm = Math.min(
+        tppArmLength,
+        Math.max(1.0, world.raycastWorldDistance(_tppPivot, _tppArmDir, tppArmLength) - 0.35),
+      );
+      // Extra wall-block safety step-in for tight Hospital corridors & Metro interiors
+      for (let step = 0; step < 5; step++) {
+        const cx = _tppPivot.x + _tppArmDir.x * finalArm;
+        const cy = _tppPivot.y + _tppArmDir.y * finalArm;
+        const cz = _tppPivot.z + _tppArmDir.z * finalArm;
+        if (!world.isCameraBlocked(cx, cy, cz)) break;
+        finalArm = Math.max(0.85, finalArm * 0.72);
+      }
+
+      if (gfx.smoothCamera) {
+        // Instant pull-in near walls (zero clipping), silky smooth ease-out when space opens up
+        smoothedArmLength =
+          finalArm < smoothedArmLength
+            ? finalArm
+            : THREE.MathUtils.damp(smoothedArmLength, finalArm, 20, dt);
+      } else {
+        smoothedArmLength = finalArm;
+      }
+
+      _tppDesired.copy(_tppPivot).addScaledVector(_tppArmDir, smoothedArmLength);
+      _tppDesired.y = Math.max(playerPos.y + 0.35, _tppDesired.y);
+
+      const effectiveFirstPerson = isDead ? 0 : Math.max(perspectiveBlend, scopeBlend);
+      camera.position.lerpVectors(_tppDesired, _fppEye, effectiveFirstPerson);
+
+      _lookPoint.copy(camera.position).addScaledVector(_rayDir, 100);
+      camera.lookAt(_lookPoint);
+
+      if (effectiveFirstPerson > 0.5 && slideBlend > 0.05) {
+        camera.rotateZ(-0.075 * slideBlend * effectiveFirstPerson * (1 - scopeBlend));
+      }
+
+      // Compute crosshair world target ONLY inside Hospital PVP (saves full world raycast every frame in Safe Zone!)
+      if (inPvpZone) {
+        const crossWorldDist = world.raycastWorldDistance(camera.position, _rayDir, 160);
+        const crossBotHit = botManager.raycastBots(camera.position, _rayDir, crossWorldDist);
+        const convergeDist = Math.max(6, crossBotHit ? crossBotHit.distance : crossWorldDist);
+        _crosshairWorldPt.copy(camera.position).addScaledVector(_rayDir, convergeDist);
+      } else {
+        _crosshairWorldPt.copy(camera.position).addScaledVector(_rayDir, 40);
+      }
+
+      // 6. Player R15 Character Pose, Safe-Zone Unarmed Animation vs Hospital PVP Armed Combat Pose
+      const hidePlayerRig =
+        !isDead && (effectiveFirstPerson > 0.62 || (finalArm < 1.0 && effectiveFirstPerson < 0.5));
+      playerRig.setFirstPersonHidden(hidePlayerRig);
+      playerRig.root.position.copy(playerPos);
+
+      const moveSpeedNorm = Math.min(1, horizSpeed / (inPvpZone ? 11.2 : 12.0));
+
+      if (isRidingMetro && isSeatedInMetro && ridingCarIdx >= 0) {
+        const carT = world.getMetroCarTransform(ridingCarIdx);
+        if (carT) {
+          bodyYaw = carT.ry + METRO_SEATS[metroSeatIdx].faceYaw;
+          playerRig.root.rotation.y = bodyYaw;
+        }
+      } else if (!isDead) {
+        const toAimX = _crosshairWorldPt.x - playerPos.x;
+        const toAimZ = _crosshairWorldPt.z - playerPos.z;
+        const toAimXZ = Math.hypot(toAimX, toAimZ);
+        const aimBodyYaw = toAimXZ > 2.0 ? Math.atan2(toAimX, toAimZ) : yaw + Math.PI;
+        const isFreeForwardRun =
+          !inPvpZone ||
+          (!isSliding &&
+            combatReadyBlend < 0.2 &&
+            horizSpeed > 1.2 &&
+            forwardCmd >= 0 &&
+            (displayedWeapon === 'surgeGun' || displayedWeapon === 'surgeBlaster'));
+        const freeRunYaw =
+          isFreeForwardRun && horizSpeed > 0.8 ? Math.atan2(playerVel.x, playerVel.z) : yaw + Math.PI;
+        const targetBodyYaw = inPvpZone && combatReadyBlend > 0.15 ? aimBodyYaw : freeRunYaw;
+
+        let diffBody = targetBodyYaw - bodyYaw;
+        while (diffBody > Math.PI) diffBody -= Math.PI * 2;
+        while (diffBody < -Math.PI) diffBody += Math.PI * 2;
+        bodyYaw += diffBody * Math.min(1, dt * (combatReadyBlend > 0.15 ? 20 : 14));
+        playerRig.root.rotation.y = bodyYaw;
+      }
+
+      if (isDead) {
+        // Keep knocked-out pose while waiting for Hospital respawn
+      } else if (showcaseEmote) {
+        showcaseTime += dt;
+        const frame = evaluateAnimationFrame(showcaseEmote, showcaseTime, _zeroPose);
+        playerRig.applyPose(frame.pose, frame.rootOffsetY, dt, true, propsRef.current.hairPhysics, {
+          offsetX: frame.rootOffsetX,
+          offsetZ: frame.rootOffsetZ,
+          pitchX: frame.rootPitchX,
+          yawY: frame.rootYawY,
+          directRootRotation: frame.directRootRotation,
+        });
+        playerRig.updateAccessories(showcaseEmote, showcaseTime, true, dt);
+        tppWeapons.surgeGun.group.visible = false;
+        tppWeapons.surgeBlaster.group.visible = false;
+        tppWeapons.scissors.group.visible = false;
+      } else if (!inPvpZone || isRidingMetro) {
+        // SAFE ZONE / SAKURA METRO: 100% UNARMED EXPLORATION (no weapons shown anywhere!)
+        const safeAnim: AnimationName = isSeatedInMetro
+          ? 'campfireSit'
+          : isAirborne
+            ? 'jump'
+            : horizSpeed > 10.2
+              ? 'run'
+              : horizSpeed > 0.65
+                ? 'walk'
+                : 'idle';
+        const frame = evaluateAnimationFrame(safeAnim, elapsedTime, _zeroPose);
+        playerRig.applyPose(frame.pose, frame.rootOffsetY, dt, true, propsRef.current.hairPhysics, {
+          offsetX: frame.rootOffsetX,
+          offsetZ: frame.rootOffsetZ,
+          pitchX: frame.rootPitchX,
+          yawY: frame.rootYawY,
+          directRootRotation: frame.directRootRotation,
+        });
+        playerRig.updateAccessories(safeAnim, elapsedTime, true, dt);
+        tppWeapons.surgeGun.group.visible = false;
+        tppWeapons.surgeBlaster.group.visible = false;
+        tppWeapons.scissors.group.visible = false;
+      } else {
+        // SAKURA HOSPITAL PVP ZONE: Full armed R15 combat animations + 2-hand IK!
+        const toAimX = _crosshairWorldPt.x - playerPos.x;
+        const toAimZ = _crosshairWorldPt.z - playerPos.z;
+        const toAimXZ = Math.hypot(toAimX, toAimZ);
+        const aimHeightOrigin = playerPos.y + THREE.MathUtils.lerp(1.26, 0.78, slideBlend);
+        const convergedPitchDeg =
+          toAimXZ > 2.5
+            ? THREE.MathUtils.radToDeg(Math.atan2(_crosshairWorldPt.y - aimHeightOrigin, toAimXZ))
+            : THREE.MathUtils.radToDeg(pitch);
+
+        const isFreeForwardRun =
+          !isSliding &&
+          combatReadyBlend < 0.2 &&
+          horizSpeed > 1.2 &&
+          forwardCmd >= 0 &&
+          (displayedWeapon === 'surgeGun' || displayedWeapon === 'surgeBlaster');
+
+        const reloadNorm = isReloading ? Math.min(1, reloadElapsed / Math.max(0.1, spec.reloadTime)) : 0;
+        const composed = composeCombatPose({
+          time: elapsedTime,
+          weapon: displayedWeapon,
+          moveSpeedNorm,
+          strafeNorm: isFreeForwardRun ? 0 : strafeCmd,
+          forwardNorm: isFreeForwardRun ? 1 : forwardCmd,
+          isAirborne,
+          velY: playerVel.y,
+          isSliding,
+          slideBlend,
+          aimPitchDeg: convergedPitchDeg,
+          isAiming: isAimingNow,
+          combatReady: combatReadyBlend,
+          recoil,
+          isReloading,
+          reloadProgress: reloadNorm,
+          isSwitching,
+          switchProgress: equipProgress,
+          meleeSwingProgress: meleeProgress,
+          meleeComboIndex,
+          isHeavyMelee,
+          abilityBurst: abilityBurstTimer / 0.52,
+        });
+
+        playerRig.applyPose(composed.pose, composed.rootOffsetY, dt, propsRef.current.hairPhysics, false, {
+          pitchX: composed.rootPitchX,
+          yawY: composed.rootYawY,
+        });
+        playerRig.updateAccessories(
+          isAirborne ? 'jump' : moveSpeedNorm > 0.15 ? 'run' : 'idle',
+          elapsedTime,
+          true,
+          dt,
+        );
+
+        tppWeapons.surgeGun.group.visible = !hidePlayerRig && displayedWeapon === 'surgeGun';
+        tppWeapons.surgeBlaster.group.visible = !hidePlayerRig && displayedWeapon === 'surgeBlaster';
+        tppWeapons.scissors.group.visible = !hidePlayerRig && displayedWeapon === 'scissors';
+
+        tppWeapons[displayedWeapon].updateLive({
+          time: elapsedTime,
+          recoil,
+          flash: muzzleFlash,
+          reloadProgress: reloadNorm,
+          isReloading,
+          meleeSwingProgress: meleeProgress,
+          meleeComboIndex,
+          isHeavyMelee,
+        });
+
+        const activeForegrip = tppWeapons[displayedWeapon].foregripAnchor;
+        const wantsTwoHandIk =
+          Boolean(activeForegrip) &&
+          !isReloading &&
+          !(isSwitching && equipProgress < 0.78) &&
+          abilityBurstTimer <= 0.04;
+        leftHandIkWeight = THREE.MathUtils.damp(
+          leftHandIkWeight,
+          wantsTwoHandIk ? 1 : 0,
+          wantsTwoHandIk ? 18 : 22,
+          dt,
+        );
+        if (activeForegrip && leftHandIkWeight > 0.01) {
+          playerRig.solveLeftArmTwoHandGrip(activeForegrip, leftHandIkWeight);
+        }
+      }
+
+      // 7. Update FPP Weapon Rig (strictly visible ONLY inside Hospital PVP in FPP!)
+      fppRig.update({
+        weapon: displayedWeapon,
+        time: elapsedTime,
+        delta: dt,
+        moveSpeedNorm,
+        isAirborne,
+        isSliding,
+        aimBlend,
+        scopeBlend,
+        combatReady: combatReadyBlend,
+        recoil,
+        flash: muzzleFlash,
+        isReloading,
+        reloadProgress: isReloading ? Math.min(1, reloadElapsed / Math.max(0.1, spec.reloadTime)) : 0,
+        equipProgress,
+        isSwitching,
+        meleeSwingProgress: meleeProgress,
+        meleeComboIndex,
+        isHeavyMelee,
+        visible: inPvpZone && !isDead && !isRidingMetro && perspectiveBlend > 0.52 && !showcaseEmote,
+      });
+
+      // 8. Update Sakura World (graphics-aware LOD, PVP boost & shadow sync), VFX & Hospital Bots
+      world.update(dt, elapsedTime, camera.position, sunLight, {
+        worldAnimations: gfx.worldAnimations,
+        inPvpZone,
+        pvpBoost: gfx.pvpBoost,
+        farDistance: appliedFar,
+        shadowsEnabled: appliedShadows !== 'off',
+      });
+      vfx.update(dt);
+      botManager.update(dt, world, vfx, playerPos, !isDead && hp > 0, inPvpZone, botMode, (dmg) => {
+        if (!inPvpZone || isDead) return;
+        hp = Math.max(0, hp - dmg);
+        timeSinceDamaged = 0;
+        damageFlash = Math.min(1, damageFlash + 0.65);
+        hudDirty = true;
+        if (hp <= 0) {
+          deaths++;
+          streak = 0;
+          isDead = true;
+          respawnTimer = RESPAWN_DELAY;
+          isAimToggled = false;
+          isRightMouseHeld = false;
+          isLeftMouseHeld = false;
+          isReloading = false;
+          isSliding = false;
+          if (document.pointerLockElement === renderer.domElement) {
+            document.exitPointerLock?.();
+          }
+          pushKillFeed('HOSPITAL BOT', 'YOU', 'Surge Fire', false);
+          showZoneToast('💀 Eliminated in Hospital PVP — Respawning...', RESPAWN_DELAY);
+        }
+      });
+
+      // 8B. Sync & smoothly animate real-time remote players (up to 15 players per area)
+      const latestRemotes = propsRef.current.remotePlayers;
+      const activeRemoteIds = new Set<string>();
+      const lerpAlpha = Math.min(1, dt * 11);
+
+      for (let i = 0; i < latestRemotes.length; i++) {
+        const rp = latestRemotes[i];
+        activeRemoteIds.add(rp.uid);
+        const lookSig = `${rp.bodyType}|${rp.skinColor}|${rp.hairStyle}|${rp.hairColor}|${rp.faceExpression}|${rp.outfitId}`;
+        const nameSig = `${rp.displayName}|${rp.isAdmin ? '1' : '0'}`;
+        let vis = remoteVisuals.get(rp.uid);
+
+        if (!vis) {
+          const root = new THREE.Group();
+          root.position.set(rp.x, rp.y, rp.z);
+          root.rotation.y = rp.yaw;
+
+          const rig = new RobloxCharacterRig();
+          rig.root.scale.setScalar(AVATAR_SCALE);
+          rig.root.rotation.y = Math.PI;
+          root.add(rig.root);
+
+          const outfitRec =
+            DEFAULT_OUTFITS.find((o) => o.id === rp.outfitId) ??
+            DEFAULT_OUTFITS.find((o) => o.id === 'squid-game-green') ??
+            DEFAULT_OUTFITS[0];
+
+          rig.applyAppearance(
+            {
+              bodyType: rp.bodyType,
+              skinColor: rp.skinColor,
+              hairStyle: rp.hairStyle,
+              hairColor: rp.hairColor,
+              faceExpression: rp.faceExpression,
+              shirtSrc: outfitRec.shirtSrc,
+              pantsSrc: outfitRec.pantsSrc,
+            },
+            maxAniso,
+          );
+
+          const nameSprite = createPlayerNameplateSprite(rp.displayName, rp.isAdmin);
+          root.add(nameSprite);
+          remotePlayersGroup.add(root);
+
+          vis = {
+            uid: rp.uid,
+            root,
+            rig,
+            nameSprite,
+            lookSig,
+            nameSig,
+            targetPos: new THREE.Vector3(rp.x, rp.y, rp.z),
+            targetYaw: rp.yaw,
+            anim: rp.anim,
+            animPhase: Math.random() * 6,
+          };
+          remoteVisuals.set(rp.uid, vis);
+        } else {
+          vis.targetPos.set(rp.x, rp.y, rp.z);
+          vis.targetYaw = rp.yaw;
+          vis.anim = rp.anim;
+          if (vis.lookSig !== lookSig) {
+            vis.lookSig = lookSig;
+            const outfitRec =
+              DEFAULT_OUTFITS.find((o) => o.id === rp.outfitId) ??
+              DEFAULT_OUTFITS.find((o) => o.id === 'squid-game-green') ??
+              DEFAULT_OUTFITS[0];
+            vis.rig.applyAppearance(
+              {
+                bodyType: rp.bodyType,
+                skinColor: rp.skinColor,
+                hairStyle: rp.hairStyle,
+                hairColor: rp.hairColor,
+                faceExpression: rp.faceExpression,
+                shirtSrc: outfitRec.shirtSrc,
+                pantsSrc: outfitRec.pantsSrc,
+              },
+              maxAniso,
+            );
+          }
+          if (vis.nameSig !== nameSig) {
+            vis.nameSig = nameSig;
+            vis.root.remove(vis.nameSprite);
+            const oldMat = vis.nameSprite.material as THREE.SpriteMaterial;
+            oldMat.map?.dispose();
+            oldMat.dispose();
+            vis.nameSprite = createPlayerNameplateSprite(rp.displayName, rp.isAdmin);
+            vis.root.add(vis.nameSprite);
+          }
+        }
+
+        // Smooth interpolation toward latest networked transform
+        if (vis.root.position.distanceTo(vis.targetPos) > 18) {
+          vis.root.position.copy(vis.targetPos);
+        } else {
+          vis.root.position.lerp(vis.targetPos, lerpAlpha);
+        }
+        let yawDiff = vis.targetYaw - vis.root.rotation.y;
+        while (yawDiff > Math.PI) yawDiff -= Math.PI * 2;
+        while (yawDiff < -Math.PI) yawDiff += Math.PI * 2;
+        vis.root.rotation.y += yawDiff * lerpAlpha;
+
+        vis.animPhase += dt;
+        const remoteFrame = evaluateAnimationFrame(vis.anim, vis.animPhase, _zeroPose);
+        vis.rig.applyPose(remoteFrame.pose, remoteFrame.rootOffsetY, dt, false, false);
+      }
+
+      for (const [uidKey, vis] of remoteVisuals.entries()) {
+        if (!activeRemoteIds.has(uidKey)) {
+          disposeRemoteVisual(vis);
+          remoteVisuals.delete(uidKey);
+        }
+      }
+
+      // Publish local player's pose to area room (throttled inside useAreaMultiplayer)
+      const localAnimState: LocalArenaPose['anim'] = isAirborne
+        ? 'jump'
+        : moveSpeedNorm > 0.62
+          ? 'run'
+          : moveSpeedNorm > 0.08
+            ? 'walk'
+            : 'idle';
+      propsRef.current.onSyncLocalPose?.({
+        x: playerPos.x,
+        y: playerPos.y,
+        z: playerPos.z,
+        yaw,
+        anim: localAnimState,
+        inPvpZone,
+      });
+
+      if (killFeed.length > 0 && now - killFeed[killFeed.length - 1].timestamp > 4500) {
+        killFeed = killFeed.filter((k) => now - k.timestamp <= 4500);
+        hudDirty = true;
+      }
+
+      // 9. Emit throttled HUD snapshot (10Hz on Low/Med, 15Hz on High/Ultra, instant on combat events)
+      const hudEmitInterval = gfx.preset === 'low' || gfx.preset === 'medium' ? 0.1 : 0.066;
+      hudEmitTimer += dt;
+      if (hudDirty || hudEmitTimer >= hudEmitInterval) {
+        hudDirty = false;
+        hudEmitTimer = 0;
+
+        let spreadPx = activeWeapon === 'surgeBlaster' ? 18 : 10;
+        spreadPx += moveSpeedNorm * 8 + recoil * 12 + (isAirborne ? 10 : 0) + (isSliding ? 4 : 0);
+        spreadPx *= 1 - aimBlend * 0.55;
+
+        propsRef.current.onHudUpdate({
+          hp: Math.round(hp),
+          maxHp,
+          stamina: Math.round(stamina),
+          kills,
+          deaths,
+          streak,
+          weapon: activeWeapon,
+          ammo: ammoByWeapon[activeWeapon],
+          maxAmmo: spec.magSize,
+          isReloading,
+          reloadProgress: isReloading ? Math.min(1, reloadElapsed / Math.max(0.1, spec.reloadTime)) : 0,
+          perspective,
+          isAiming: isAimingNow,
+          scopeBlend,
+          scopeZoomIndex,
+          isSliding,
+          isAirborne,
+          spreadPx,
+          botCount: botManager.bots.length,
+          botMode,
+          abilityCooldown,
+          abilityMaxCooldown: ABILITY_MAX_COOLDOWN,
+          showcaseEmote,
+          hitMarker,
+          damageFlash,
+          pointerLocked,
+          killFeed,
+          inPvpZone,
+          zoneName,
+          isDead,
+          respawnTimer,
+          isRidingMetro,
+          isSeatedInMetro,
+          metroPrompt,
+          zoneToast,
+          playerX: playerPos.x,
+          playerY: playerPos.y,
+          playerZ: playerPos.z,
+          playerYaw: yaw,
+          trainX: metroState.headX,
+          trainZ: metroState.headZ,
+        });
+      }
+
+      renderer.render(scene, camera);
+      afterDraw(tick);
+    };
+
+    rafId = requestAnimationFrame(tick);
+
+    return () => {
+      disposed = true;
+      cancelAnimationFrame(rafId);
+      resizeObserver.disconnect();
+      window.removeEventListener('resize', onViewportResizeEvent);
+      window.removeEventListener('orientationchange', onViewportResizeEvent);
+      document.removeEventListener('fullscreenchange', onViewportResizeEvent);
+      document.removeEventListener('webkitfullscreenchange', onViewportResizeEvent);
+      window.visualViewport?.removeEventListener('resize', onViewportResizeEvent);
+      document.removeEventListener('pointerlockchange', onPointerLockChange);
+      if (document.pointerLockElement === renderer.domElement) {
+        document.exitPointerLock?.();
+      }
+      renderer.domElement.removeEventListener('mousedown', onCanvasMouseDown);
+      renderer.domElement.removeEventListener('touchstart', onCanvasTouchStart);
+      renderer.domElement.removeEventListener('touchmove', onCanvasTouchMove);
+      renderer.domElement.removeEventListener('touchend', onCanvasTouchEnd);
+      renderer.domElement.removeEventListener('touchcancel', onCanvasTouchEnd);
+      renderer.domElement.removeEventListener('contextmenu', onContextMenu);
+      renderer.domElement.removeEventListener('wheel', onCanvasWheel);
+      window.removeEventListener('mouseup', onWindowMouseUp);
+      window.removeEventListener('mousemove', onWindowMouseMove);
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+      renderer.domElement.removeEventListener('webglcontextlost', handleContextLost);
+      renderer.domElement.removeEventListener('webglcontextrestored', handleContextRestored);
+
+      propsRef.current.commandRef.current = null;
+      playerRigRef.current = null;
+      rendererRef.current = null;
+      audioRef.current = null;
+
+      for (const vis of remoteVisuals.values()) {
+        disposeRemoteVisual(vis);
+      }
+      remoteVisuals.clear();
+
+      tppWeapons.surgeGun.dispose();
+      tppWeapons.surgeBlaster.dispose();
+      tppWeapons.scissors.dispose();
+      fppRig.dispose();
+      botManager.dispose();
+      vfx.dispose();
+      world.dispose();
+      playerRig.dispose();
+      audio.dispose();
+      renderer.dispose();
+      if (renderer.domElement.parentNode === container) {
+        container.removeChild(renderer.domElement);
+      }
+    };
+  }, []);
+
+  return (
+    <div ref={mountRef} className="relative w-full h-full select-none cursor-crosshair">
+      {contextLost && (
+        <div className="absolute inset-0 z-50 flex items-center justify-center bg-[#0a0f2a] text-slate-200 text-sm">
+          WebGL context lost — restoring Sakura Village & Hospital PVP…
+        </div>
+      )}
+    </div>
+  );
+}
