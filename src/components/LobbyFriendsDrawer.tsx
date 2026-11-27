@@ -86,24 +86,13 @@ export function LobbyFriendsDrawer({
 
   // Collapsed compact right-side strip (matching Free Fire MAX lobby screenshot)
   if (!expanded) {
-    const quickList = social.friends.length > 0
-      ? social.friends.slice(0, 5).map((f) => ({
-          uid: f.friendUid,
-          name: f.friendName,
-          photo: f.profile?.avatarPhotoUrl || '',
-          status: f.profile?.status || 'online',
-          isFriend: true,
-        }))
-      : social.leaderboard
-          .filter((p) => p.uid !== social.myPublicProfile.uid)
-          .slice(0, 4)
-          .map((p) => ({
-            uid: p.uid,
-            name: p.displayName,
-            photo: p.avatarPhotoUrl,
-            status: p.status,
-            isFriend: false,
-          }));
+    const quickList = social.friends.slice(0, 5).map((f) => ({
+      uid: f.friendUid,
+      name: f.friendName,
+      photo: f.profile?.avatarPhotoUrl || '',
+      status: f.profile?.status || 'online',
+      isFriend: true,
+    }));
 
     return (
       <aside className="pointer-events-auto fixed right-2 sm:right-3 top-16 z-30 flex flex-col items-end gap-1.5 select-none">

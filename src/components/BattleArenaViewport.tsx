@@ -56,6 +56,7 @@ export interface BattleArenaViewportProps {
   incomingHitQueueRef?: MutableRefObject<IncomingPvpHit[]>;
   onHudUpdate: (snapshot: ArenaHudSnapshot) => void;
   commandRef: MutableRefObject<ArenaCommandBridge | null>;
+  onReady?: () => void;
 }
 
 const HOSPITAL_RESPAWN_SPOTS: Array<{ name: string; x: number; y: number; z: number; yaw: number }> = [
@@ -2800,9 +2801,14 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
       }
 
       renderer.render(scene, camera);
+      if (!notifiedReady) {
+        notifiedReady = true;
+        propsRef.current.onReady?.();
+      }
       afterDraw(tick);
     };
 
+    let notifiedReady = false;
     rafId = requestAnimationFrame(tick);
 
     return () => {

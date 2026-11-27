@@ -46,6 +46,7 @@ export interface Viewport3DProps {
   vaultOpen?: boolean;
   graphics: GraphicsSettings;
   onTemplatesComposited?: (urls: { shirtPreviewUrl: string; pantsPreviewUrl: string }) => void;
+  onReady?: () => void;
 }
 
 const CAMERA_PRESETS: Record<CameraPreset, { pos: [number, number, number]; target: [number, number, number] }> = {
@@ -693,6 +694,11 @@ export function Viewport3D(props: Viewport3DProps) {
       controls.update();
       renderer.render(scene, camera);
 
+      if (!notifiedReady) {
+        notifiedReady = true;
+        propsRef.current.onReady?.();
+      }
+
       if (isSoftwareGl) {
         afterDraw(tick);
       } else {
@@ -700,6 +706,7 @@ export function Viewport3D(props: Viewport3DProps) {
       }
     }
 
+    let notifiedReady = false;
     frameId = requestAnimationFrame(tick);
 
     return () => {

@@ -64,6 +64,7 @@ import { GameButton } from './components/GameButton';
 import { GraphicsSettingsModal } from './components/GraphicsSettingsModal';
 import { AuthGateModal } from './components/AuthGateModal';
 import { SetPermanentNameModal } from './components/SetPermanentNameModal';
+import { GameLoadingScreen } from './components/GameLoadingScreen';
 import {
   loadSavedGraphicsSettings,
   saveGraphicsSettings,
@@ -171,8 +172,52 @@ export default function App() {
     loadSavedGraphicsSettings,
   );
   const [graphicsModalOpen, setGraphicsModalOpen] = useState(false);
+  const [lobbySceneReady, setLobbySceneReady] = useState(false);
+  const [bootTimedOut, setBootTimedOut] = useState(false);
+  const [arenaMounted, setArenaMounted] = useState(false);
+  const [arenaSceneReady, setArenaSceneReady] = useState(false);
   const arenaCommandRef = useRef<ArenaCommandBridge | null>(null);
   const lastArenaKillsRef = useRef(0);
+
+  // Safety timeout so initial boot loading screen can never get stuck
+  useEffect(() => {
+    const timer = window.setTimeout(() => setBootTimedOut(true), 4500);
+    return () => window.clearTimeout(timer);
+  }, []);
+
+  // Paint the PETALFALL loading screen first before mounting heavy 3D arena world
+  useEffect(() => {
+    if (appMode !== 'arena') {
+      setArenaMounted(false);
+      setArenaSceneReady(false);
+      return;
+    }
+    setArenaMounted(false);
+    setArenaSceneReady(false);
+    let raf1 = 0;
+    let raf2 = 0;
+    raf1 = window.requestAnimationFrame(() => {
+      raf2 = window.requestAnimationFrame(() => {
+        setArenaMounted(true);
+      });
+    });
+    const fallbackTimer = window.setTimeout(() => {
+      setArenaSceneReady(true);
+    }, 6000);
+    return () => {
+      window.cancelAnimationFrame(raf1);
+      window.cancelAnimationFrame(raf2);
+      window.clearTimeout(fallbackTimer);
+    };
+  }, [appMode]);
+
+  const handleLobbySceneReady = useCallback(() => {
+    setLobbySceneReady(true);
+  }, []);
+
+  const handleArenaSceneReady = useCallback(() => {
+    setArenaSceneReady(true);
+  }, []);
 
   const handleUpdateGraphics = useCallback((next: GraphicsSettings) => {
     setGraphicsSettings(next);
@@ -712,25 +757,28 @@ export default function App() {
       {/* Full-Viewport 3D WebGL Canvas (strictly one WebGL context mounted at a time) */}
       {appMode === 'arena' ? (
         <>
-          <BattleArenaViewport
-            bodyType={bodyType}
-            skinColor={skinColor}
-            hairStyle={hairStyle}
-            hairColor={hairColor}
-            faceExpression={faceExpression}
-            accessories={accessories}
-            shirtSrc={activeShirtSrc}
-            pantsSrc={activePantsSrc}
-            hairPhysics={hairPhysics && graphicsSettings.preset !== 'low'}
-            audioMuted={arenaAudioMuted}
-            graphics={graphicsSettings}
-            remotePlayers={areaMp.remotePlayers}
-            onSyncLocalPose={areaMp.publishLocalPose}
-            onSendPvpHit={areaMp.sendPvpHit}
-            incomingHitQueueRef={incomingPvpHitsRef}
-            onHudUpdate={setArenaHud}
-            commandRef={arenaCommandRef}
-          />
+          {arenaMounted && (
+            <BattleArenaViewport
+              bodyType={bodyType}
+              skinColor={skinColor}
+              hairStyle={hairStyle}
+              hairColor={hairColor}
+              faceExpression={faceExpression}
+              accessories={accessories}
+              shirtSrc={activeShirtSrc}
+              pantsSrc={activePantsSrc}
+              hairPhysics={hairPhysics && graphicsSettings.preset !== 'low'}
+              audioMuted={arenaAudioMuted}
+              graphics={graphicsSettings}
+              remotePlayers={areaMp.remotePlayers}
+              onSyncLocalPose={areaMp.publishLocalPose}
+              onSendPvpHit={areaMp.sendPvpHit}
+              incomingHitQueueRef={incomingPvpHitsRef}
+              onHudUpdate={setArenaHud}
+              commandRef={arenaCommandRef}
+              onReady={handleArenaSceneReady}
+            />
+          )}
           <ArenaHud
             hud={arenaHud}
             commands={arenaCommandRef.current}
@@ -801,6 +849,7 @@ export default function App() {
             setShirtPreviewUrl(s);
             setPantsPreviewUrl(p);
           }}
+          onReady={handleLobbySceneReady}
         />
       )}
 
@@ -986,6 +1035,8 @@ export default function App() {
             if (isMobileTouch && !fullscreen.isFullscreen) {
               void fullscreen.enterFullscreen(true);
             }
+            setArenaMounted(false);
+            setArenaSceneReady(false);
             setAppMode('arena');
           }}
           lobbyPerspective={lobbyPerspective}
@@ -1285,6 +1336,35 @@ export default function App() {
           }}
         />
       )}
+      {/* Branded PETALFALL Splash & Loading Overlay (initial boot + arena world entry) */}
+      <GameLoadingScreen
+        visible={
+          (!bootTimedOut && (!economy.authReady || (!lobbySceneReady && appMode !== 'arena'))) ||
+          (appMode === 'arena' && !arenaSceneReady)
+        }
+        stageLabel={
+          appMode === 'arena'
+            ? arenaMounted
+              ? 'Loading Sakura Village & Hospital…'
+              : 'Entering PETALFALL…'
+            : economy.authReady
+              ? 'Preparing 3D lobby…'
+              : 'Loading PETALFALL…'
+        }
+        progress={
+          appMode === 'arena'
+            ? arenaSceneReady
+              ? 100
+              : arenaMounted
+                ? 76
+                : 34
+            : bootTimedOut || (economy.authReady && lobbySceneReady)
+              ? 100
+              : economy.authReady
+                ? 74
+                : 38
+        }
+      />
     </main>
   );
 }
