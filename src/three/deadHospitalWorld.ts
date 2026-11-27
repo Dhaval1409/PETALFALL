@@ -433,6 +433,7 @@ function loadCloudinaryOrFallback(
 export function buildDeadHospitalWorld(
   scene: THREE.Scene,
   shadowsEnabled = true,
+  isMobileOrLow = false,
 ): DeadHospitalWorldHandle {
   const group = new THREE.Group();
   group.name = 'DeadAbandonedHospitalWorld';
@@ -753,18 +754,23 @@ export function buildDeadHospitalWorld(
   addBox(-29, 8.7, 0, 26, 0.6, 68, ceilingMat, { collide: false });
   addBox(29, 8.7, 0, 26, 0.6, 68, ceilingMat, { collide: false });
 
-  // Hanging torn electrical cables swaying visually from ceiling beams
+  // Hanging torn electrical cables batched into 1 InstancedMesh draw call
   const rndCable = seededRandom(2044);
-  for (let i = 0; i < 28; i++) {
+  const cableCount = 28;
+  const cableInst = new THREE.InstancedMesh(unitCylGeo, cableMat, cableCount);
+  const _instDummy = new THREE.Object3D();
+  for (let i = 0; i < cableCount; i++) {
     const cx = (rndCable() - 0.5) * (W * 1.7);
     const cz = (rndCable() - 0.5) * (L * 1.75);
     const h = 1.6 + rndCable() * 3.8;
-    const cable = new THREE.Mesh(unitCylGeo, cableMat);
-    cable.scale.set(0.045, h, 0.045);
-    cable.position.set(cx, 8.4 - h * 0.5, cz);
-    cable.rotation.z = (rndCable() - 0.5) * 0.22;
-    group.add(cable);
+    _instDummy.position.set(cx, 8.4 - h * 0.5, cz);
+    _instDummy.rotation.set(0, 0, (rndCable() - 0.5) * 0.22);
+    _instDummy.scale.set(0.045, h, 0.045);
+    _instDummy.updateMatrix();
+    cableInst.setMatrixAt(i, _instDummy.matrix);
   }
+  cableInst.instanceMatrix.needsUpdate = true;
+  group.add(cableInst);
 
   // ============================================================================
   // 2. SPAWN WING COVER WALLS (BLUE NORTH WARD vs RED SOUTH MORGUE)
@@ -926,32 +932,51 @@ export function buildDeadHospitalWorld(
   spawnBrokenHospitalBed(-5, -27, 0.78, true);
   spawnBrokenHospitalBed(6, 27, -0.64, true);
 
-  // Fallen IV stands & toppled medicine cabinets (chaotic clutter!)
+  // Fallen IV stands & scattered rubble/glass batched into 3 InstancedMesh draw calls (zero FPS overhead!)
   const rndClutter = seededRandom(6661);
+  const poleMatrices: THREE.Matrix4[] = [];
   for (let i = 0; i < 24; i++) {
     const cx = (rndClutter() - 0.5) * (W * 1.75);
     const cz = (rndClutter() - 0.5) * (L * 1.65);
-    // Keep spawn lanes unobstructed right at spawn centers
     if (Math.abs(cz) > 40 && Math.abs(cx) < 16) continue;
-    const pole = new THREE.Mesh(unitCylGeo, rustMat);
-    pole.scale.set(0.06, 2.1, 0.06);
-    pole.position.set(cx, 0.14, cz);
-    pole.rotation.z = Math.PI * 0.47;
-    pole.rotation.y = rndClutter() * Math.PI * 2;
-    group.add(pole);
+    _instDummy.position.set(cx, 0.14, cz);
+    _instDummy.rotation.set(0, rndClutter() * Math.PI * 2, Math.PI * 0.47);
+    _instDummy.scale.set(0.06, 2.1, 0.06);
+    _instDummy.updateMatrix();
+    poleMatrices.push(_instDummy.matrix.clone());
+  }
+  if (poleMatrices.length > 0) {
+    const poleInst = new THREE.InstancedMesh(unitCylGeo, rustMat, poleMatrices.length);
+    poleMatrices.forEach((m, idx) => poleInst.setMatrixAt(idx, m));
+    poleInst.instanceMatrix.needsUpdate = true;
+    group.add(poleInst);
   }
 
-  // Scattered shattered glass shards & rubble chunks across floors
+  const glassMatrices: THREE.Matrix4[] = [];
+  const rubbleMatrices: THREE.Matrix4[] = [];
   for (let i = 0; i < 48; i++) {
     const rx = (rndClutter() - 0.5) * (W * 1.82);
     const rz = (rndClutter() - 0.5) * (L * 1.82);
     const isGlass = i % 3 === 0;
-    const chunk = new THREE.Mesh(unitBoxGeo, isGlass ? glassShardMat : rubbleMat);
     const s = isGlass ? 0.35 + rndClutter() * 0.65 : 0.25 + rndClutter() * 0.7;
-    chunk.scale.set(s, isGlass ? 0.04 : 0.16 + rndClutter() * 0.32, s * (0.6 + rndClutter() * 0.8));
-    chunk.position.set(rx, isGlass ? 0.03 : 0.12, rz);
-    chunk.rotation.y = rndClutter() * Math.PI;
-    group.add(chunk);
+    _instDummy.position.set(rx, isGlass ? 0.03 : 0.12, rz);
+    _instDummy.rotation.set(0, rndClutter() * Math.PI, 0);
+    _instDummy.scale.set(s, isGlass ? 0.04 : 0.16 + rndClutter() * 0.32, s * (0.6 + rndClutter() * 0.8));
+    _instDummy.updateMatrix();
+    if (isGlass) glassMatrices.push(_instDummy.matrix.clone());
+    else rubbleMatrices.push(_instDummy.matrix.clone());
+  }
+  if (glassMatrices.length > 0) {
+    const glassInst = new THREE.InstancedMesh(unitBoxGeo, glassShardMat, glassMatrices.length);
+    glassMatrices.forEach((m, idx) => glassInst.setMatrixAt(idx, m));
+    glassInst.instanceMatrix.needsUpdate = true;
+    group.add(glassInst);
+  }
+  if (rubbleMatrices.length > 0) {
+    const rubbleInst = new THREE.InstancedMesh(unitBoxGeo, rubbleMat, rubbleMatrices.length);
+    rubbleMatrices.forEach((m, idx) => rubbleInst.setMatrixAt(idx, m));
+    rubbleInst.instanceMatrix.needsUpdate = true;
+    group.add(rubbleInst);
   }
 
   // Dark eerie puddles & blood spatter floor decals
@@ -1069,13 +1094,13 @@ export function buildDeadHospitalWorld(
     });
   };
 
-  // Strategic budget of 6 dynamic PointLights + extra emissive tubes for 60 FPS horror lighting
+  // Strategic budget: 6 dynamic PointLights on desktop, 3 key lights on mobile for locked 60 FPS!
   addFlickerLight(0, 7.9, -42, false, true, 11); // North Blue Ward fluorescent
   addFlickerLight(0, 7.9, 42, true, true, 23); // South Red Morgue crimson beacon
   addFlickerLight(0, 7.9, 0, false, true, 37); // Center Atrium dying tube
-  addFlickerLight(-30, 7.9, -8, true, true, 51); // West ICU red emergency strobe
-  addFlickerLight(30, 7.9, 8, false, true, 67); // East Surgery cold flicker tube
-  addFlickerLight(0, 7.9, 19, true, true, 83); // South-center red emergency warning
+  addFlickerLight(-30, 7.9, -8, true, !isMobileOrLow, 51); // West ICU red emergency strobe
+  addFlickerLight(30, 7.9, 8, false, !isMobileOrLow, 67); // East Surgery cold flicker tube
+  addFlickerLight(0, 7.9, 19, true, !isMobileOrLow, 83); // South-center red emergency warning
 
   // Visual-only extra flickering tubes (zero extra GPU light cost)
   addFlickerLight(-30, 7.9, 20, false, false, 95);

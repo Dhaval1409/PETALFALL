@@ -289,9 +289,13 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
     const width = container.clientWidth || window.innerWidth;
     const height = container.clientHeight || window.innerHeight;
 
+    const isMobileTouch =
+      window.matchMedia?.('(pointer: coarse)').matches ||
+      (navigator.maxTouchPoints > 0 && window.innerWidth < 1100);
+
     const initialGfx = propsRef.current.graphics;
     const renderer = new THREE.WebGLRenderer({
-      antialias: !isSoftwareGl && initialGfx.preset !== 'low',
+      antialias: !isSoftwareGl && !isMobileTouch && initialGfx.preset !== 'low',
       powerPreference: 'high-performance',
       preserveDrawingBuffer: false,
     });
@@ -304,10 +308,15 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
     renderer.domElement.style.height = '100%';
     renderer.domElement.style.touchAction = 'none';
     renderer.setSize(width, height, false);
-    const initialShadows = !isSoftwareGl && initialGfx.shadows !== 'off';
+    const initialShadows =
+      !isSoftwareGl &&
+      initialGfx.shadows !== 'off' &&
+      (!isMobileTouch || initialGfx.preset === 'ultra');
     renderer.shadowMap.enabled = initialShadows;
     renderer.shadowMap.type =
-      initialGfx.shadows === 'soft' ? THREE.PCFSoftShadowMap : THREE.BasicShadowMap;
+      !isMobileTouch && initialGfx.shadows === 'soft'
+        ? THREE.PCFSoftShadowMap
+        : THREE.BasicShadowMap;
     container.appendChild(renderer.domElement);
     rendererRef.current = renderer;
 
@@ -319,7 +328,10 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
     renderer.domElement.addEventListener('webglcontextlost', handleContextLost);
     renderer.domElement.addEventListener('webglcontextrestored', handleContextRestored);
 
-    const maxAniso = Math.min(renderer.capabilities.getMaxAnisotropy(), initialGfx.preset === 'low' ? 2 : 8);
+    const maxAniso = Math.min(
+      renderer.capabilities.getMaxAnisotropy(),
+      isMobileTouch || initialGfx.preset === 'low' ? 2 : 8,
+    );
 
     // Sakura Village & Sakura General Hospital twilight/night atmosphere
     const scene = new THREE.Scene();
@@ -327,7 +339,10 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
     const fog = new THREE.FogExp2(0x151a3c, 0.0011);
     scene.fog = fog;
 
-    const camera = new THREE.PerspectiveCamera(65, width / height, 0.12, initialGfx.drawDistance);
+    const initialFar = isMobileTouch
+      ? Math.min(initialGfx.drawDistance, 460)
+      : initialGfx.drawDistance;
+    const camera = new THREE.PerspectiveCamera(65, width / height, 0.12, initialFar);
     scene.add(camera);
 
     const hemiLight = new THREE.HemisphereLight(0x8fa8ff, 0x3b2c4e, 1.15);
@@ -339,7 +354,13 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
     const sunLight = new THREE.DirectionalLight(0xc8d8ff, 1.35);
     sunLight.position.set(45, 75, 40);
     sunLight.castShadow = initialShadows;
-    const initShadowRes = isSoftwareGl ? 512 : initialGfx.shadows === 'soft' ? 2048 : 1024;
+    const initShadowRes = isSoftwareGl
+      ? 512
+      : isMobileTouch
+        ? 1024
+        : initialGfx.shadows === 'soft'
+          ? 2048
+          : 1024;
     sunLight.shadow.mapSize.set(initShadowRes, initShadowRes);
     sunLight.shadow.camera.near = 2;
     sunLight.shadow.camera.far = 280;
@@ -1808,12 +1829,16 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
       const gfx = propsRef.current.graphics;
       const pvpTrim = gfx.pvpBoost && inPvpZone;
 
-      // 1. Dynamic Shadows (Off / Fast 1024 / Soft 2048; PVP Boost trims Soft -> Off on Low/Med or Fast on High)
+      // 1. Dynamic Shadows (Off / Fast 1024 / Soft 2048; Mobile keeps shadows Off except Ultra Fast 1024)
       const desiredShadows: 'off' | 'fast' | 'soft' = isSoftwareGl
         ? 'off'
-        : pvpTrim && gfx.preset !== 'ultra'
-          ? 'off'
-          : gfx.shadows;
+        : isMobileTouch
+          ? gfx.preset === 'ultra' && gfx.shadows !== 'off' && !pvpTrim
+            ? 'fast'
+            : 'off'
+          : pvpTrim && gfx.preset !== 'ultra'
+            ? 'off'
+            : gfx.shadows;
       if (desiredShadows !== appliedShadows) {
         appliedShadows = desiredShadows;
         const enableShadow = desiredShadows !== 'off';
@@ -1836,7 +1861,8 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
       }
 
       // 2. Camera Far Draw Distance + matching atmospheric fog density
-      const desiredFar = pvpTrim ? Math.min(gfx.drawDistance, 420) : gfx.drawDistance;
+      const mobileCap = isMobileTouch ? 460 : gfx.drawDistance;
+      const desiredFar = pvpTrim ? Math.min(mobileCap, 420) : Math.min(mobileCap, gfx.drawDistance);
       if (Math.abs(desiredFar - appliedFar) > 5) {
         appliedFar = desiredFar;
         camera.far = desiredFar;
@@ -3144,8 +3170,9 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
         hudDirty = true;
       }
 
-      // 9. Emit throttled HUD snapshot (10Hz on Low/Med, 15Hz on High/Ultra, instant on combat events)
-      const hudEmitInterval = gfx.preset === 'low' || gfx.preset === 'medium' ? 0.1 : 0.066;
+      // 9. Emit throttled HUD snapshot (9Hz on Mobile/Low/Med, 14Hz on Desktop High/Ultra, instant on combat events)
+      const hudEmitInterval =
+        isMobileTouch || gfx.preset === 'low' || gfx.preset === 'medium' ? 0.11 : 0.07;
       hudEmitTimer += dt;
       if (hudDirty || hudEmitTimer >= hudEmitInterval) {
         hudDirty = false;

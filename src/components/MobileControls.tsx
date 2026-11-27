@@ -53,6 +53,8 @@ export interface MobileControlsProps {
   chatOpen?: boolean;
   chatUnread?: number;
   allowEmotes?: boolean;
+  minimalMode?: boolean;
+  showLayoutEditor?: boolean;
   forceShow?: boolean;
 }
 
@@ -125,174 +127,184 @@ type HudItemLayout = { dx: number; dy: number; scale: number };
 type HudLayout = Record<HudId, HudItemLayout>;
 
 const HUD_ITEMS: Record<HudId, { label: string; style: React.CSSProperties; origin?: string }> = {
-  // Same spot as the circular radar in ArenaHud.tsx (fixed top-3 left-3)
+  // Same spot as the circular radar in ArenaHud.tsx
   map: {
     label: 'Map',
     origin: 'left top',
     style: {
-      left: 'calc(12px + env(safe-area-inset-left, 0px))',
-      top: 'calc(54px + env(safe-area-inset-top, 0px))',
+      left: 'calc(10px + env(safe-area-inset-left, 0px))',
+      top: 'calc(44px + env(safe-area-inset-top, 0px))',
     },
   },
   joystick: {
     label: 'Joystick',
+    origin: 'left bottom',
     style: {
-      left: 'calc(44px + env(safe-area-inset-left, 0px))',
-      bottom: 'calc(28px + env(safe-area-inset-bottom, 0px))',
+      left: 'calc(16px + env(safe-area-inset-left, 0px))',
+      bottom: 'calc(14px + env(safe-area-inset-bottom, 0px))',
     },
   },
   sprint: {
     label: 'Sprint',
+    origin: 'left bottom',
     style: {
-      left: 'calc(62px + env(safe-area-inset-left, 0px))',
-      bottom: 'calc(126px + env(safe-area-inset-bottom, 0px))',
+      left: 'calc(28px + env(safe-area-inset-left, 0px))',
+      bottom: 'calc(88px + env(safe-area-inset-bottom, 0px))',
     },
   },
   emote: {
     label: 'Emote',
     origin: 'left top',
     style: {
-      left: 'calc(116px + env(safe-area-inset-left, 0px))',
-      top: 'calc(122px + env(safe-area-inset-top, 0px))',
+      left: 'calc(76px + env(safe-area-inset-left, 0px))',
+      top: 'calc(46px + env(safe-area-inset-top, 0px))',
     },
   },
   eye: {
     label: 'POV (Eye)',
+    origin: 'right bottom',
     style: {
-      right: 'calc(18px + env(safe-area-inset-right, 0px))',
-      bottom: 'calc(112px + env(safe-area-inset-bottom, 0px))',
+      right: 'calc(14px + env(safe-area-inset-right, 0px))',
+      bottom: 'calc(106px + env(safe-area-inset-bottom, 0px))',
     },
   },
   jump: {
     label: 'Jump',
+    origin: 'right bottom',
     style: {
-      right: 'calc(18px + env(safe-area-inset-right, 0px))',
-      bottom: 'calc(26px + env(safe-area-inset-bottom, 0px))',
+      right: 'calc(12px + env(safe-area-inset-right, 0px))',
+      bottom: 'calc(14px + env(safe-area-inset-bottom, 0px))',
     },
   },
   chat: {
     label: 'Chat',
+    origin: 'right top',
     style: {
-      right: 'calc(14px + env(safe-area-inset-right, 0px))',
-      top: 'calc(54px + env(safe-area-inset-top, 0px))',
+      right: 'calc(10px + env(safe-area-inset-right, 0px))',
+      top: 'calc(44px + env(safe-area-inset-top, 0px))',
     },
   },
   fire: {
     label: 'Fire / Slash',
+    origin: 'right bottom',
     style: {
-      right: 'calc(104px + env(safe-area-inset-right, 0px))',
-      bottom: 'calc(40px + env(safe-area-inset-bottom, 0px))',
+      right: 'calc(64px + env(safe-area-inset-right, 0px))',
+      bottom: 'calc(18px + env(safe-area-inset-bottom, 0px))',
     },
   },
   scope: {
     label: 'Scope / Heavy',
+    origin: 'right bottom',
     style: {
-      right: 'calc(64px + env(safe-area-inset-right, 0px))',
-      bottom: 'calc(132px + env(safe-area-inset-bottom, 0px))',
+      right: 'calc(14px + env(safe-area-inset-right, 0px))',
+      bottom: 'calc(64px + env(safe-area-inset-bottom, 0px))',
     },
   },
   reload: {
     label: 'Reload',
+    origin: 'right bottom',
     style: {
-      right: 'calc(124px + env(safe-area-inset-right, 0px))',
-      bottom: 'calc(126px + env(safe-area-inset-bottom, 0px))',
+      right: 'calc(70px + env(safe-area-inset-right, 0px))',
+      bottom: 'calc(76px + env(safe-area-inset-bottom, 0px))',
     },
   },
   slide: {
     label: 'Slide',
+    origin: 'right bottom',
     style: {
-      right: 'calc(184px + env(safe-area-inset-right, 0px))',
-      bottom: 'calc(28px + env(safe-area-inset-bottom, 0px))',
+      right: 'calc(124px + env(safe-area-inset-right, 0px))',
+      bottom: 'calc(16px + env(safe-area-inset-bottom, 0px))',
     },
   },
   ability: {
     label: 'Surge Nova',
+    origin: 'right bottom',
     style: {
-      right: 'calc(184px + env(safe-area-inset-right, 0px))',
-      bottom: 'calc(90px + env(safe-area-inset-bottom, 0px))',
+      right: 'calc(124px + env(safe-area-inset-right, 0px))',
+      bottom: 'calc(60px + env(safe-area-inset-bottom, 0px))',
     },
   },
   weapons: {
     label: 'Weapons',
+    origin: 'center bottom',
     style: {
       left: '50%',
-      bottom: 'calc(14px + env(safe-area-inset-bottom, 0px))',
-      marginLeft: '-84px',
+      bottom: 'calc(8px + env(safe-area-inset-bottom, 0px))',
+      marginLeft: '-62px',
     },
   },
 };
 
-// Compact landscape overrides when viewport height < 420px (e.g., mobile browser preview or short phones)
-// Moves Sprint right of Joystick and Eye left of Jump so nothing collides with Minimap, Lobby, or Chat!
+// Compact landscape overrides when viewport height < 420px (short phone landscape)
 const COMPACT_HUD_STYLES: Partial<Record<HudId, { style: React.CSSProperties; origin?: string }>> = {
   joystick: {
     origin: 'left bottom',
     style: {
-      left: 'calc(18px + env(safe-area-inset-left, 0px))',
+      left: 'calc(12px + env(safe-area-inset-left, 0px))',
       bottom: 'calc(10px + env(safe-area-inset-bottom, 0px))',
     },
   },
   sprint: {
     origin: 'left bottom',
     style: {
-      left: 'calc(126px + env(safe-area-inset-left, 0px))',
-      bottom: 'calc(18px + env(safe-area-inset-bottom, 0px))',
+      left: 'calc(84px + env(safe-area-inset-left, 0px))',
+      bottom: 'calc(14px + env(safe-area-inset-bottom, 0px))',
     },
   },
   emote: {
     origin: 'left top',
     style: {
-      left: 'calc(90px + env(safe-area-inset-left, 0px))',
-      top: 'calc(54px + env(safe-area-inset-top, 0px))',
+      left: 'calc(70px + env(safe-area-inset-left, 0px))',
+      top: 'calc(44px + env(safe-area-inset-top, 0px))',
     },
   },
   jump: {
     origin: 'right bottom',
     style: {
-      right: 'calc(14px + env(safe-area-inset-right, 0px))',
+      right: 'calc(10px + env(safe-area-inset-right, 0px))',
       bottom: 'calc(10px + env(safe-area-inset-bottom, 0px))',
     },
   },
   eye: {
     origin: 'right bottom',
     style: {
-      right: 'calc(92px + env(safe-area-inset-right, 0px))',
-      bottom: 'calc(18px + env(safe-area-inset-bottom, 0px))',
+      right: 'calc(10px + env(safe-area-inset-right, 0px))',
+      bottom: 'calc(98px + env(safe-area-inset-bottom, 0px))',
     },
   },
   fire: {
     origin: 'right bottom',
     style: {
-      right: 'calc(140px + env(safe-area-inset-right, 0px))',
-      bottom: 'calc(14px + env(safe-area-inset-bottom, 0px))',
+      right: 'calc(58px + env(safe-area-inset-right, 0px))',
+      bottom: 'calc(12px + env(safe-area-inset-bottom, 0px))',
     },
   },
   scope: {
     origin: 'right bottom',
     style: {
-      right: 'calc(92px + env(safe-area-inset-right, 0px))',
-      bottom: 'calc(70px + env(safe-area-inset-bottom, 0px))',
+      right: 'calc(12px + env(safe-area-inset-right, 0px))',
+      bottom: 'calc(58px + env(safe-area-inset-bottom, 0px))',
     },
   },
   reload: {
     origin: 'right bottom',
     style: {
-      right: 'calc(150px + env(safe-area-inset-right, 0px))',
-      bottom: 'calc(86px + env(safe-area-inset-bottom, 0px))',
+      right: 'calc(64px + env(safe-area-inset-right, 0px))',
+      bottom: 'calc(68px + env(safe-area-inset-bottom, 0px))',
     },
   },
   slide: {
     origin: 'right bottom',
     style: {
-      right: 'calc(212px + env(safe-area-inset-right, 0px))',
-      bottom: 'calc(16px + env(safe-area-inset-bottom, 0px))',
+      right: 'calc(114px + env(safe-area-inset-right, 0px))',
+      bottom: 'calc(12px + env(safe-area-inset-bottom, 0px))',
     },
   },
   ability: {
     origin: 'right bottom',
     style: {
-      right: 'calc(212px + env(safe-area-inset-right, 0px))',
-      bottom: 'calc(70px + env(safe-area-inset-bottom, 0px))',
+      right: 'calc(114px + env(safe-area-inset-right, 0px))',
+      bottom: 'calc(54px + env(safe-area-inset-bottom, 0px))',
     },
   },
 };
@@ -499,12 +511,12 @@ function RoundBtn({
         }
       }}
       onContextMenu={(e) => e.preventDefault()}
-      className={`flex items-center justify-center rounded-full select-none touch-none active:scale-90 transition-transform backdrop-blur-[2px] border ${
+      className={`flex items-center justify-center rounded-full select-none touch-none active:scale-90 transition-transform border ${
         active
-          ? 'bg-white/80 text-[#191919] border-white'
+          ? 'bg-white/85 text-[#191919] border-white'
           : danger
-            ? 'bg-rose-500/45 text-white border-rose-200/75'
-            : 'bg-black/35 text-white border-white/50'
+            ? 'bg-rose-600/42 text-white border-rose-300/60'
+            : 'bg-black/20 text-white/90 border-white/28'
       }`}
       style={{ width: size, height: size, WebkitTapHighlightColor: 'transparent' }}
     >
@@ -514,19 +526,22 @@ function RoundBtn({
 }
 
 // -----------------------------------------------------------------------------
-// Translucent Roblox Virtual Joystick
+// Compact Translucent Virtual Joystick (Auto-Sprints when pushed forward >76%)
 // -----------------------------------------------------------------------------
-const BASE = 76;
-const KNOB = 36;
-const DEAD = 0.28;
+const BASE = 58;
+const KNOB = 24;
+const DEAD = 0.24;
 
-function Joystick({ scale = 1 }: { scale?: number }) {
+function Joystick({ scale = 1, autoSprint = true }: { scale?: number; autoSprint?: boolean }) {
   const baseRef = useRef<HTMLDivElement>(null);
   const pointerId = useRef<number | null>(null);
   const down = useRef<Set<string>>(new Set());
   const scaleRef = useRef(scale);
   scaleRef.current = scale;
+  const autoSprintRef = useRef(autoSprint);
+  autoSprintRef.current = autoSprint;
   const [knob, setKnob] = useState({ x: 0, y: 0 });
+  const [sprinting, setSprinting] = useState(false);
 
   const setKeys = useCallback((want: Record<string, boolean>) => {
     Object.entries(want).forEach(([key, isDown]) => {
@@ -544,7 +559,8 @@ function Joystick({ scale = 1 }: { scale?: number }) {
   const releaseAll = useCallback(() => {
     pointerId.current = null;
     setKnob({ x: 0, y: 0 });
-    setKeys({ w: false, a: false, s: false, d: false });
+    setSprinting(false);
+    setKeys({ w: false, a: false, s: false, d: false, Shift: false });
   }, [setKeys]);
 
   const update = useCallback(
@@ -564,7 +580,15 @@ function Joystick({ scale = 1 }: { scale?: number }) {
       setKnob({ x: dx, y: dy });
       const vx = dx / max;
       const vy = dy / max;
-      setKeys({ w: vy < -DEAD, s: vy > DEAD, a: vx < -DEAD, d: vx > DEAD });
+      const wantSprint = autoSprintRef.current && vy < -0.76;
+      setSprinting(wantSprint);
+      setKeys({
+        w: vy < -DEAD,
+        s: vy > DEAD,
+        a: vx < -DEAD,
+        d: vx > DEAD,
+        Shift: wantSprint,
+      });
     },
     [setKeys],
   );
@@ -581,7 +605,11 @@ function Joystick({ scale = 1 }: { scale?: number }) {
   return (
     <div
       ref={baseRef}
-      className="relative rounded-full select-none touch-none bg-black/30 border border-white/50 backdrop-blur-[2px]"
+      className={`relative rounded-full select-none touch-none border transition-colors ${
+        sprinting
+          ? 'bg-sky-500/20 border-sky-300/60'
+          : 'bg-black/22 border-white/30'
+      }`}
       style={{ width: BASE, height: BASE }}
       onPointerDown={(e) => {
         if (pointerId.current !== null) return;
@@ -606,13 +634,17 @@ function Joystick({ scale = 1 }: { scale?: number }) {
       onContextMenu={(e) => e.preventDefault()}
     >
       <div
-        className="absolute rounded-full bg-white/60 border border-white/80"
+        className={`absolute rounded-full border ${
+          sprinting
+            ? 'bg-sky-300/75 border-white/90'
+            : 'bg-white/50 border-white/75'
+        }`}
         style={{
           width: KNOB,
           height: KNOB,
           left: BASE / 2 - KNOB / 2 + knob.x - 1,
           top: BASE / 2 - KNOB / 2 + knob.y - 1,
-          transition: pointerId.current === null ? 'left 90ms, top 90ms' : 'none',
+          transition: pointerId.current === null ? 'left 80ms, top 80ms' : 'none',
         }}
       />
     </div>
@@ -646,6 +678,8 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
   chatOpen = false,
   chatUnread = 0,
   allowEmotes = true,
+  minimalMode = true,
+  showLayoutEditor = true,
   forceShow,
 }) => {
   const isTouch = useTouchDevice();
@@ -654,11 +688,11 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
   const [emoteOpen, setEmoteOpen] = useState(false);
   const [manualTouchPreview, setManualTouchPreview] = useState(false);
 
-  // Layout editor state
+  // Layout editor state (v3 ultra-minimal compact positions)
   const [landscape, setLandscape] = useState(
     () => typeof window === 'undefined' || window.innerWidth >= window.innerHeight,
   );
-  const layoutKey = `hudLayout:v2:${isTouch ? 'touch' : 'pc'}:${landscape ? 'land' : 'port'}`;
+  const layoutKey = `hudLayout:v3:${isTouch ? 'touch' : 'pc'}:${landscape ? 'land' : 'port'}`;
   const [layout, setLayout] = useState<HudLayout>(() => loadLayout(layoutKey));
   const [draft, setDraft] = useState<HudLayout>(() => makeDefaultLayout());
   const [editing, setEditing] = useState(false);
@@ -775,171 +809,179 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
       {/* Minimap drag/resize handle (only in edit mode; live radar drawn by ArenaHud.tsx) */}
       {editing && (
         <HudItem {...common('map')}>
-          <div className="w-[88px] h-[88px] sm:w-[100px] sm:h-[100px] [@media(max-height:420px)]:w-[70px] [@media(max-height:420px)]:h-[70px] [@media(max-height:290px)]:w-[56px] [@media(max-height:290px)]:h-[56px] rounded-full" />
+          <div className="w-[56px] h-[56px] sm:w-[76px] sm:h-[76px] rounded-full" />
         </HudItem>
       )}
 
-      {/* HUD settings (gear), fixed spot left of Chat — visible on PC and Mobile */}
-      {!editing && (
+      {/* Micro HUD layout gear — tucked cleanly left of Chat only when layout editor is enabled */}
+      {!editing && showLayoutEditor && (
         <div
-          className="absolute pointer-events-auto"
+          className="absolute pointer-events-auto opacity-75 hover:opacity-100 transition-opacity"
           style={{
-            right: 'calc(58px + env(safe-area-inset-right, 0px))',
-            top: 'calc(54px + env(safe-area-inset-top, 0px))',
+            right: onOpenChat
+              ? 'calc(44px + env(safe-area-inset-right, 0px))'
+              : 'calc(10px + env(safe-area-inset-right, 0px))',
+            top: 'calc(44px + env(safe-area-inset-top, 0px))',
           }}
         >
-          <RoundBtn size={36} label="HUD Layout Settings" onPress={startEdit}>
-            <Settings className="w-4 h-4" />
+          <RoundBtn size={28} label="HUD Layout Settings" onPress={startEdit}>
+            <Settings className="w-3.5 h-3.5" />
           </RoundBtn>
         </div>
       )}
 
-      {/* Chat round button (top-right, visible on PC and Mobile) */}
-      <HudItem {...common('chat')}>
-        <div className="relative">
-          <RoundBtn
-            size={36}
-            label="World & Private Chat"
-            active={chatOpen}
-            onPress={() => {
-              buzz(8);
-              onOpenChat?.();
-            }}
-          >
-            <MessageSquare className="w-4 h-4" />
-          </RoundBtn>
-          {chatUnread > 0 && !chatOpen && (
-            <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 flex items-center justify-center rounded-full bg-rose-500 text-white text-[10px] font-black shadow pointer-events-none">
-              {chatUnread > 9 ? '9+' : chatUnread}
-            </span>
-          )}
-        </div>
-      </HudItem>
+      {/* Micro Chat button (only when onOpenChat is provided — hidden in /dead TDM!) */}
+      {Boolean(onOpenChat) && (
+        <HudItem {...common('chat')}>
+          <div className="relative">
+            <RoundBtn
+              size={28}
+              label="World & Private Chat"
+              active={chatOpen}
+              onPress={() => {
+                buzz(8);
+                onOpenChat?.();
+              }}
+            >
+              <MessageSquare className="w-3.5 h-3.5" />
+            </RoundBtn>
+            {chatUnread > 0 && !chatOpen && (
+              <span className="absolute -top-1 -right-1 min-w-[14px] h-3.5 px-1 flex items-center justify-center rounded-full bg-rose-500 text-white text-[9px] font-black shadow pointer-events-none">
+                {chatUnread > 9 ? '9+' : chatUnread}
+              </span>
+            )}
+          </div>
+        </HudItem>
+      )}
 
       {showControls && (
         <>
-          {/* Joystick (bottom-left) */}
+          {/* Compact Auto-Sprint Joystick (bottom-left) */}
           <HudItem {...common('joystick')}>
-            <Joystick scale={active.joystick.scale * autoScale} />
+            <Joystick scale={active.joystick.scale * autoScale} autoSprint={minimalMode} />
           </HudItem>
 
-          {/* Sprint (above joystick) */}
-          <HudItem {...common('sprint')}>
-            <RoundBtn
-              size={40}
-              label="Sprint"
-              active={run}
-              onPress={() => {
-                buzz(8);
-                setRun((v) => !v);
-              }}
-            >
-              <Footprints className="w-5 h-5" />
-            </RoundBtn>
-          </HudItem>
+          {/* Sprint (hidden in minimalMode live play because Joystick auto-sprints forward; available in Edit Mode) */}
+          {(!minimalMode || editing) && (
+            <HudItem {...common('sprint')}>
+              <RoundBtn
+                size={32}
+                label="Sprint"
+                active={run}
+                onPress={() => {
+                  buzz(8);
+                  setRun((v) => !v);
+                }}
+              >
+                <Footprints className="w-3.5 h-3.5" />
+              </RoundBtn>
+            </HudItem>
+          )}
 
           {/* Emote (shown only when allowEmotes is enabled) */}
           {allowEmotes && (
-          <HudItem {...common('emote')}>
-            <div className="flex items-center gap-2">
-              <RoundBtn
-                size={36}
-                label="Emote"
-                active={emoteOpen}
-                onPress={() => {
-                  buzz(8);
-                  setEmoteOpen((v) => !v);
-                }}
-              >
-                <Smile className="w-4 h-4" />
-              </RoundBtn>
+            <HudItem {...common('emote')}>
+              <div className="flex items-center gap-1.5">
+                <RoundBtn
+                  size={28}
+                  label="Emote"
+                  active={emoteOpen}
+                  onPress={() => {
+                    buzz(8);
+                    setEmoteOpen((v) => !v);
+                  }}
+                >
+                  <Smile className="w-3.5 h-3.5" />
+                </RoundBtn>
 
-              {emoteOpen && !editing && (
-                <div className="flex items-center gap-1.5 rounded-2xl bg-[#232527]/85 border border-white/25 p-1.5 shadow-xl backdrop-blur-sm">
-                  {(
-                    [
-                      { id: 'wave', icon: '👋', label: 'Wave' },
-                      { id: 'dance', icon: '💃', label: 'Dance' },
-                      { id: 'fly', icon: '🦸', label: 'Fly' },
-                      { id: 'backflip', icon: '🤸', label: 'Backflip' },
-                      { id: 'siuuu', icon: '⚽', label: 'Siuuu' },
-                    ] as Array<{ id: AnimationName; icon: string; label: string }>
-                  ).map((em) => (
+                {emoteOpen && !editing && (
+                  <div className="flex items-center gap-1 rounded-full bg-[#1a1c20]/90 border border-white/25 p-1 shadow-xl">
+                    {(
+                      [
+                        { id: 'wave', icon: '👋', label: 'Wave' },
+                        { id: 'dance', icon: '💃', label: 'Dance' },
+                        { id: 'fly', icon: '🦸', label: 'Fly' },
+                        { id: 'backflip', icon: '🤸', label: 'Backflip' },
+                        { id: 'siuuu', icon: '⚽', label: 'Siuuu' },
+                      ] as Array<{ id: AnimationName; icon: string; label: string }>
+                    ).map((em) => (
+                      <RoundBtn
+                        key={em.id}
+                        size={30}
+                        label={em.label}
+                        active={activeAnimation === em.id}
+                        onPress={() => {
+                          buzz(8);
+                          onSelectAnimation(em.id);
+                          setEmoteOpen(false);
+                        }}
+                      >
+                        <span className="text-sm leading-none">{em.icon}</span>
+                      </RoundBtn>
+                    ))}
                     <RoundBtn
-                      key={em.id}
-                      size={36}
-                      label={em.label}
-                      active={activeAnimation === em.id}
+                      size={30}
+                      label="Stop emote"
                       onPress={() => {
-                        buzz(8);
-                        onSelectAnimation(em.id);
+                        onStopAnimation();
                         setEmoteOpen(false);
                       }}
                     >
-                      <span className="text-base leading-none">{em.icon}</span>
+                      <span className="text-xs font-black">✕</span>
                     </RoundBtn>
-                  ))}
-                  <RoundBtn
-                    size={36}
-                    label="Stop emote"
-                    onPress={() => {
-                      onStopAnimation();
-                      setEmoteOpen(false);
-                    }}
-                  >
-                    <span className="text-sm font-black">✕</span>
-                  </RoundBtn>
-                </div>
-              )}
-            </div>
-          </HudItem>
+                  </div>
+                )}
+              </div>
+            </HudItem>
           )}
 
-          {/* Eye / POV toggle */}
-          <HudItem {...common('eye')}>
-            <RoundBtn
-              size={34}
-              label="First / Third Person View"
-              active={cameraMode === 'fpp'}
-              onPress={() => {
-                buzz(8);
-                onToggleCamera();
-              }}
-            >
-              <Eye className="w-4 h-4" />
-            </RoundBtn>
-          </HudItem>
+          {/* Eye / POV toggle (hidden in minimalMode because top header already has a 1-tap POV toggle!) */}
+          {(!minimalMode || editing) && (
+            <HudItem {...common('eye')}>
+              <RoundBtn
+                size={28}
+                label="First / Third Person View"
+                active={cameraMode === 'fpp'}
+                onPress={() => {
+                  buzz(8);
+                  onToggleCamera();
+                }}
+              >
+                <Eye className="w-3.5 h-3.5" />
+              </RoundBtn>
+            </HudItem>
+          )}
 
-          {/* Jump (72px Roblox round glass button) */}
+          {/* Compact Jump Button (38px) */}
           {(onJump || editing) && (
             <HudItem {...common('jump')}>
               <RoundBtn
-                size={72}
+                size={38}
                 label="Jump"
                 onPress={() => {
-                  buzz(10);
+                  buzz(8);
                   onJump?.();
                 }}
               >
-                <ArrowUp className="w-9 h-9" strokeWidth={3} />
+                <ArrowUp className="w-4 h-4" strokeWidth={2.8} />
               </RoundBtn>
             </HudItem>
           )}
         </>
       )}
 
-      {/* Hospital PVP Mobile Combat Controls (Auto-appear inside Sakura Hospital PVP or Edit Mode) */}
+      {/* Minimal Mobile Combat Controls (Only 4 compact thumb buttons + micro weapon strip) */}
       {showCombatControls && (
         <>
-          {/* Primary Fire / Slash Button */}
+          {/* Compact Primary Fire / Slash Button (46px) */}
           <HudItem {...common('fire')}>
             <RoundBtn
-              size={72}
+              size={46}
               label={activeWeapon === 'scissors' ? 'Slash' : 'Fire'}
               active={fireHeld}
               danger={!fireHeld}
               onPress={() => {
-                buzz(12);
+                buzz(10);
                 setFireHeld(true);
                 onFireHoldChange?.(true);
               }}
@@ -949,17 +991,17 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
               }}
             >
               {activeWeapon === 'scissors' ? (
-                <Scissors className="w-8 h-8" strokeWidth={2.4} />
+                <Scissors className="w-4 h-4" strokeWidth={2.4} />
               ) : (
-                <Crosshair className="w-8 h-8" strokeWidth={2.5} />
+                <Crosshair className="w-4 h-4" strokeWidth={2.5} />
               )}
             </RoundBtn>
           </HudItem>
 
-          {/* Scope / Heavy Melee */}
+          {/* Compact Scope / Heavy Melee (32px) */}
           <HudItem {...common('scope')}>
             <RoundBtn
-              size={46}
+              size={32}
               label={activeWeapon === 'scissors' ? 'Heavy Slash' : 'Scope / ADS'}
               active={isAiming}
               onPress={() => {
@@ -967,16 +1009,16 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
                 onToggleAim?.();
               }}
             >
-              <span className="text-[10px] font-black tracking-wider uppercase">
+              <span className="text-[8.5px] font-black tracking-wide uppercase">
                 {activeWeapon === 'scissors' ? 'HVY' : 'ADS'}
               </span>
             </RoundBtn>
           </HudItem>
 
-          {/* Reload */}
+          {/* Compact Reload + Inline Ammo Count (30px) */}
           <HudItem {...common('reload')}>
             <RoundBtn
-              size={44}
+              size={30}
               label="Reload"
               active={isReloading}
               onPress={() => {
@@ -985,55 +1027,58 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
               }}
             >
               <div className="flex flex-col items-center leading-none">
-                <RotateCw className={`w-3.5 h-3.5 ${isReloading ? 'animate-spin' : ''}`} />
+                <RotateCw className={`w-2.5 h-2.5 ${isReloading ? 'animate-spin' : ''}`} />
                 {maxAmmo > 0 && (
-                  <span className="text-[9px] font-mono font-bold mt-0.5">{ammo}</span>
+                  <span className="text-[7.5px] font-mono font-bold mt-0.5">{ammo}</span>
                 )}
               </div>
             </RoundBtn>
           </HudItem>
 
-          {/* Tactical Slide */}
-          <HudItem {...common('slide')}>
-            <RoundBtn
-              size={46}
-              label="Slide"
-              onPress={() => {
-                buzz(10);
-                onSlide?.();
-              }}
-            >
-              <Wind className="w-5 h-5" />
-            </RoundBtn>
-          </HudItem>
+          {/* Slide & Surge Nova hidden in minimalMode live combat to eliminate mobile clutter (visible in Edit Mode) */}
+          {(!minimalMode || editing) && (
+            <HudItem {...common('slide')}>
+              <RoundBtn
+                size={34}
+                label="Slide"
+                onPress={() => {
+                  buzz(8);
+                  onSlide?.();
+                }}
+              >
+                <Wind className="w-3.5 h-3.5" />
+              </RoundBtn>
+            </HudItem>
+          )}
 
-          {/* Surge Nova Ability */}
-          <HudItem {...common('ability')}>
-            <RoundBtn
-              size={46}
-              label="Surge Nova"
-              active={abilityReady}
-              onPress={() => {
-                buzz(14);
-                onSurgeAbility?.();
-              }}
-            >
-              {abilityReady ? (
-                <Flame className="w-5 h-5" />
-              ) : (
-                <span className="text-[11px] font-mono font-black">{abilityCooldown.toFixed(0)}s</span>
-              )}
-            </RoundBtn>
-          </HudItem>
+          {(!minimalMode || editing) && (
+            <HudItem {...common('ability')}>
+              <RoundBtn
+                size={34}
+                label="Surge Nova"
+                active={abilityReady}
+                onPress={() => {
+                  buzz(12);
+                  onSurgeAbility?.();
+                }}
+              >
+                {abilityReady ? (
+                  <Flame className="w-3.5 h-3.5" />
+                ) : (
+                  <span className="text-[9px] font-mono font-black">{abilityCooldown.toFixed(0)}s</span>
+                )}
+              </RoundBtn>
+            </HudItem>
+          )}
 
-          {/* Compact Translucent Weapon Switcher Pill */}
+          {/* Ultra-Slim Bottom-Center Weapon Strip (Zero Blur) */}
           <HudItem {...common('weapons')}>
-            <div className="flex items-center gap-1 rounded-full bg-black/40 border border-white/45 p-1 backdrop-blur-[3px]">
+            <div className="flex items-center gap-0.5 rounded-full bg-black/38 border border-white/30 p-0.5">
               {(
                 [
                   { id: 'surgeGun', label: 'AR', Icon: Zap },
                   { id: 'surgeBlaster', label: 'SNP', Icon: Crosshair },
-                  { id: 'scissors', label: 'MELEE', Icon: Scissors },
+                  { id: 'scissors', label: 'MEL', Icon: Scissors },
                 ] as Array<{ id: ArenaWeaponId; label: string; Icon: typeof Zap }>
               ).map(({ id, label, Icon }) => {
                 const isAct = activeWeapon === id;
@@ -1044,14 +1089,14 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
                     onPointerDown={(e) => {
                       e.preventDefault();
                       e.stopPropagation();
-                      buzz(8);
+                      buzz(6);
                       onSelectWeapon?.(id);
                     }}
-                    className={`flex items-center gap-1 px-2.5 h-8 rounded-full text-[10px] font-black tracking-wider uppercase ${
-                      isAct ? '' : 'text-white/90 hover:bg-white/15'
+                    className={`flex items-center gap-0.5 px-2 h-6 rounded-full text-[9px] font-black tracking-wider uppercase ${
+                      isAct ? '' : 'text-white/85 hover:bg-white/15'
                     }`}
                   >
-                    <Icon className="w-3 h-3" />
+                    <Icon className="w-2.5 h-2.5" />
                     <span>{label}</span>
                   </GameButton>
                 );

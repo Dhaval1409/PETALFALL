@@ -193,6 +193,8 @@ const _targetEye = new THREE.Vector3();
 const _toTarget = new THREE.Vector3();
 const _sparkPos = new THREE.Vector3();
 const _killerFwd = new THREE.Vector3();
+const _beamEnd = new THREE.Vector3();
+const _shockOrigin = new THREE.Vector3();
 
 function rayIntersectsSphere(
   origin: THREE.Vector3,
@@ -221,10 +223,15 @@ export function DeadTdmViewport(props: DeadTdmViewportProps) {
     if (!mount) return;
 
     const { graphics } = propsRef.current;
-    const shadowsEnabled = graphics.shadows !== 'off';
+    const isMobileTouch =
+      window.matchMedia?.('(pointer: coarse)').matches ||
+      (navigator.maxTouchPoints > 0 && Math.min(window.innerWidth, window.innerHeight) < 900);
+    const isMobileOrLow = isMobileTouch || graphics.preset === 'low' || graphics.preset === 'medium';
+    const shadowsEnabled = !isMobileTouch && graphics.shadows !== 'off';
     const renderer = new THREE.WebGLRenderer({
-      antialias: graphics.preset !== 'low',
+      antialias: !isMobileTouch && graphics.preset !== 'low',
       powerPreference: 'high-performance',
+      preserveDrawingBuffer: false,
     });
     renderer.setPixelRatio(computeEffectivePixelRatio(graphics.resolutionScale, false));
     renderer.setSize(mount.clientWidth || window.innerWidth, mount.clientHeight || window.innerHeight);
@@ -237,19 +244,22 @@ export function DeadTdmViewport(props: DeadTdmViewportProps) {
     mount.innerHTML = '';
     mount.appendChild(renderer.domElement);
 
-    const maxAniso = Math.min(renderer.capabilities.getMaxAnisotropy(), graphics.preset === 'low' ? 2 : 8);
+    const maxAniso = Math.min(
+      renderer.capabilities.getMaxAnisotropy(),
+      isMobileOrLow ? 2 : 8,
+    );
 
     const scene = new THREE.Scene();
     const camera = new THREE.PerspectiveCamera(
       70,
       (mount.clientWidth || window.innerWidth) / Math.max(1, mount.clientHeight || window.innerHeight),
       0.08,
-      260,
+      210,
     );
     scene.add(camera);
 
-    // Build Abandoned Broken Horror Hospital World
-    const world = buildDeadHospitalWorld(scene, shadowsEnabled);
+    // Build Abandoned Broken Horror Hospital World (InstancedMesh batched for 60 FPS mobile)
+    const world = buildDeadHospitalWorld(scene, shadowsEnabled, isMobileOrLow);
     const vfx = new ArenaVfxManager();
     scene.add(vfx.group);
 
@@ -385,6 +395,10 @@ export function DeadTdmViewport(props: DeadTdmViewportProps) {
     const playerVel = new THREE.Vector3();
     let camYaw = 0; // Looking south (+Z) toward center atrium & Red Morgue
     let camPitch = -0.05;
+    let targetCamYaw = 0;
+    let targetCamPitch = -0.05;
+    let coyoteTimer = 0;
+    let hudDirty = true;
     let playerHp = 100;
     let stamina = 100;
     let kills = 0;
@@ -492,7 +506,10 @@ export function DeadTdmViewport(props: DeadTdmViewportProps) {
       playerVel.set(0, 0, 0);
       camYaw = 0;
       camPitch = -0.05;
+      targetCamYaw = 0;
+      targetCamPitch = -0.05;
       playerHp = 100;
+      hudDirty = true;
       stamina = 100;
       isDead = false;
       respawnTimer = 0;
@@ -551,9 +568,10 @@ export function DeadTdmViewport(props: DeadTdmViewportProps) {
     };
 
     const triggerJump = () => {
-      if (isDead || winner || !isGrounded) return;
+      if (isDead || winner || (!isGrounded && coyoteTimer <= 0)) return;
       playerVel.y = 10.6;
       isGrounded = false;
+      coyoteTimer = 0;
       isSliding = false;
       audio.playJump(false);
     };
@@ -571,13 +589,10 @@ export function DeadTdmViewport(props: DeadTdmViewportProps) {
       if (isDead || winner || abilityCooldown > 0) return;
       abilityCooldown = ABILITY_MAX_COOLDOWN;
       abilityBurst = 1.0;
+      hudDirty = true;
       audio.playSurgeAbility();
-      vfx.spawnShockwave(
-        new THREE.Vector3(playerPos.x, playerPos.y + 0.35, playerPos.z),
-        0x38bdf8,
-        8.5,
-        0.5,
-      );
+      _shockOrigin.set(playerPos.x, playerPos.y + 0.35, playerPos.z);
+      vfx.spawnShockwave(_shockOrigin, 0x38bdf8, 8.5, 0.5);
       // Damage & knockback nearby Red enemies within 8.5m
       for (const b of bots) {
         if (!b.alive || b.team !== 'red') continue;
@@ -754,7 +769,7 @@ export function DeadTdmViewport(props: DeadTdmViewportProps) {
         }
       }
 
-      const endPoint = _rayOrigin.clone().addScaledVector(_shotDir, bestDist);
+      _beamEnd.copy(_rayOrigin).addScaledVector(_shotDir, bestDist);
       if (perspective === 'fpp') {
         fppRig.getActiveMuzzleWorldPos(activeWeapon, _muzzlePos);
       } else {
@@ -762,12 +777,13 @@ export function DeadTdmViewport(props: DeadTdmViewportProps) {
       }
       vfx.spawnBeam(
         _muzzlePos,
-        endPoint,
+        _beamEnd,
         activeWeapon === 'surgeBlaster' ? 0xfacc15 : 0x38bdf8,
         activeWeapon === 'surgeBlaster' ? 0.048 : 0.024,
         activeWeapon === 'surgeBlaster' ? 0.14 : 0.075,
       );
-      vfx.spawnSparks(endPoint, hitBot ? 8 : 4, hitBot ? 'crimson' : 'gold', 7);
+      vfx.spawnSparks(_beamEnd, hitBot ? 8 : 4, hitBot ? 'crimson' : 'gold', 7);
+      hudDirty = true;
 
       if (hitBot) {
         const dmg = Math.round(spec.damage * (isHeadshot ? spec.headMultiplier : 1));
@@ -807,8 +823,8 @@ export function DeadTdmViewport(props: DeadTdmViewportProps) {
     const onMouseMove = (e: MouseEvent) => {
       if (!pointerLocked || winner) return;
       const sens = isAiming ? (scopeZoomIndex === 1 ? 0.00085 : 0.00145) : 0.00235;
-      camYaw -= e.movementX * sens;
-      camPitch = Math.max(-1.25, Math.min(1.22, camPitch - e.movementY * sens));
+      targetCamYaw -= e.movementX * sens;
+      targetCamPitch = Math.max(-1.25, Math.min(1.22, targetCamPitch - e.movementY * sens));
     };
 
     const onMouseDown = (e: MouseEvent) => {
@@ -873,9 +889,9 @@ export function DeadTdmViewport(props: DeadTdmViewportProps) {
           const dy = t.clientY - lastTouchY;
           lastTouchX = t.clientX;
           lastTouchY = t.clientY;
-          const sens = isAiming ? 0.0028 : 0.0048;
-          camYaw -= dx * sens;
-          camPitch = Math.max(-1.2, Math.min(1.2, camPitch - dy * sens));
+          const sens = isAiming ? 0.003 : 0.0052;
+          targetCamYaw -= dx * sens;
+          targetCamPitch = Math.max(-1.2, Math.min(1.2, targetCamPitch - dy * sens));
         }
       }
     };
@@ -1029,6 +1045,11 @@ export function DeadTdmViewport(props: DeadTdmViewportProps) {
         fireLocalWeapon();
       }
 
+      // Ultra-smooth frame-rate-independent camera look damping (eliminates mouse/touch micro-stutter)
+      const camAlpha = 1 - Math.exp(-36 * dt);
+      camYaw += (targetCamYaw - camYaw) * camAlpha;
+      camPitch += (targetCamPitch - camPitch) * camAlpha;
+
       // -----------------------------------------------------------------------
       // LOCAL PLAYER MOVEMENT & PHYSICS
       // -----------------------------------------------------------------------
@@ -1065,22 +1086,23 @@ export function DeadTdmViewport(props: DeadTdmViewportProps) {
             0,
             cosY * fwdInput + sinY * rightInput,
           );
+          const accelAlpha = 1 - Math.exp(-16 * dt);
           if (_moveWish.lengthSq() > 0.001) {
             _moveWish.normalize();
-            const baseSpeed = isAiming ? 5.2 : sprinting ? 10.6 : 7.8;
-            playerVel.x = THREE.MathUtils.lerp(playerVel.x, _moveWish.x * baseSpeed, Math.min(1, dt * 13));
-            playerVel.z = THREE.MathUtils.lerp(playerVel.z, _moveWish.z * baseSpeed, Math.min(1, dt * 13));
+            const baseSpeed = isAiming ? 5.2 : sprinting ? 10.8 : 8.0;
+            playerVel.x += (_moveWish.x * baseSpeed - playerVel.x) * accelAlpha;
+            playerVel.z += (_moveWish.z * baseSpeed - playerVel.z) * accelAlpha;
             moveSpeedNorm = Math.min(1, Math.hypot(playerVel.x, playerVel.z) / 9.5);
-            if (sprinting) stamina = Math.max(0, stamina - dt * 16);
+            if (sprinting) stamina = Math.max(0, stamina - dt * 14);
           } else {
-            playerVel.x = THREE.MathUtils.lerp(playerVel.x, 0, Math.min(1, dt * 14));
-            playerVel.z = THREE.MathUtils.lerp(playerVel.z, 0, Math.min(1, dt * 14));
-            stamina = Math.min(100, stamina + dt * 22);
+            playerVel.x += (0 - playerVel.x) * accelAlpha;
+            playerVel.z += (0 - playerVel.z) * accelAlpha;
+            stamina = Math.min(100, stamina + dt * 24);
           }
-          if (!sprinting) stamina = Math.min(100, stamina + dt * 14);
+          if (!sprinting) stamina = Math.min(100, stamina + dt * 15);
         }
 
-        // Gravity & vertical step
+        // Gravity & vertical step with 0.11s jump coyote time
         playerVel.y -= 26 * dt;
         playerPos.x += playerVel.x * dt;
         playerPos.z += playerVel.z * dt;
@@ -1092,8 +1114,10 @@ export function DeadTdmViewport(props: DeadTdmViewportProps) {
           playerPos.y = groundY;
           playerVel.y = 0;
           isGrounded = true;
+          coyoteTimer = 0.11;
         } else {
           isGrounded = false;
+          coyoteTimer = Math.max(0, coyoteTimer - dt);
         }
 
         // Passive out-of-combat slight HP regen after 4s? Keep TDM fast-paced: slow regen below 100
@@ -1275,15 +1299,15 @@ export function DeadTdmViewport(props: DeadTdmViewportProps) {
                 ? 0.4
                 : 0.42;
             const didHit = Math.random() < hitChance;
-            const beamEnd = _targetEye.clone();
+            _beamEnd.copy(_targetEye);
             if (!didHit) {
-              beamEnd.x += (Math.random() - 0.5) * missJitter * 2.5;
-              beamEnd.y += (Math.random() - 0.5) * 1.1;
-              beamEnd.z += (Math.random() - 0.5) * missJitter * 2.5;
+              _beamEnd.x += (Math.random() - 0.5) * missJitter * 2.5;
+              _beamEnd.y += (Math.random() - 0.5) * 1.1;
+              _beamEnd.z += (Math.random() - 0.5) * missJitter * 2.5;
             }
             vfx.spawnBeam(
               _muzzlePos,
-              beamEnd,
+              _beamEnd,
               bot.team === 'red' ? 0xf87171 : 0x38bdf8,
               isSniper ? 0.042 : 0.022,
               isSniper ? 0.13 : 0.07,
@@ -1297,7 +1321,7 @@ export function DeadTdmViewport(props: DeadTdmViewportProps) {
             if (didHit) {
               const isHead = Math.random() < 0.18;
               const dmg = isSniper ? (isHead ? 72 : 46) : isHead ? 22 : 13;
-              vfx.spawnSparks(beamEnd, 5, bot.team === 'red' ? 'crimson' : 'cyan', 6);
+              vfx.spawnSparks(_beamEnd, 5, bot.team === 'red' ? 'crimson' : 'cyan', 6);
               if (bestTargetIsPlayer) {
                 damageLocalPlayer(dmg, bot, isHead);
               } else if (bestTargetBot) {
@@ -1499,10 +1523,11 @@ export function DeadTdmViewport(props: DeadTdmViewportProps) {
         propsRef.current.onReady?.();
       }
 
-      // Emit throttled HUD snapshot (~18Hz)
+      // Emit throttled HUD snapshot (~10Hz steady-state, immediate on shots/kills/damage)
       hudEmitAccum += dt;
-      if (hudEmitAccum >= 0.055) {
+      if (hudDirty || hudEmitAccum >= 0.095) {
         hudEmitAccum = 0;
+        hudDirty = false;
         propsRef.current.onHudUpdate({
           blueScore,
           redScore,

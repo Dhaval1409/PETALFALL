@@ -13,6 +13,7 @@ import {
 import type { DeadTdmCommandBridge, DeadTdmHudSnapshot } from '../types/arena';
 import { ARENA_WEAPON_LIST, ARENA_WEAPONS } from '../types/arena';
 import { GameButton } from './GameButton';
+import { useTouchDevice } from './MobileControls';
 
 interface DeadTdmHudProps {
   hud: DeadTdmHudSnapshot;
@@ -36,6 +37,7 @@ export function DeadTdmHud({
   onToggleAudioMuted,
   onExitToLobby,
 }: DeadTdmHudProps) {
+  const isTouch = useTouchDevice();
   const showSniperScope = hud.weapon === 'surgeBlaster' && hud.scopeBlend > 0.65 && !hud.isDead && !hud.winner;
   const bluePct = Math.min(100, (hud.blueScore / hud.targetKills) * 100);
   const redPct = Math.min(100, (hud.redScore / hud.targetKills) * 100);
@@ -79,74 +81,97 @@ export function DeadTdmHud({
             <div className="absolute top-1/2 left-0 right-0 h-[1px] -translate-y-1/2 bg-red-400/75" />
             <div className="absolute left-1/2 top-1/2 w-2 h-2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-red-500 shadow-[0_0_8px_#ef4444]" />
             <div className="absolute bottom-6 left-1/2 -translate-x-1/2 text-[11px] font-mono font-bold tracking-widest text-red-300/90 bg-black/60 px-2 py-0.5 rounded">
-              {hud.scopeZoomIndex === 1 ? '5.0x ZOOM (Q / WHEEL)' : '2.5x ZOOM (Q / WHEEL)'}
+              {hud.scopeZoomIndex === 1 ? '5.0x ZOOM' : '2.5x ZOOM'}
             </div>
           </div>
         </div>
       )}
 
-      {/* TOP BAR: Back to Lobby | 40-Kill Horror TDM Scoreboard | Audio & POV */}
+      {/* TOP BAR: Compact Lobby | 40-Kill Horror TDM Scoreboard | POV & Audio */}
       <header
-        className="fixed left-3 right-3 z-30 flex items-start justify-between gap-2"
-        style={{ top: 'calc(10px + env(safe-area-inset-top, 0px))' }}
+        className="fixed left-2 right-2 z-30 flex items-start justify-between gap-1.5"
+        style={{ top: 'calc(6px + env(safe-area-inset-top, 0px))' }}
       >
-        {/* Left: Exit & Mode Badge */}
-        <div className="pointer-events-auto flex items-center gap-2">
+        {/* Left: Minimal Exit Button (Badge desktop-only) */}
+        <div className="pointer-events-auto flex items-center gap-1.5">
           <GameButton
             variant="glass"
             onClick={onExitToLobby}
-            className="flex items-center gap-1.5 px-3 h-9 rounded-full text-xs font-display font-bold tracking-wider uppercase"
+            aria-label="Back to Lobby"
+            className={
+              isTouch
+                ? 'w-7 h-7 rounded-full flex items-center justify-center'
+                : 'flex items-center gap-1.5 px-3 h-8 rounded-full text-xs font-display font-bold tracking-wider uppercase'
+            }
           >
             <ArrowLeft className="w-3.5 h-3.5" />
-            <span>Lobby</span>
+            {!isTouch && <span>Lobby</span>}
           </GameButton>
-          <div className="hidden sm:flex items-center gap-1.5 px-3 h-9 rounded-full bg-red-950/75 border border-red-500/45 text-red-200 text-[11px] font-mono font-bold tracking-widest uppercase">
-            <Skull className="w-3.5 h-3.5 text-red-400" />
-            <span>/DEAD · WARD 4</span>
-          </div>
+          {!isTouch && (
+            <div className="hidden lg:flex items-center gap-1.5 px-2.5 h-8 rounded-full bg-red-950/80 border border-red-500/45 text-red-200 text-[10px] font-mono font-bold tracking-widest uppercase">
+              <Skull className="w-3 h-3 text-red-400" />
+              <span>/DEAD · WARD 4</span>
+            </div>
+          )}
         </div>
 
-        {/* Center: 40-KILL TEAM DEATHMATCH SCOREBOARD */}
+        {/* Center: Compact 40-KILL TEAM DEATHMATCH SCOREBOARD */}
         <div className="flex flex-col items-center">
-          <div className="flex items-center gap-2 sm:gap-3 px-3 sm:px-4 py-1.5 rounded-2xl bg-[#070a0e]/88 backdrop-blur-md border border-white/15 shadow-[0_8px_28px_rgba(0,0,0,0.75)]">
+          <div
+            className={`flex items-center rounded-xl bg-[#070a0e]/82 border border-white/15 shadow-[0_4px_16px_rgba(0,0,0,0.6)] ${
+              isTouch ? 'gap-1.5 px-2.5 py-0.5' : 'gap-3 px-4 py-1.5 rounded-2xl'
+            }`}
+          >
             {/* Blue Team (PHANTOM) */}
-            <div className="flex items-center gap-2 min-w-[76px] sm:min-w-[106px]">
+            <div className={`flex items-center gap-1.5 ${isTouch ? 'min-w-[44px]' : 'min-w-[96px]'}`}>
               <div className="flex-1 text-right">
-                <div className="text-[9px] font-mono uppercase tracking-widest text-sky-300/85">
-                  Phantom
-                </div>
-                <div className="w-full h-1.5 rounded-full bg-slate-900 overflow-hidden mt-0.5">
+                {!isTouch && (
+                  <div className="text-[9px] font-mono uppercase tracking-widest text-sky-300/85">
+                    Phantom
+                  </div>
+                )}
+                <div className={`w-full rounded-full bg-slate-900 overflow-hidden ${isTouch ? 'h-1' : 'h-1.5 mt-0.5'}`}>
                   <div
                     className="h-full bg-gradient-to-r from-sky-500 to-cyan-300 transition-all duration-200"
                     style={{ width: `${bluePct}%` }}
                   />
                 </div>
               </div>
-              <span className="font-display text-2xl sm:text-3xl font-black tabular-nums text-sky-300 leading-none">
+              <span
+                className={`font-display font-black tabular-nums text-sky-300 leading-none ${
+                  isTouch ? 'text-base' : 'text-2xl'
+                }`}
+              >
                 {hud.blueScore}
               </span>
             </div>
 
             {/* Target & Match Timer */}
-            <div className="flex flex-col items-center px-2 border-x border-white/12">
-              <span className="text-[9px] font-mono font-bold uppercase tracking-widest text-red-400">
-                FIRST TO {hud.targetKills}
+            <div className="flex flex-col items-center px-1.5 border-x border-white/12">
+              <span className="text-[8px] font-mono font-bold uppercase tracking-wider text-red-400 leading-tight">
+                {hud.targetKills}
               </span>
-              <span className="text-[11px] font-mono tabular-nums text-white/80">
+              <span className="text-[9px] font-mono tabular-nums text-white/80 leading-tight">
                 {formatClock(hud.matchElapsedSec)}
               </span>
             </div>
 
             {/* Red Team (CRIMSON) */}
-            <div className="flex items-center gap-2 min-w-[76px] sm:min-w-[106px]">
-              <span className="font-display text-2xl sm:text-3xl font-black tabular-nums text-red-400 leading-none">
+            <div className={`flex items-center gap-1.5 ${isTouch ? 'min-w-[44px]' : 'min-w-[96px]'}`}>
+              <span
+                className={`font-display font-black tabular-nums text-red-400 leading-none ${
+                  isTouch ? 'text-base' : 'text-2xl'
+                }`}
+              >
                 {hud.redScore}
               </span>
               <div className="flex-1 text-left">
-                <div className="text-[9px] font-mono uppercase tracking-widest text-red-300/85">
-                  Crimson
-                </div>
-                <div className="w-full h-1.5 rounded-full bg-slate-900 overflow-hidden mt-0.5">
+                {!isTouch && (
+                  <div className="text-[9px] font-mono uppercase tracking-widest text-red-300/85">
+                    Crimson
+                  </div>
+                )}
+                <div className={`w-full rounded-full bg-slate-900 overflow-hidden ${isTouch ? 'h-1' : 'h-1.5 mt-0.5'}`}>
                   <div
                     className="h-full bg-gradient-to-r from-red-600 to-rose-400 transition-all duration-200"
                     style={{ width: `${redPct}%` }}
@@ -156,8 +181,22 @@ export function DeadTdmHud({
             </div>
           </div>
 
-          {/* Compact personal K/D/Streak pill directly underneath */}
-          <div className="mt-1 flex items-center gap-3 px-3 py-0.5 rounded-full bg-black/65 border border-white/10 text-[10px] font-mono text-white/80">
+          {/* Sleek Inline HP (Touch) + K/D Micro-Strip */}
+          <div className="mt-1 flex items-center gap-2 px-2 py-0.5 rounded-full bg-black/62 border border-white/12 text-[9px] font-mono text-white/85">
+            {isTouch && !hud.isDead && !hud.winner && (
+              <div className="flex items-center gap-1">
+                <div className="w-12 h-1.5 rounded-full bg-slate-900 overflow-hidden">
+                  <div
+                    className={`h-full transition-all duration-100 ${
+                      hpPct > 50 ? 'bg-emerald-400' : hpPct > 25 ? 'bg-amber-400' : 'bg-red-500'
+                    }`}
+                    style={{ width: `${hpPct}%` }}
+                  />
+                </div>
+                <span className="font-bold tabular-nums text-white">{hud.hp}</span>
+                <span className="opacity-30">|</span>
+              </div>
+            )}
             <span>
               K <strong className="text-sky-300">{hud.kills}</strong>
             </span>
@@ -165,22 +204,24 @@ export function DeadTdmHud({
               D <strong className="text-red-300">{hud.deaths}</strong>
             </span>
             {hud.streak >= 2 && (
-              <span className="text-amber-300 font-bold">{hud.streak} STREAK</span>
+              <span className="text-amber-300 font-bold">{hud.streak}x</span>
             )}
           </div>
         </div>
 
-        {/* Right: POV & Sound Controls */}
-        <div className="pointer-events-auto flex items-center gap-1.5">
+        {/* Right: Minimal 1-Tap POV & Sound Controls */}
+        <div className="pointer-events-auto flex items-center gap-1">
           <GameButton
             variant={hud.perspective === 'fpp' ? 'active' : 'glass'}
             onClick={() => commands?.togglePerspective()}
-            className="hidden sm:flex items-center gap-1.5 px-3 h-9 rounded-full text-xs font-bold"
+            className={`flex items-center gap-1 rounded-full font-bold ${
+              isTouch ? 'px-2 h-7 text-[10px]' : 'px-2.5 h-8 text-xs'
+            }`}
           >
             {hud.perspective === 'fpp' ? (
-              <Crosshair className="w-3.5 h-3.5" />
+              <Crosshair className="w-3 h-3" />
             ) : (
-              <Eye className="w-3.5 h-3.5" />
+              <Eye className="w-3 h-3" />
             )}
             <span>{hud.perspective === 'fpp' ? 'FPP' : 'TPP'}</span>
           </GameButton>
@@ -189,39 +230,45 @@ export function DeadTdmHud({
             variant="glass"
             onClick={onToggleAudioMuted}
             aria-label={audioMuted ? 'Unmute Sound' : 'Mute Sound'}
-            className="w-9 h-9 rounded-full flex items-center justify-center"
+            className={`${isTouch ? 'w-7 h-7' : 'w-8 h-8'} rounded-full flex items-center justify-center`}
           >
-            {audioMuted ? <VolumeX className="w-4 h-4 text-red-300" /> : <Volume2 className="w-4 h-4" />}
+            {audioMuted ? <VolumeX className="w-3.5 h-3.5 text-red-300" /> : <Volume2 className="w-3.5 h-3.5" />}
           </GameButton>
         </div>
       </header>
 
-      {/* TOP-RIGHT KILL FEED */}
+      {/* TOP-RIGHT COMPACT KILL FEED */}
       {hud.killFeed.length > 0 && (
-        <div className="fixed top-20 right-3 z-20 flex flex-col items-end gap-1 max-w-[260px]">
-          {hud.killFeed.map((entry) => (
+        <div
+          className={`fixed right-2 z-20 flex flex-col items-end gap-0.5 ${
+            isTouch ? 'top-11 max-w-[180px]' : 'top-16 right-3 max-w-[250px] gap-1'
+          }`}
+        >
+          {hud.killFeed.slice(0, isTouch ? 2 : 4).map((entry) => (
             <div
               key={entry.id}
-              className="flex items-center gap-1.5 px-2.5 py-1 rounded bg-black/72 border border-white/10 text-[11px] font-mono shadow-md"
+              className={`flex items-center gap-1 px-1.5 py-0.5 rounded bg-black/62 border border-white/10 font-mono ${
+                isTouch ? 'text-[8.5px]' : 'text-[11px] px-2'
+              }`}
             >
               <span
                 className={
                   entry.killerTeam === 'blue'
-                    ? 'text-sky-300 font-bold truncate max-w-[92px]'
-                    : 'text-red-400 font-bold truncate max-w-[92px]'
+                    ? 'text-sky-300 font-bold truncate max-w-[66px]'
+                    : 'text-red-400 font-bold truncate max-w-[66px]'
                 }
               >
                 {entry.killer}
               </span>
-              <span className="text-[10px] text-white/55">
+              <span className="text-white/50">
                 [{entry.weapon}
                 {entry.isHeadshot ? ' HS' : ''}]
               </span>
               <span
                 className={
                   entry.victimTeam === 'blue'
-                    ? 'text-sky-200/90 truncate max-w-[92px]'
-                    : 'text-red-300/90 truncate max-w-[92px]'
+                    ? 'text-sky-200/90 truncate max-w-[66px]'
+                    : 'text-red-300/90 truncate max-w-[66px]'
                 }
               >
                 {entry.victim}
@@ -271,46 +318,46 @@ export function DeadTdmHud({
         </div>
       )}
 
-      {/* CLICK TO LOCK AIM PROMPT (DESKTOP ONLY WHEN UNLOCKED & ALIVE) */}
-      {!hud.pointerLocked && !hud.isDead && !hud.winner && (
-        <div className="hidden md:flex fixed top-24 left-1/2 -translate-x-1/2 z-20 pointer-events-auto">
+      {/* CLICK TO LOCK AIM PROMPT (STRICTLY NON-TOUCH DESKTOP ONLY) */}
+      {!isTouch && !hud.pointerLocked && !hud.isDead && !hud.winner && (
+        <div className="fixed top-20 left-1/2 -translate-x-1/2 z-20 pointer-events-auto">
           <button
             type="button"
             onClick={() => commands?.requestPointerLock()}
-            className="px-4 py-1.5 rounded-full bg-red-950/85 hover:bg-red-900/90 border border-red-400/50 text-red-100 text-xs font-mono font-bold tracking-wider uppercase shadow-lg cursor-pointer transition-colors"
+            className="px-3.5 py-1 rounded-full bg-red-950/85 hover:bg-red-900/90 border border-red-400/50 text-red-100 text-[11px] font-mono font-bold tracking-wider uppercase shadow-lg cursor-pointer transition-colors"
           >
-            Click anywhere to lock aim · WASD Move · LMB Fire · RMB Scope · V FPP/TPP
+            Click to lock aim · WASD · LMB Fire · RMB Scope
           </button>
         </div>
       )}
 
-      {/* FPP KILLER POV KILLCAM BANNER */}
+      {/* FPP KILLER POV KILLCAM BANNER (Zero Blur) */}
       {hud.isDead && !hud.winner && (
-        <div className="fixed bottom-8 left-1/2 -translate-x-1/2 z-30 flex flex-col items-center gap-1.5 px-5 py-3 rounded-2xl bg-[#090608]/88 backdrop-blur-md border border-red-500/55 shadow-[0_0_32px_rgba(220,38,38,0.35)]">
-          <div className="flex items-center gap-2 text-xs font-mono uppercase tracking-widest text-red-400">
-            <Skull className="w-4 h-4" />
+        <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-30 flex flex-col items-center gap-1 px-4 py-2 rounded-2xl bg-[#090608]/92 border border-red-500/55 shadow-[0_0_24px_rgba(220,38,38,0.3)] max-w-[92vw] text-center">
+          <div className="flex items-center gap-1.5 text-[10px] sm:text-xs font-mono uppercase tracking-widest text-red-400">
+            <Skull className="w-3.5 h-3.5" />
             <span>KILLER POV · FIRST PERSON</span>
           </div>
-          <div className="text-sm sm:text-base font-display font-bold text-white">
+          <div className="text-xs sm:text-base font-display font-bold text-white">
             Eliminated by <span className="text-red-400">{hud.killerName ?? 'Crimson'}</span>
             {hud.killerWeapon ? ` (${hud.killerWeapon})` : ''}
             {hud.killerWasHeadshot ? ' · HEADSHOT' : ''}
           </div>
-          <div className="text-xs font-mono text-white/75">
-            Respawning in North Ward in{' '}
+          <div className="text-[11px] font-mono text-white/75">
+            Respawning in{' '}
             <strong className="text-sky-300">{hud.respawnTimer.toFixed(1)}s</strong>
           </div>
         </div>
       )}
 
-      {/* BOTTOM-CENTER COMBAT STATUS (HP, AMMO, WEAPON SLOTS, SURGE NOVA) */}
-      {!hud.isDead && !hud.winner && (
+      {/* BOTTOM-CENTER COMBAT STATUS (STRICTLY NON-TOUCH DESKTOP ONLY — NEVER ON MOBILE!) */}
+      {!isTouch && !hud.isDead && !hud.winner && (
         <div
-          className="fixed left-1/2 -translate-x-1/2 z-20 hidden sm:flex flex-col items-center gap-2 pointer-events-auto"
+          className="fixed left-1/2 -translate-x-1/2 z-20 flex flex-col items-center gap-2 pointer-events-auto"
           style={{ bottom: 'calc(14px + env(safe-area-inset-bottom, 0px))' }}
         >
           {/* HP & Ammo Row */}
-          <div className="flex items-center gap-4 px-4 py-2 rounded-2xl bg-[#070a0e]/85 backdrop-blur-md border border-white/12 shadow-xl">
+          <div className="flex items-center gap-4 px-4 py-2 rounded-2xl bg-[#070a0e]/88 border border-white/12 shadow-xl">
             {/* HP Bar */}
             <div className="flex items-center gap-2 min-w-[145px]">
               <Heart className="w-4 h-4 text-red-400 shrink-0" />

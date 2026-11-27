@@ -176,6 +176,10 @@ export function computeEffectivePixelRatio(
 ): number {
   if (isSoftwareGl) return 1;
   const nativeDpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
-  const maxDpr = Math.min(nativeDpr, 2);
-  return Math.max(0.55, Math.min(resolutionScale, maxDpr));
+  const isMobileTouch =
+    typeof window !== 'undefined' &&
+    (window.matchMedia?.('(pointer: coarse)').matches ||
+      (navigator.maxTouchPoints > 0 && Math.min(window.innerWidth, window.innerHeight) < 900));
+  const maxDpr = isMobileTouch ? Math.min(nativeDpr, 1.35) : Math.min(nativeDpr, 1.75);
+  return Math.max(0.6, Math.min(resolutionScale, maxDpr));
 }

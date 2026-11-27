@@ -13,7 +13,8 @@
     padding: 0;
     overflow: hidden;
     overscroll-behavior: none;
-    touch-action: manipulation;
+    touch-action: none;
+    -webkit-tap-highlight-color: transparent;
     -webkit-touch-callout: none;
     -webkit-user-select: none;
     user-select: none;
@@ -22,6 +23,11 @@
     -moz-osx-font-smoothing: grayscale;
     background-color: #0a0d18;
     color: #f1f5f9;
+  }
+
+  button,
+  a {
+    -webkit-tap-highlight-color: transparent;
   }
 
   input,

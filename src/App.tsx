@@ -64,7 +64,7 @@ import { LobbyChatModal, type ChatModalTab } from './components/LobbyChatModal';
 import { LobbyMailModal, type MailModalTab } from './components/LobbyMailModal';
 import { ProfilePanel } from './components/ProfilePanel';
 import { CharacterSelectPanel } from './components/CharacterSelectPanel';
-import { MobileControls } from './components/MobileControls';
+import { MobileControls, useTouchDevice } from './components/MobileControls';
 import { GameButton } from './components/GameButton';
 import { GraphicsSettingsModal } from './components/GraphicsSettingsModal';
 import { AuthGateModal } from './components/AuthGateModal';
@@ -203,6 +203,7 @@ function loadSavedCustomOutfits(): OutfitRecord[] {
 }
 
 export default function App() {
+  const isTouch = useTouchDevice();
   const economy = usePlayerEconomy();
   const fullscreen = useFullscreenGame(economy.showToast);
 
@@ -938,6 +939,8 @@ export default function App() {
               }}
               chatOpen={chatModalOpen}
               allowEmotes={economy.isAdmin}
+              minimalMode={true}
+              showLayoutEditor={false}
             />
           )}
         </>
@@ -992,6 +995,8 @@ export default function App() {
               onSelectWeapon={(w) => deadCommandRef.current?.selectWeapon(w)}
               chatOpen={false}
               allowEmotes={false}
+              minimalMode={true}
+              showLayoutEditor={false}
             />
           )}
         </>
@@ -1064,43 +1069,50 @@ export default function App() {
         />
         )
       ) : appMode === 'arena' ? (
-        /* Compact Translucent Roblox Glass Battle Arena Top Header */
+        /* Ultra-Compact Battle Arena Top Header */
         <header
-          className="fixed top-2.5 left-2.5 right-2.5 z-20 flex items-center justify-between gap-2 pointer-events-none"
+          className="fixed z-20 flex items-center justify-between gap-1.5 pointer-events-none"
           style={{
-            top: 'calc(10px + env(safe-area-inset-top, 0px))',
-            left: 'calc(10px + env(safe-area-inset-left, 0px))',
-            right: 'calc(10px + env(safe-area-inset-right, 0px))',
+            top: 'calc(6px + env(safe-area-inset-top, 0px))',
+            left: 'calc(8px + env(safe-area-inset-left, 0px))',
+            right: 'calc(8px + env(safe-area-inset-right, 0px))',
           }}
         >
-          <div className="pointer-events-auto flex items-center gap-2">
+          <div className="pointer-events-auto flex items-center gap-1.5">
             <GameButton
               variant="glass"
               onClick={() => handleNavigate('lobby')}
-              className="flex items-center gap-1.5 px-3 h-9 rounded-full text-xs font-display font-bold tracking-wider uppercase whitespace-nowrap"
+              aria-label="Back to Lobby"
+              className={
+                isTouch
+                  ? 'w-7 h-7 rounded-full flex items-center justify-center'
+                  : 'flex items-center gap-1.5 px-3 h-8 rounded-full text-xs font-display font-bold tracking-wider uppercase whitespace-nowrap'
+              }
             >
               <ArrowLeft className="w-3.5 h-3.5" />
-              <span>Lobby</span>
+              {!isTouch && <span>Lobby</span>}
             </GameButton>
           </div>
 
-          <div className="pointer-events-auto flex items-center gap-1.5 shrink-0">
+          <div className="pointer-events-auto flex items-center gap-1 shrink-0">
             <GameButton
               variant={arenaHud.inPvpZone ? 'glass' : 'danger'}
               onClick={() =>
                 arenaCommandRef.current?.teleportToSpot(arenaHud.inPvpZone ? 'village' : 'hosp_gate')
               }
-              className="flex items-center gap-1.5 px-3 h-9 rounded-full text-xs font-bold whitespace-nowrap"
+              className={`flex items-center gap-1 rounded-full font-bold whitespace-nowrap ${
+                isTouch ? 'px-2 h-7 text-[10px]' : 'px-3 h-8 text-xs'
+              }`}
             >
               {arenaHud.inPvpZone ? (
                 <>
-                  <Shield className="w-3.5 h-3.5 text-emerald-300" />
-                  <span className="hidden xs:inline sm:inline">Safe Zone</span>
+                  <Shield className="w-3 h-3 text-emerald-300" />
+                  <span>Safe</span>
                 </>
               ) : (
                 <>
-                  <Swords className="w-3.5 h-3.5" />
-                  <span>PVP Zone</span>
+                  <Swords className="w-3 h-3" />
+                  <span>PVP</span>
                 </>
               )}
             </GameButton>
@@ -1108,12 +1120,15 @@ export default function App() {
             <GameButton
               variant={arenaHud.perspective === 'fpp' ? 'active' : 'glass'}
               onClick={() => arenaCommandRef.current?.togglePerspective()}
-              className="hidden lg:flex items-center gap-1.5 px-3 h-9 rounded-full text-xs font-bold whitespace-nowrap"
+              aria-label="Toggle FPP / TPP"
+              className={`flex items-center gap-1 rounded-full font-bold whitespace-nowrap ${
+                isTouch ? 'px-2 h-7 text-[10px]' : 'px-2.5 h-8 text-xs'
+              }`}
             >
               {arenaHud.perspective === 'fpp' ? (
-                <Crosshair className="w-3.5 h-3.5" />
+                <Crosshair className="w-3 h-3" />
               ) : (
-                <Eye className="w-3.5 h-3.5" />
+                <Eye className="w-3 h-3" />
               )}
               <span>{arenaHud.perspective === 'fpp' ? 'FPP' : 'TPP'}</span>
             </GameButton>
@@ -1128,9 +1143,9 @@ export default function App() {
               }}
               aria-label="Graphics & FPS Settings"
               title="Graphics & FPS Settings"
-              className="w-9 h-9 rounded-full flex items-center justify-center shrink-0"
+              className={`${isTouch ? 'w-7 h-7' : 'w-8 h-8'} rounded-full flex items-center justify-center shrink-0`}
             >
-              <SlidersHorizontal className="w-4 h-4" />
+              <SlidersHorizontal className="w-3.5 h-3.5" />
             </GameButton>
 
             <GameButton
@@ -1143,14 +1158,16 @@ export default function App() {
               }}
               aria-label={fullscreen.isFullscreen ? 'Exit Fullscreen' : 'Maximize Fullscreen'}
               title={fullscreen.isFullscreen ? 'Exit Fullscreen' : 'Maximize Fullscreen'}
-              className="flex items-center justify-center gap-1.5 px-2.5 sm:px-3 h-9 rounded-full text-xs font-bold whitespace-nowrap"
+              className={`flex items-center justify-center gap-1 rounded-full font-bold whitespace-nowrap ${
+                isTouch ? 'w-7 h-7' : 'px-2.5 h-8 text-xs'
+              }`}
             >
               {fullscreen.isFullscreen ? (
-                <Minimize2 className="w-4 h-4 shrink-0" />
+                <Minimize2 className="w-3.5 h-3.5 shrink-0" />
               ) : (
-                <Maximize2 className="w-4 h-4 shrink-0" />
+                <Maximize2 className="w-3.5 h-3.5 shrink-0" />
               )}
-              <span>{fullscreen.isFullscreen ? 'Exit' : 'Max'}</span>
+              {!isTouch && <span>{fullscreen.isFullscreen ? 'Exit' : 'Max'}</span>}
             </GameButton>
           </div>
         </header>
