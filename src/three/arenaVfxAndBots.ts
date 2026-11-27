@@ -613,6 +613,7 @@ export class ArenaBotManager {
     playerInPvpZone: boolean,
     botMode: BotBehaviorMode,
     onBotShootPlayer: (damage: number, fromPos: THREE.Vector3, bot: ArenaBotInstance) => void,
+    onBotFireAudio?: (bot: ArenaBotInstance) => void,
   ) {
     const gravity = 24;
     const minX = HOSPITAL_PVP_BOUNDS.x0 + 5;
@@ -791,6 +792,7 @@ export class ArenaBotManager {
             if (distXZ < 2.4 && Math.abs(playerPos.y - bot.pos.y) < 1.8) {
               bot.meleeSwingTimer = 1.0;
               bot.fireCooldown = botMode === 'aggressive' ? 0.85 : 1.15;
+              onBotFireAudio?.(bot);
               onBotShootPlayer(12, bot.pos, bot);
               vfx.spawnSparks(new THREE.Vector3(playerPos.x, playerPos.y + 1.15, playerPos.z), 6, 'crimson', 5.5);
             } else {
@@ -808,6 +810,7 @@ export class ArenaBotManager {
               bot.recoil = 1;
               bot.flash = 1;
               bot.fireCooldown = (botMode === 'aggressive' ? 0.55 : 0.85) + Math.random() * 0.45;
+              onBotFireAudio?.(bot);
 
               const spread = botMode === 'aggressive' ? 0.055 : 0.08;
               const shotDir = dir

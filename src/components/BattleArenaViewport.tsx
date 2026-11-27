@@ -2668,38 +2668,66 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
         }
       }
 
-      botManager.update(dt, world, vfx, playerPos, !isDead && hp > 0, inPvpZone, botMode, (dmg, _fromPos, attackerBot) => {
-        if (!inPvpZone || isDead) return;
-        hp = Math.max(0, hp - dmg);
-        timeSinceDamaged = 0;
-        damageFlash = Math.min(1, damageFlash + 0.65);
-        hudDirty = true;
-        if (hp <= 0) {
-          deaths++;
-          streak = 0;
-          isDead = true;
-          respawnTimer = RESPAWN_DELAY;
-          killerType = 'bot';
-          killerUid = null;
-          killerBotId = attackerBot.id;
-          killerName = attackerBot.name;
-          killerWeapon = attackerBot.weaponId === 'scissors' ? 'Surge Scissors' : 'MED-50 AR';
-          killerWasHeadshot = false;
-          killerLastPos.copy(attackerBot.pos);
-          killerLastYaw = attackerBot.yaw;
-          spectateInitialized = false;
-          playerRig.root.visible = false;
-          isAimToggled = false;
-          isRightMouseHeld = false;
-          isLeftMouseHeld = false;
-          isReloading = false;
-          isSliding = false;
-          if (document.pointerLockElement === renderer.domElement) {
-            document.exitPointerLock?.();
+      const playSpatialEnemyShot = (
+        weapon: ArenaWeaponId,
+        sourcePos: THREE.Vector3,
+        isSpectated = false,
+      ) => {
+        const dx = sourcePos.x - camera.position.x;
+        const dy = sourcePos.y + 1.35 - camera.position.y;
+        const dz = sourcePos.z - camera.position.z;
+        const dist = Math.hypot(dx, dy, dz);
+        const pan =
+          dist > 0.25 ? (_camRight.x * dx + _camRight.z * dz) / dist : 0;
+        audio.playRemoteWeaponShot(weapon, dist, pan, isSpectated);
+      };
+
+      botManager.update(
+        dt,
+        world,
+        vfx,
+        playerPos,
+        !isDead && hp > 0,
+        inPvpZone,
+        botMode,
+        (dmg, _fromPos, attackerBot) => {
+          if (!inPvpZone || isDead) return;
+          hp = Math.max(0, hp - dmg);
+          timeSinceDamaged = 0;
+          damageFlash = Math.min(1, damageFlash + 0.65);
+          audio.playIncomingBulletImpact(false);
+          hudDirty = true;
+          if (hp <= 0) {
+            deaths++;
+            streak = 0;
+            isDead = true;
+            respawnTimer = RESPAWN_DELAY;
+            killerType = 'bot';
+            killerUid = null;
+            killerBotId = attackerBot.id;
+            killerName = attackerBot.name;
+            killerWeapon = attackerBot.weaponId === 'scissors' ? 'Surge Scissors' : 'MED-50 AR';
+            killerWasHeadshot = false;
+            killerLastPos.copy(attackerBot.pos);
+            killerLastYaw = attackerBot.yaw;
+            spectateInitialized = false;
+            playerRig.root.visible = false;
+            isAimToggled = false;
+            isRightMouseHeld = false;
+            isLeftMouseHeld = false;
+            isReloading = false;
+            isSliding = false;
+            if (document.pointerLockElement === renderer.domElement) {
+              document.exitPointerLock?.();
+            }
+            pushKillFeed(attackerBot.name, 'YOU', killerWeapon, false);
           }
-          pushKillFeed(attackerBot.name, 'YOU', killerWeapon, false);
-        }
-      });
+        },
+        (firingBot) => {
+          const isSpectatedBot = isDead && killerType === 'bot' && killerBotId === firingBot.id;
+          playSpatialEnemyShot(firingBot.weaponId, firingBot.pos, isSpectatedBot);
+        },
+      );
 
       // Hide only the spectated bot's body/head while inside its FPP eyes so its head never blocks the camera
       for (let i = 0; i < botManager.bots.length; i++) {
@@ -2716,6 +2744,7 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
           hp = Math.max(0, hp - hit.damage);
           timeSinceDamaged = 0;
           damageFlash = Math.min(1, damageFlash + (hit.isHeadshot ? 0.9 : 0.65));
+          audio.playIncomingBulletImpact(hit.isHeadshot);
           hudDirty = true;
           if (hp <= 0) {
             deaths++;
@@ -2945,12 +2974,13 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
         vis.root.visible = !isSpectatedKiller;
         vis.nameplate.sprite.visible = !isSpectatedKiller && distSq < NAMEPLATE_DIST_SQ;
 
-        // Trigger visible muzzle flash, recoil & cyan laser tracer when remote player fires nearby in PVP
+        // Trigger visible muzzle flash, recoil, 3D spatialized gunfire audio & tracer when remote player fires nearby in PVP
         if (rp.lastShotMs > vis.lastShotMs) {
           vis.lastShotMs = rp.lastShotMs;
           if (rp.inPvpZone && !rp.isDead) {
             vis.recoil = 1.0;
             vis.flash = 1.0;
+            playSpatialEnemyShot(rp.weapon, vis.root.position, isSpectatedKiller);
             if (rp.weapon === 'scissors') {
               vis.meleeSwing = 1.0;
             } else {

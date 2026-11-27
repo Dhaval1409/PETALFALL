@@ -10,6 +10,7 @@ import {
   MessageSquare,
   Play,
   Shirt,
+  Skull,
   Smile,
   Sparkles,
   Swords,
@@ -49,6 +50,7 @@ interface LobbyOverlayProps {
   onNavigate: (mode: AppMode) => void;
   onOpenVaultTab: (tab: 'outfits' | 'items' | 'emotes') => void;
   onStartBattle: () => void;
+  onStartDeadTdm: () => void;
   lobbyPerspective: CameraPerspective;
   onChangeLobbyPerspective: (p: CameraPerspective) => void;
 }
@@ -74,6 +76,7 @@ export function LobbyOverlay({
   onNavigate,
   onOpenVaultTab,
   onStartBattle,
+  onStartDeadTdm,
   lobbyPerspective,
   onChangeLobbyPerspective,
 }: LobbyOverlayProps) {
@@ -461,6 +464,16 @@ export function LobbyOverlay({
             </GameButton>
           </div>
         </div>
+
+        {/* /DEAD Abandoned Broken Hospital 40-Kill Horror TDM Entry */}
+        <GameButton
+          variant="danger"
+          onClick={onStartDeadTdm}
+          className="w-full h-10 sm:h-11 px-4 rounded-full font-display text-xs sm:text-sm font-black tracking-[0.12em] uppercase flex items-center justify-center gap-2 border border-red-400/65 bg-red-950/80 hover:bg-red-900/90 text-red-100 shadow-[0_6px_22px_rgba(220,38,38,0.38)]"
+        >
+          <Skull className="w-4 h-4 text-red-300 shrink-0" />
+          <span className="truncate">/DEAD · 40-KILL TDM</span>
+        </GameButton>
 
         {/* High-Visibility START Pill Button */}
         <GameButton

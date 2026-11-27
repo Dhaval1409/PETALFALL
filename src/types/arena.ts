@@ -1,6 +1,15 @@
 import type { AnimationName } from './rig';
 
-export type AppMode = 'lobby' | 'character' | 'studio' | 'royale' | 'topup' | 'arena' | 'profile' | 'about';
+export type AppMode =
+  | 'lobby'
+  | 'character'
+  | 'studio'
+  | 'royale'
+  | 'topup'
+  | 'arena'
+  | 'dead'
+  | 'profile'
+  | 'about';
 
 export type ArenaWeaponId = 'surgeGun' | 'surgeBlaster' | 'scissors';
 
@@ -180,5 +189,71 @@ export interface ArenaCommandBridge {
   toggleMetroRide: () => void;
   toggleMetroSit: () => void;
   drawMinimap: (canvas: HTMLCanvasElement) => void;
+  requestPointerLock: () => void;
+}
+
+export type DeadTdmTeam = 'blue' | 'red';
+
+export interface DeadTdmKillEntry {
+  id: number;
+  killer: string;
+  killerTeam: DeadTdmTeam;
+  victim: string;
+  victimTeam: DeadTdmTeam;
+  weapon: string;
+  isHeadshot: boolean;
+  timestamp: number;
+}
+
+export interface DeadTdmHudSnapshot {
+  blueScore: number;
+  redScore: number;
+  targetKills: number;
+  winner: DeadTdmTeam | null;
+  matchElapsedSec: number;
+  hp: number;
+  maxHp: number;
+  stamina: number;
+  kills: number;
+  deaths: number;
+  headshots: number;
+  streak: number;
+  bestStreak: number;
+  weapon: ArenaWeaponId;
+  ammo: number;
+  maxAmmo: number;
+  isReloading: boolean;
+  reloadProgress: number;
+  perspective: CameraPerspective;
+  isAiming: boolean;
+  scopeBlend: number;
+  scopeZoomIndex: 0 | 1;
+  isSliding: boolean;
+  spreadPx: number;
+  abilityCooldown: number;
+  abilityMaxCooldown: number;
+  hitMarker: 'none' | 'body' | 'head' | 'kill';
+  damageFlash: number;
+  pointerLocked: boolean;
+  isDead: boolean;
+  respawnTimer: number;
+  respawnDuration: number;
+  killerName: string | null;
+  killerWeapon: string | null;
+  killerWasHeadshot: boolean;
+  killFeed: DeadTdmKillEntry[];
+}
+
+export interface DeadTdmCommandBridge {
+  selectWeapon: (weapon: ArenaWeaponId) => void;
+  cycleWeapon: () => void;
+  togglePerspective: () => void;
+  triggerJump: () => void;
+  setFireHeld: (active: boolean) => void;
+  toggleAim: () => void;
+  triggerSlide: () => void;
+  triggerReload: () => void;
+  triggerSurgeAbility: () => void;
+  resetMatch: () => void;
   requestPointerLock: () => void;
 }

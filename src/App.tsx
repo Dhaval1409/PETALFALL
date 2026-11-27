@@ -37,6 +37,8 @@ import type {
   ArenaCommandBridge,
   ArenaHudSnapshot,
   CameraPerspective,
+  DeadTdmCommandBridge,
+  DeadTdmHudSnapshot,
 } from './types/arena';
 import { ARENA_WEAPONS } from './types/arena';
 import { DEFAULT_BETA_OUTFIT_ID, type RoyalePrize } from './types/economy';
@@ -51,6 +53,8 @@ import { Viewport3D } from './components/Viewport3D';
 import { ControlDock, type DockTab } from './components/ControlDock';
 import { BattleArenaViewport } from './components/BattleArenaViewport';
 import { ArenaHud } from './components/ArenaHud';
+import { DeadTdmViewport, DEAD_TDM_TARGET_KILLS } from './components/DeadTdmViewport';
+import { DeadTdmHud } from './components/DeadTdmHud';
 import { LobbyTopBar } from './components/LobbyTopBar';
 import { LobbyOverlay } from './components/LobbyOverlay';
 import { AboutGamePanel } from './components/AboutGamePanel';
@@ -121,6 +125,50 @@ const INITIAL_ARENA_HUD: ArenaHudSnapshot = {
   trainZ: 0,
 };
 
+const INITIAL_DEAD_TDM_HUD: DeadTdmHudSnapshot = {
+  blueScore: 0,
+  redScore: 0,
+  targetKills: DEAD_TDM_TARGET_KILLS,
+  winner: null,
+  matchElapsedSec: 0,
+  hp: 100,
+  maxHp: 100,
+  stamina: 100,
+  kills: 0,
+  deaths: 0,
+  headshots: 0,
+  streak: 0,
+  bestStreak: 0,
+  weapon: 'surgeGun',
+  ammo: ARENA_WEAPONS.surgeGun.magSize,
+  maxAmmo: ARENA_WEAPONS.surgeGun.magSize,
+  isReloading: false,
+  reloadProgress: 0,
+  perspective: 'tpp',
+  isAiming: false,
+  scopeBlend: 0,
+  scopeZoomIndex: 0,
+  isSliding: false,
+  spreadPx: 10,
+  abilityCooldown: 0,
+  abilityMaxCooldown: 5,
+  hitMarker: 'none',
+  damageFlash: 0,
+  pointerLocked: false,
+  isDead: false,
+  respawnTimer: 0,
+  respawnDuration: 3.4,
+  killerName: null,
+  killerWeapon: null,
+  killerWasHeadshot: false,
+  killFeed: [],
+};
+
+function isDeadPathname(): boolean {
+  if (typeof window === 'undefined') return false;
+  return window.location.pathname.replace(/\/+$/, '') === '/dead';
+}
+
 const CUSTOM_OUTFITS_STORAGE_KEY = 'r15-studio-custom-outfits-v1';
 const BODY_TYPE_STORAGE_KEY = 'r15-studio-body-type-v1';
 
@@ -158,8 +206,8 @@ export default function App() {
   const economy = usePlayerEconomy();
   const fullscreen = useFullscreenGame(economy.showToast);
 
-  // Default landing screen is the Battle Royale Game Lobby
-  const [appMode, setAppMode] = useState<AppMode>('lobby');
+  // Default landing screen is the Battle Royale Game Lobby (or /dead Horror 40-Kill TDM if visited directly)
+  const [appMode, setAppMode] = useState<AppMode>(() => (isDeadPathname() ? 'dead' : 'lobby'));
   const [topUpInitialTab, setTopUpInitialTab] = useState<'topup' | 'membership' | 'event' | 'orders' | 'admin'>('topup');
   const [lobbyPerspective, setLobbyPerspective] = useState<CameraPerspective>('tpp');
 
@@ -173,6 +221,7 @@ export default function App() {
   const [mailTargetGameId, setMailTargetGameId] = useState<string>('');
 
   const [arenaHud, setArenaHud] = useState<ArenaHudSnapshot>(INITIAL_ARENA_HUD);
+  const [deadHud, setDeadHud] = useState<DeadTdmHudSnapshot>(INITIAL_DEAD_TDM_HUD);
   const [arenaAudioMuted, setArenaAudioMuted] = useState(false);
   const [graphicsSettings, setGraphicsSettings] = useState<GraphicsSettings>(
     loadSavedGraphicsSettings,
@@ -182,7 +231,10 @@ export default function App() {
   const [bootTimedOut, setBootTimedOut] = useState(false);
   const [arenaMounted, setArenaMounted] = useState(false);
   const [arenaSceneReady, setArenaSceneReady] = useState(false);
+  const [deadMounted, setDeadMounted] = useState(false);
+  const [deadSceneReady, setDeadSceneReady] = useState(false);
   const arenaCommandRef = useRef<ArenaCommandBridge | null>(null);
+  const deadCommandRef = useRef<DeadTdmCommandBridge | null>(null);
   const lastArenaKillsRef = useRef(0);
 
   // Safety timeout so initial boot loading screen can never get stuck
@@ -217,12 +269,51 @@ export default function App() {
     };
   }, [appMode]);
 
+  // Paint loading screen first before mounting /dead Abandoned Broken Hospital 3D world
+  useEffect(() => {
+    if (appMode !== 'dead') {
+      setDeadMounted(false);
+      setDeadSceneReady(false);
+      return;
+    }
+    setDeadMounted(false);
+    setDeadSceneReady(false);
+    let raf1 = 0;
+    let raf2 = 0;
+    raf1 = window.requestAnimationFrame(() => {
+      raf2 = window.requestAnimationFrame(() => {
+        setDeadMounted(true);
+      });
+    });
+    const fallbackTimer = window.setTimeout(() => {
+      setDeadSceneReady(true);
+    }, 6000);
+    return () => {
+      window.cancelAnimationFrame(raf1);
+      window.cancelAnimationFrame(raf2);
+      window.clearTimeout(fallbackTimer);
+    };
+  }, [appMode]);
+
+  // Keep browser Back/Forward synced with /dead route
+  useEffect(() => {
+    const onPopState = () => {
+      setAppMode(isDeadPathname() ? 'dead' : 'lobby');
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
   const handleLobbySceneReady = useCallback(() => {
     setLobbySceneReady(true);
   }, []);
 
   const handleArenaSceneReady = useCallback(() => {
     setArenaSceneReady(true);
+  }, []);
+
+  const handleDeadSceneReady = useCallback(() => {
+    setDeadSceneReady(true);
   }, []);
 
   const handleUpdateGraphics = useCallback((next: GraphicsSettings) => {
@@ -740,6 +831,13 @@ export default function App() {
       if (next === 'studio') {
         setDockCollapsed(false);
       }
+      if (next === 'dead') {
+        if (!isDeadPathname()) {
+          window.history.pushState({}, '', '/dead');
+        }
+      } else if (isDeadPathname()) {
+        window.history.pushState({}, '', '/');
+      }
       setAppMode(next);
     },
     [economy],
@@ -749,6 +847,7 @@ export default function App() {
     const titles: Record<AppMode, string> = {
       lobby: 'PETALFALL — Free 3D Multiplayer Battle Arena Game',
       arena: 'PETALFALL Live Arena — Sakura Village & Hospital PVP',
+      dead: 'PETALFALL /DEAD — Abandoned Hospital 40-Kill Horror TDM',
       about: 'About PETALFALL — Free 3D Browser Multiplayer Battle Arena',
       character: 'PETALFALL Character Select — Boy & Girl R15 Customization',
       profile: 'PETALFALL Battle Profile — Stats & Game ID',
@@ -765,8 +864,9 @@ export default function App() {
   const isRightStageOffset =
     (appMode === 'studio' && !dockCollapsed) || appMode === 'royale' || appMode === 'character';
 
-  const needsAuthGate = economy.authReady && !economy.user;
+  const needsAuthGate = appMode !== 'dead' && economy.authReady && !economy.user;
   const needsNameSetup =
+    appMode !== 'dead' &&
     economy.authReady &&
     Boolean(economy.user) &&
     economy.userDocReady &&
@@ -841,6 +941,60 @@ export default function App() {
             />
           )}
         </>
+      ) : appMode === 'dead' ? (
+        <>
+          {deadMounted && (
+            <DeadTdmViewport
+              playerName={economy.profile.displayName || 'Phantom'}
+              bodyType={bodyType}
+              skinColor={skinColor}
+              hairStyle={hairStyle}
+              hairColor={hairColor}
+              faceExpression={faceExpression}
+              accessories={accessories}
+              shirtSrc={activeShirtSrc}
+              pantsSrc={activePantsSrc}
+              hairPhysics={hairPhysics && graphicsSettings.preset !== 'low'}
+              audioMuted={arenaAudioMuted}
+              graphics={graphicsSettings}
+              onHudUpdate={setDeadHud}
+              commandRef={deadCommandRef}
+              onReady={handleDeadSceneReady}
+            />
+          )}
+          <DeadTdmHud
+            hud={deadHud}
+            commands={deadCommandRef.current}
+            audioMuted={arenaAudioMuted}
+            onToggleAudioMuted={() => setArenaAudioMuted((m) => !m)}
+            onExitToLobby={() => handleNavigate('lobby')}
+          />
+          {!deadHud.isDead && !deadHud.winner && (
+            <MobileControls
+              onJump={() => deadCommandRef.current?.triggerJump()}
+              onToggleCamera={() => deadCommandRef.current?.togglePerspective()}
+              onSelectAnimation={() => {}}
+              onStopAnimation={() => {}}
+              activeAnimation={null}
+              cameraMode={deadHud.perspective}
+              inPvpZone={true}
+              activeWeapon={deadHud.weapon}
+              ammo={deadHud.ammo}
+              maxAmmo={deadHud.maxAmmo}
+              isAiming={deadHud.isAiming}
+              isReloading={deadHud.isReloading}
+              abilityCooldown={deadHud.abilityCooldown}
+              onFireHoldChange={(active) => deadCommandRef.current?.setFireHeld(active)}
+              onToggleAim={() => deadCommandRef.current?.toggleAim()}
+              onReload={() => deadCommandRef.current?.triggerReload()}
+              onSlide={() => deadCommandRef.current?.triggerSlide()}
+              onSurgeAbility={() => deadCommandRef.current?.triggerSurgeAbility()}
+              onSelectWeapon={(w) => deadCommandRef.current?.selectWeapon(w)}
+              chatOpen={false}
+              allowEmotes={false}
+            />
+          )}
+        </>
       ) : (
         <Viewport3D
           animation={animation}
@@ -876,7 +1030,7 @@ export default function App() {
       )}
 
       {/* Persistent Battle Royale Top Bar (Lobby, Character, Vault, Luck Royale, Top-Up, Profile) */}
-      {appMode !== 'arena' ? (
+      {appMode !== 'arena' && appMode !== 'dead' ? (
         !needsAuthGate && (
           <LobbyTopBar
           appMode={appMode}
@@ -909,7 +1063,7 @@ export default function App() {
           }}
         />
         )
-      ) : (
+      ) : appMode === 'arena' ? (
         /* Compact Translucent Roblox Glass Battle Arena Top Header */
         <header
           className="fixed top-2.5 left-2.5 right-2.5 z-20 flex items-center justify-between gap-2 pointer-events-none"
@@ -1000,7 +1154,7 @@ export default function App() {
             </GameButton>
           </div>
         </header>
-      )}
+      ) : null}
 
       {/* Global Toast Feedback Banner */}
       {economy.statusToast && (
@@ -1010,7 +1164,7 @@ export default function App() {
       )}
 
       {/* Auth Error Inline Notice */}
-      {economy.authError && appMode !== 'arena' && (
+      {economy.authError && appMode !== 'arena' && appMode !== 'dead' && (
         <div className="fixed top-28 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-[4px] bg-rose-950/95 border border-rose-400/50 text-rose-100 text-xs">
           Sign-in notice: {economy.authError}
         </div>
@@ -1060,6 +1214,18 @@ export default function App() {
             setArenaMounted(false);
             setArenaSceneReady(false);
             setAppMode('arena');
+          }}
+          onStartDeadTdm={() => {
+            const isMobileTouch =
+              typeof window !== 'undefined' &&
+              (window.matchMedia?.('(pointer: coarse)').matches ||
+                (navigator.maxTouchPoints ?? 0) > 0);
+            if (isMobileTouch && !fullscreen.isFullscreen) {
+              void fullscreen.enterFullscreen(true);
+            }
+            setDeadMounted(false);
+            setDeadSceneReady(false);
+            handleNavigate('dead');
           }}
           lobbyPerspective={lobbyPerspective}
           onChangeLobbyPerspective={setLobbyPerspective}
@@ -1144,7 +1310,7 @@ export default function App() {
         onSignIn={() => void economy.signInWithGoogle()}
       />
 
-      {appMode !== 'arena' && (
+      {appMode !== 'arena' && appMode !== 'dead' && (
         <LobbyMailModal
           open={mailModalOpen}
           initialTab={mailModalTab}
@@ -1370,33 +1536,46 @@ export default function App() {
           }}
         />
       )}
-      {/* Branded PETALFALL Splash & Loading Overlay (initial boot + arena world entry) */}
+      {/* Branded PETALFALL Splash & Loading Overlay (initial boot + arena /dead entry) */}
       <GameLoadingScreen
         visible={
-          (!bootTimedOut && (!economy.authReady || (!lobbySceneReady && appMode !== 'arena'))) ||
-          (appMode === 'arena' && !arenaSceneReady)
+          (!bootTimedOut &&
+            appMode !== 'dead' &&
+            (!economy.authReady || (!lobbySceneReady && appMode !== 'arena'))) ||
+          (appMode === 'arena' && !arenaSceneReady) ||
+          (appMode === 'dead' && !deadSceneReady)
         }
         stageLabel={
-          appMode === 'arena'
-            ? arenaMounted
-              ? 'Loading Sakura Village & Hospital…'
-              : 'Entering PETALFALL…'
-            : economy.authReady
-              ? 'Preparing 3D lobby…'
-              : 'Loading PETALFALL…'
+          appMode === 'dead'
+            ? deadMounted
+              ? 'Loading Abandoned Horror Hospital…'
+              : 'Entering /DEAD · 40-Kill TDM…'
+            : appMode === 'arena'
+              ? arenaMounted
+                ? 'Loading Sakura Village & Hospital…'
+                : 'Entering PETALFALL…'
+              : economy.authReady
+                ? 'Preparing 3D lobby…'
+                : 'Loading PETALFALL…'
         }
         progress={
-          appMode === 'arena'
-            ? arenaSceneReady
+          appMode === 'dead'
+            ? deadSceneReady
               ? 100
-              : arenaMounted
-                ? 76
-                : 34
-            : bootTimedOut || (economy.authReady && lobbySceneReady)
-              ? 100
-              : economy.authReady
-                ? 74
-                : 38
+              : deadMounted
+                ? 78
+                : 35
+            : appMode === 'arena'
+              ? arenaSceneReady
+                ? 100
+                : arenaMounted
+                  ? 76
+                  : 34
+              : bootTimedOut || (economy.authReady && lobbySceneReady)
+                ? 100
+                : economy.authReady
+                  ? 74
+                  : 38
         }
       />
     </main>
