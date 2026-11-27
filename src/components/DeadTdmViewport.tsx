@@ -230,7 +230,7 @@ export function DeadTdmViewport(props: DeadTdmViewportProps) {
     renderer.setSize(mount.clientWidth || window.innerWidth, mount.clientHeight || window.innerHeight);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.08;
+    renderer.toneMappingExposure = 1.28;
     renderer.shadowMap.enabled = shadowsEnabled;
     renderer.shadowMap.type =
       graphics.shadows === 'soft' ? THREE.PCFSoftShadowMap : THREE.BasicShadowMap;

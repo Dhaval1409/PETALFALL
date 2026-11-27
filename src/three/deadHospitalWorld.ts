@@ -12,23 +12,23 @@ import * as THREE from 'three';
  */
 export const DEAD_HOSPITAL_TEXTURES = {
   /** Cracked, peeling, blood-grimed concrete hospital walls */
-  wall: '',
+  wall: 'https://res.cloudinary.com/xbicmhte/image/upload/v1795788415/dead_hospital_wall.png',
   /** Dirty cracked hospital floor tiles with grime & blood */
-  floor: '',
+  floor: 'https://res.cloudinary.com/xbicmhte/image/upload/v1795788459/dead_hospital_floor.png',
   /** Water-stained, moldy collapsed ceiling slabs */
-  ceiling: '',
+  ceiling: 'https://res.cloudinary.com/xbicmhte/image/upload/v1795788460/dead_hospital_ceiling.png',
   /** Shattered concrete rubble piles & broken cinderblocks */
-  rubble: '',
+  rubble: 'https://res.cloudinary.com/xbicmhte/image/upload/v1795788519/dead_hospital_rubbl.png',
   /** Rusted hospital beds, gurneys, wheelchairs, rebar */
-  rustMetal: '',
+  rustMetal: 'https://res.cloudinary.com/xbicmhte/image/upload/v1795788509/dead_hospital_rust_metal.png',
   /** Floor/wall blood smear & handprint horror decals (transparent PNG works best!) */
-  bloodDecal: '',
+  bloodDecal: 'https://res.cloudinary.com/xbicmhte/image/upload/v1795788519/dead_hospital_blood_decal.png',
   /** Prominent horror wall poster / mural #1 (Main Atrium & West ICU) */
-  poster1: '',
+  poster1: 'https://res.cloudinary.com/xbicmhte/image/upload/v1795788518/dead_hospital_poster1.png',
   /** Prominent horror wall poster / mural #2 (East Surgery & South Morgue) */
-  poster2: '',
+  poster2: 'https://res.cloudinary.com/xbicmhte/image/upload/v1795788530/dead_hospital_poster2.png',
   /** Quarantine / Dead Ward 4 corridor warning signage */
-  hazardSign: '',
+  hazardSign: 'https://res.cloudinary.com/xbicmhte/image/upload/v1795788541/dead_hospital_hazard_sign.png',
 } as const;
 
 export const DEAD_ARENA_HALF_X = 43;
@@ -399,12 +399,14 @@ function loadCloudinaryOrFallback(
   }
   const loader = new THREE.TextureLoader();
   loader.setCrossOrigin('anonymous');
+  const wrapMode =
+    repeatX === 1 && repeatY === 1 ? THREE.ClampToEdgeWrapping : THREE.RepeatWrapping;
   const tex = loader.load(
     trimmed,
     (loaded) => {
       loaded.colorSpace = THREE.SRGBColorSpace;
-      loaded.wrapS = THREE.RepeatWrapping;
-      loaded.wrapT = THREE.RepeatWrapping;
+      loaded.wrapS = wrapMode;
+      loaded.wrapT = wrapMode;
       loaded.repeat.set(repeatX, repeatY);
       loaded.anisotropy = 4;
       loaded.needsUpdate = true;
@@ -416,9 +418,10 @@ function loadCloudinaryOrFallback(
     },
   );
   tex.colorSpace = THREE.SRGBColorSpace;
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.RepeatWrapping;
+  tex.wrapS = wrapMode;
+  tex.wrapT = wrapMode;
   tex.repeat.set(repeatX, repeatY);
+  tex.anisotropy = 4;
   loadedList.push(tex, fallback);
   return tex;
 }
@@ -450,15 +453,18 @@ export function buildDeadHospitalWorld(
     return m;
   };
 
-  // Eerie dark horror atmosphere + oppressive fog
-  scene.background = new THREE.Color(0x05080a);
-  scene.fog = new THREE.FogExp2(0x060a0d, 0.024);
+  // Eerie horror atmosphere + readable mist fog (spooky without hiding players/textures)
+  scene.background = new THREE.Color(0x0d151b);
+  scene.fog = new THREE.FogExp2(0x0e171e, 0.0135);
 
-  // Cold pale moonlight + sickly greenish-grey ambient shadows
-  const hemi = new THREE.HemisphereLight(0x4b626e, 0x0c1012, 0.62);
+  // Cold pale moonlight + soft eerie hospital fill so walls, posters & enemies stay clearly visible
+  const hemi = new THREE.HemisphereLight(0x88b0c6, 0x2b363c, 1.45);
   group.add(hemi);
 
-  const moonLight = new THREE.DirectionalLight(0x88adc4, 0.92);
+  const amb = new THREE.AmbientLight(0x526874, 0.58);
+  group.add(amb);
+
+  const moonLight = new THREE.DirectionalLight(0xb8dcf0, 1.55);
   moonLight.position.set(28, 56, -24);
   if (shadowsEnabled) {
     moonLight.castShadow = true;
@@ -624,21 +630,30 @@ export function buildDeadHospitalWorld(
   const poster1Mat = trackMat(
     new THREE.MeshStandardMaterial({
       map: poster1Tex,
-      roughness: 0.78,
+      emissive: new THREE.Color(0x3a3a3a),
+      emissiveMap: poster1Tex,
+      emissiveIntensity: 0.42,
+      roughness: 0.72,
       metalness: 0.05,
     }),
   );
   const poster2Mat = trackMat(
     new THREE.MeshStandardMaterial({
       map: poster2Tex,
-      roughness: 0.78,
+      emissive: new THREE.Color(0x3a3a3a),
+      emissiveMap: poster2Tex,
+      emissiveIntensity: 0.42,
+      roughness: 0.72,
       metalness: 0.05,
     }),
   );
   const hazardMat = trackMat(
     new THREE.MeshStandardMaterial({
       map: hazardTex,
-      roughness: 0.75,
+      emissive: new THREE.Color(0x454545),
+      emissiveMap: hazardTex,
+      emissiveIntensity: 0.48,
+      roughness: 0.7,
       metalness: 0.08,
     }),
   );
@@ -1035,10 +1050,10 @@ export function buildDeadHospitalWorld(
     let light: THREE.PointLight | null = null;
     if (withPointLight) {
       light = new THREE.PointLight(
-        isRedBeacon ? 0xff1e24 : 0x9cf0dc,
-        isRedBeacon ? 18 : 22,
-        isRedBeacon ? 28 : 34,
-        1.5,
+        isRedBeacon ? 0xff3b3b : 0xbef8eb,
+        isRedBeacon ? 32 : 42,
+        isRedBeacon ? 40 : 50,
+        1.15,
       );
       light.position.set(x, y - 0.5, z);
       group.add(light);
@@ -1047,7 +1062,7 @@ export function buildDeadHospitalWorld(
     flickers.push({
       tubeMat,
       light,
-      baseIntensity: isRedBeacon ? 18 : 22,
+      baseIntensity: isRedBeacon ? 32 : 42,
       seed,
       speed: isRedBeacon ? 3.2 : 11.5 + (seed % 7) * 2.1,
       isRedBeacon,
@@ -1216,15 +1231,15 @@ export function buildDeadHospitalWorld(
     for (let i = 0; i < flickers.length; i++) {
       const f = flickers[i];
       if (f.isRedBeacon) {
-        const pulse = 0.25 + 0.75 * Math.pow(0.5 + 0.5 * Math.sin(elapsed * f.speed + f.seed), 2);
-        f.tubeMat.color.setRGB(pulse, pulse * 0.08, pulse * 0.1);
+        const pulse = 0.45 + 0.55 * Math.pow(0.5 + 0.5 * Math.sin(elapsed * f.speed + f.seed), 2);
+        f.tubeMat.color.setRGB(pulse, pulse * 0.14, pulse * 0.14);
         if (f.light) f.light.intensity = f.baseIntensity * pulse;
       } else {
-        // Unstable dying fluorescent tube stutter
+        // Unstable dying fluorescent tube stutter (stays bright enough to spot enemies clearly)
         const n1 = Math.sin(elapsed * f.speed + f.seed);
         const n2 = Math.sin(elapsed * (f.speed * 2.73) + f.seed * 1.7);
-        const drop = n1 * n2 > 0.56 ? 0.08 : 0.82 + 0.18 * Math.sin(elapsed * 42 + f.seed);
-        f.tubeMat.color.setRGB(0.68 * drop, 0.96 * drop, 0.88 * drop);
+        const drop = n1 * n2 > 0.6 ? 0.42 : 0.88 + 0.12 * Math.sin(elapsed * 42 + f.seed);
+        f.tubeMat.color.setRGB(0.76 * drop, 0.98 * drop, 0.92 * drop);
         if (f.light) f.light.intensity = f.baseIntensity * drop;
       }
     }

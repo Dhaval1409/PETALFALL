@@ -48,7 +48,7 @@ export function DeadTdmHud({
         className="absolute inset-0 pointer-events-none"
         style={{
           background:
-            'radial-gradient(circle at 50% 50%, rgba(0,0,0,0) 56%, rgba(4,7,10,0.68) 100%)',
+            'radial-gradient(circle at 50% 50%, rgba(0,0,0,0) 64%, rgba(6,10,14,0.4) 100%)',
         }}
       />
 
