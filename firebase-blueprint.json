@@ -295,6 +295,10 @@
         "yaw": { "type": "number" },
         "anim": { "type": "string", "enum": ["idle", "walk", "run", "jump"] },
         "inPvpZone": { "type": "boolean" },
+        "weapon": { "type": "string", "enum": ["surgeGun", "surgeBlaster", "scissors"] },
+        "hp": { "type": "number" },
+        "isDead": { "type": "boolean" },
+        "lastShotMs": { "type": "number" },
         "isAdmin": { "type": "boolean" },
         "updatedAtMs": { "type": "number" },
         "updatedAt": { "type": "string", "format": "date-time" }
@@ -303,6 +307,27 @@
         "uid", "roomId", "displayName", "bodyType", "skinColor", "hairStyle", "hairColor",
         "faceExpression", "outfitId", "x", "y", "z", "yaw", "anim", "inPvpZone",
         "isAdmin", "updatedAtMs", "updatedAt"
+      ]
+    },
+    "PvpHitEvent": {
+      "title": "PvpHitEvent",
+      "description": "Real-time PvP damage event sent from an attacking player to a target player inside a Sakura Hospital area room.",
+      "type": "object",
+      "properties": {
+        "hitId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "roomId": { "type": "string", "minLength": 1, "maxLength": 32, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "attackerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "attackerName": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "targetUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "damage": { "type": "number" },
+        "weaponName": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "isHeadshot": { "type": "boolean" },
+        "createdAtMs": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "hitId", "roomId", "attackerUid", "attackerName", "targetUid",
+        "damage", "weaponName", "isHeadshot", "createdAtMs", "createdAt"
       ]
     }
   },
@@ -361,7 +386,11 @@
     },
     "/areaRooms/{roomId}/players/{userId}": {
       "schema": { "$ref": "#/entities/AreaRoomPlayer" },
-      "description": "Real-time multiplayer presence and 3D character pose inside a max-15-player Sakura Village area room."
+      "description": "Real-time multiplayer presence, weapon, health, and 3D character pose inside a max-15-player Sakura Village area room."
+    },
+    "/areaRooms/{roomId}/pvpHits/{hitId}": {
+      "schema": { "$ref": "#/entities/PvpHitEvent" },
+      "description": "Real-time PvP hit damage events between players fighting in Sakura Hospital PVP."
     }
   }
 }

@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  getRedirectResult,
   onAuthStateChanged,
   signInWithPopup,
+  signInWithRedirect,
   signOut,
   type User,
 } from 'firebase/auth';
@@ -166,8 +168,12 @@ export function usePlayerEconomy() {
     }
   }, [user, orders]);
 
-  // Listen for Firebase Auth state changes
+  // Listen for Firebase Auth state changes & complete any pending redirect sign-in
   useEffect(() => {
+    void getRedirectResult(auth).catch((err) => {
+      const msg = err instanceof Error ? err.message : 'Google sign-in redirect failed.';
+      setAuthError(msg);
+    });
     const unsub = onAuthStateChanged(auth, async (nextUser) => {
       setUser(nextUser);
       setAuthReady(true);
@@ -430,9 +436,36 @@ export function usePlayerEconomy() {
     try {
       await signInWithPopup(auth, googleProvider);
       showToast('Signed in successfully! Profile synced.');
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Sign-in cancelled';
-      setAuthError(msg);
+    } catch (err: unknown) {
+      const code =
+        typeof err === 'object' && err !== null && 'code' in err
+          ? String((err as { code?: unknown }).code)
+          : '';
+      const isTopLevelWindow = typeof window !== 'undefined' && window.self === window.top;
+      if (
+        (code === 'auth/popup-blocked' || code === 'auth/operation-not-supported-in-this-environment') &&
+        isTopLevelWindow
+      ) {
+        try {
+          await signInWithRedirect(auth, googleProvider);
+          return;
+        } catch (redirectErr) {
+          const msg =
+            redirectErr instanceof Error
+              ? redirectErr.message
+              : 'Popup blocked. Please allow popups in your browser and try again.';
+          setAuthError(msg);
+          return;
+        }
+      }
+      if (code === 'auth/popup-blocked') {
+        setAuthError(
+          'Browser blocked the Google login popup. Please allow popups for this site and tap Continue with Google again.',
+        );
+      } else {
+        const msg = err instanceof Error ? err.message : 'Sign-in cancelled';
+        setAuthError(msg);
+      }
     } finally {
       setAuthBusy(false);
     }

@@ -333,6 +333,7 @@ service cloud.firestore {
         data.keys().hasOnly([
           'uid', 'roomId', 'displayName', 'bodyType', 'skinColor', 'hairStyle', 'hairColor',
           'faceExpression', 'outfitId', 'x', 'y', 'z', 'yaw', 'anim', 'inPvpZone',
+          'weapon', 'hp', 'isDead', 'lastShotMs',
           'isAdmin', 'updatedAtMs', 'updatedAt'
         ]) &&
         isValidId(data.uid) && data.uid == userId && data.uid == request.auth.uid &&
@@ -350,9 +351,34 @@ service cloud.firestore {
         data.yaw is number && data.yaw >= -100 && data.yaw <= 100 &&
         data.anim in ['idle', 'walk', 'run', 'jump'] &&
         data.inPvpZone is bool &&
+        (!('weapon' in data) || data.weapon in ['surgeGun', 'surgeBlaster', 'scissors']) &&
+        (!('hp' in data) || (data.hp is number && data.hp >= 0 && data.hp <= 100)) &&
+        (!('isDead' in data) || data.isDead is bool) &&
+        (!('lastShotMs' in data) || (data.lastShotMs is number && data.lastShotMs >= 0)) &&
         data.isAdmin is bool &&
         data.updatedAtMs is number && data.updatedAtMs >= 0 &&
         data.updatedAt is timestamp && data.updatedAt == request.time;
+    }
+
+    function isValidPvpHit(data, roomId, hitId) {
+      return data.keys().hasAll([
+          'hitId', 'roomId', 'attackerUid', 'attackerName', 'targetUid',
+          'damage', 'weaponName', 'isHeadshot', 'createdAtMs', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'hitId', 'roomId', 'attackerUid', 'attackerName', 'targetUid',
+          'damage', 'weaponName', 'isHeadshot', 'createdAtMs', 'createdAt'
+        ]) &&
+        isValidId(data.hitId) && data.hitId == hitId && data.hitId.size() <= 64 &&
+        isValidId(data.roomId) && data.roomId == roomId && data.roomId.size() <= 32 &&
+        isValidId(data.attackerUid) && data.attackerUid == request.auth.uid &&
+        data.attackerName is string && data.attackerName.size() >= 1 && data.attackerName.size() <= 64 &&
+        isValidId(data.targetUid) && data.targetUid != data.attackerUid &&
+        data.damage is number && data.damage >= 1 && data.damage <= 250 &&
+        data.weaponName is string && data.weaponName.size() >= 1 && data.weaponName.size() <= 32 &&
+        data.isHeadshot is bool &&
+        data.createdAtMs is number && data.createdAtMs >= 0 &&
+        data.createdAt is timestamp && data.createdAt == request.time;
     }
 
     // --- Collection: /admins/{adminUid} ---
@@ -772,6 +798,24 @@ service cloud.firestore {
         (incoming().isAdmin == false || isAdmin());
 
       allow delete: if isSignedIn() && isValidId(roomId) && isValidId(userId) && (isOwner(userId) || isAdmin());
+    }
+
+    // --- Collection: /areaRooms/{roomId}/pvpHits/{hitId} (Real-Time PvP Combat Hits) ---
+    match /areaRooms/{roomId}/pvpHits/{hitId} {
+      allow get: if isSignedIn() && isValidId(roomId) && isValidId(hitId) &&
+        (existing().targetUid == request.auth.uid || existing().attackerUid == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && isValidId(roomId) &&
+        (resource.data.targetUid == request.auth.uid || isAdmin());
+
+      allow create: if isVerified() &&
+        isValidId(roomId) &&
+        isValidId(hitId) &&
+        isValidPvpHit(incoming(), roomId, hitId);
+
+      allow update: if false;
+
+      allow delete: if isSignedIn() && isValidId(roomId) && isValidId(hitId) &&
+        (existing().targetUid == request.auth.uid || isAdmin());
     }
   }
 }

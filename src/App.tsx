@@ -46,7 +46,7 @@ import { ProceduralBeatEngine } from './three/beatEngine';
 import { usePlayerEconomy } from './hooks/usePlayerEconomy';
 import { useSocialPipeline } from './hooks/useSocialPipeline';
 import { useFullscreenGame } from './hooks/useFullscreenGame';
-import { useAreaMultiplayer } from './hooks/useAreaMultiplayer';
+import { useAreaMultiplayer, type IncomingPvpHit } from './hooks/useAreaMultiplayer';
 import { Viewport3D } from './components/Viewport3D';
 import { ControlDock, type DockTab } from './components/ControlDock';
 import { BattleArenaViewport } from './components/BattleArenaViewport';
@@ -252,7 +252,12 @@ export default function App() {
     onToast: economy.showToast,
   });
 
-  // Live 15-player Area Multiplayer Sync (Zero AI bots — real players only)
+  // Live 15-player Area Multiplayer Sync (Zero AI bots — real players + live PvP hits)
+  const incomingPvpHitsRef = useRef<IncomingPvpHit[]>([]);
+  const handleIncomingPvpHit = useCallback((hit: IncomingPvpHit) => {
+    incomingPvpHitsRef.current.push(hit);
+  }, []);
+
   const areaMp = useAreaMultiplayer({
     enabled:
       appMode === 'arena' &&
@@ -267,6 +272,7 @@ export default function App() {
     hairColor,
     faceExpression,
     outfitId: activeOutfitId,
+    onIncomingPvpHit: handleIncomingPvpHit,
   });
 
   const handleOpenWorldChat = useCallback(() => {
@@ -720,6 +726,8 @@ export default function App() {
             graphics={graphicsSettings}
             remotePlayers={areaMp.remotePlayers}
             onSyncLocalPose={areaMp.publishLocalPose}
+            onSendPvpHit={areaMp.sendPvpHit}
+            incomingHitQueueRef={incomingPvpHitsRef}
             onHudUpdate={setArenaHud}
             commandRef={arenaCommandRef}
           />

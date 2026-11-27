@@ -31,7 +31,12 @@ import { ArenaBotManager, ArenaVfxManager } from '../three/arenaVfxAndBots';
 import { CombatAudioEngine } from '../three/combatAudio';
 import { DEFAULT_OUTFITS } from '../three/robloxClothing';
 import { computeEffectivePixelRatio, type GraphicsSettings } from '../types/graphics';
-import type { LocalArenaPose, RemoteArenaPlayer } from '../hooks/useAreaMultiplayer';
+import type {
+  IncomingPvpHit,
+  LocalArenaPose,
+  OutgoingPvpHit,
+  RemoteArenaPlayer,
+} from '../hooks/useAreaMultiplayer';
 
 export interface BattleArenaViewportProps {
   bodyType: BodyType;
@@ -47,37 +52,85 @@ export interface BattleArenaViewportProps {
   graphics: GraphicsSettings;
   remotePlayers: RemoteArenaPlayer[];
   onSyncLocalPose?: (pose: LocalArenaPose) => void;
+  onSendPvpHit?: (hit: OutgoingPvpHit) => void;
+  incomingHitQueueRef?: MutableRefObject<IncomingPvpHit[]>;
   onHudUpdate: (snapshot: ArenaHudSnapshot) => void;
   commandRef: MutableRefObject<ArenaCommandBridge | null>;
 }
 
-function createPlayerNameplateSprite(name: string, isAdmin: boolean): THREE.Sprite {
+const HOSPITAL_RESPAWN_SPOTS: Array<{ name: string; x: number; y: number; z: number; yaw: number }> = [
+  { name: 'Front Entrance Canopy', x: 0, y: 0, z: 384, yaw: Math.PI },
+  { name: 'West Courtyard', x: -22, y: 0, z: 355, yaw: Math.PI * 0.85 },
+  { name: 'East Courtyard', x: 24, y: 0, z: 358, yaw: -Math.PI * 0.85 },
+  { name: 'West Parking Lot', x: -75, y: 0, z: 368, yaw: Math.PI * 0.6 },
+  { name: 'Hospital Main Lobby', x: 0, y: 0, z: 408, yaw: Math.PI },
+  { name: 'Hospital Cafeteria', x: -68, y: 0, z: 418, yaw: Math.PI * 0.5 },
+  { name: 'Hospital ER Ward', x: 64, y: 0, z: 416, yaw: -Math.PI * 0.5 },
+  { name: 'Central Corridor', x: 0, y: 0, z: 446, yaw: 0 },
+  { name: 'West Corridor', x: -56, y: 0, z: 446, yaw: Math.PI * 0.5 },
+  { name: 'East Corridor', x: 56, y: 0, z: 446, yaw: -Math.PI * 0.5 },
+  { name: 'Central Hospital Garden', x: 0, y: 0, z: 526, yaw: 0 },
+  { name: 'East Ambulance Bay', x: 122, y: 0, z: 418, yaw: -Math.PI * 0.5 },
+  { name: 'Rear Annex Path', x: 0, y: 0, z: 578, yaw: 0 },
+  { name: 'Rooftop Helipad Wing', x: -68, y: 17, z: 456, yaw: Math.PI * 0.5 },
+];
+
+function createPlayerNameplateSprite(
+  name: string,
+  isAdmin: boolean,
+  inPvpZone: boolean,
+  hp: number,
+): THREE.Sprite {
   const canvas = document.createElement('canvas');
   canvas.width = 512;
-  canvas.height = 96;
+  canvas.height = inPvpZone ? 128 : 96;
   const ctx = canvas.getContext('2d');
   if (ctx) {
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     const label = (isAdmin ? `★ ${name}` : name).slice(0, 24);
     ctx.font = 'bold 34px system-ui, -apple-system, sans-serif';
-    const textW = Math.min(440, Math.ceil(ctx.measureText(label).width));
-    const pillW = Math.max(150, textW + 56);
-    const pillH = 62;
+    const textW = Math.min(430, Math.ceil(ctx.measureText(label).width));
+    const pillW = Math.max(inPvpZone ? 240 : 150, textW + 56);
+    const pillH = inPvpZone ? 96 : 62;
     const px = (canvas.width - pillW) / 2;
     const py = (canvas.height - pillH) / 2;
 
-    ctx.fillStyle = isAdmin ? 'rgba(30, 20, 6, 0.84)' : 'rgba(8, 12, 22, 0.78)';
-    ctx.strokeStyle = isAdmin ? 'rgba(251, 191, 36, 0.9)' : 'rgba(255, 255, 255, 0.5)';
+    ctx.fillStyle = isAdmin ? 'rgba(30, 20, 6, 0.86)' : 'rgba(8, 12, 22, 0.82)';
+    ctx.strokeStyle = inPvpZone
+      ? 'rgba(244, 63, 94, 0.85)'
+      : isAdmin
+        ? 'rgba(251, 191, 36, 0.9)'
+        : 'rgba(255, 255, 255, 0.5)';
     ctx.lineWidth = 3;
     ctx.beginPath();
-    ctx.roundRect(px, py, pillW, pillH, 31);
+    ctx.roundRect(px, py, pillW, pillH, inPvpZone ? 22 : 31);
     ctx.fill();
     ctx.stroke();
 
     ctx.fillStyle = isAdmin ? '#fde68a' : '#f8fafc';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(label, canvas.width / 2, canvas.height / 2 + 1, 440);
+    ctx.fillText(label, canvas.width / 2, inPvpZone ? py + 32 : canvas.height / 2 + 1, 430);
+
+    if (inPvpZone) {
+      const clampedHp = Math.max(0, Math.min(100, Math.round(hp)));
+      const barW = pillW - 44;
+      const barH = 16;
+      const bx = px + 22;
+      const by = py + 62;
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.92)';
+      ctx.beginPath();
+      ctx.roundRect(bx, by, barW, barH, 8);
+      ctx.fill();
+
+      const frac = clampedHp / 100;
+      if (frac > 0) {
+        ctx.fillStyle = frac > 0.5 ? '#22c55e' : frac > 0.25 ? '#f59e0b' : '#f43f5e';
+        ctx.beginPath();
+        ctx.roundRect(bx, by, Math.max(10, barW * frac), barH, 8);
+        ctx.fill();
+      }
+    }
   }
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -89,8 +142,8 @@ function createPlayerNameplateSprite(name: string, isAdmin: boolean): THREE.Spri
     depthWrite: false,
   });
   const sprite = new THREE.Sprite(mat);
-  sprite.scale.set(2.3, 0.44, 1);
-  sprite.position.set(0, 2.45, 0);
+  sprite.scale.set(2.35, inPvpZone ? 0.58 : 0.44, 1);
+  sprite.position.set(0, 2.52, 0);
   return sprite;
 }
 
@@ -116,6 +169,8 @@ const _lookPoint = new THREE.Vector3();
 const _crosshairWorldPt = new THREE.Vector3();
 const _knockDir = new THREE.Vector3();
 const _sparkPos = new THREE.Vector3();
+const _remoteMuzzle = new THREE.Vector3();
+const _remoteBeamEnd = new THREE.Vector3();
 
 const AVATAR_SCALE = 0.38;
 const SLIDE_DURATION = 1.15;
@@ -412,17 +467,31 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
 
     // Live server mode: zero AI bots spawned! Real multiplayer players render in remotePlayersGroup.
     let botMode: BotBehaviorMode = 'combat';
+    let lastShotMs = 0;
+    let lastRespawnSpotIdx = -1;
 
     interface RemotePlayerVisual {
       uid: string;
+      displayName: string;
       root: THREE.Group;
       rig: RobloxCharacterRig;
+      weapons: Record<ArenaWeaponId, ArenaWeaponModelHandle>;
       nameSprite: THREE.Sprite;
       lookSig: string;
       nameSig: string;
       targetPos: THREE.Vector3;
       targetYaw: number;
       anim: 'idle' | 'walk' | 'run' | 'jump';
+      inPvpZone: boolean;
+      weapon: ArenaWeaponId;
+      hp: number;
+      localPredictedHp: number;
+      isDead: boolean;
+      lastShotMs: number;
+      recoil: number;
+      flash: number;
+      meleeSwing: number;
+      killCreditCooldownMs: number;
       animPhase: number;
     }
 
@@ -432,10 +501,153 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
 
     const disposeRemoteVisual = (vis: RemotePlayerVisual) => {
       remotePlayersGroup.remove(vis.root);
+      vis.weapons.surgeGun.group.parent?.remove(vis.weapons.surgeGun.group);
+      vis.weapons.surgeBlaster.group.parent?.remove(vis.weapons.surgeBlaster.group);
+      vis.weapons.scissors.group.parent?.remove(vis.weapons.scissors.group);
+      vis.weapons.surgeGun.dispose();
+      vis.weapons.surgeBlaster.dispose();
+      vis.weapons.scissors.dispose();
       vis.rig.dispose();
       const mat = vis.nameSprite.material as THREE.SpriteMaterial;
       mat.map?.dispose();
       mat.dispose();
+    };
+
+    interface RemoteRayHit {
+      vis: RemotePlayerVisual;
+      distance: number;
+      hitPoint: THREE.Vector3;
+      isHeadshot: boolean;
+    }
+
+    const raycastRemotePlayers = (
+      origin: THREE.Vector3,
+      dir: THREE.Vector3,
+      maxDist: number,
+    ): RemoteRayHit | null => {
+      let best: RemoteRayHit | null = null;
+      for (const vis of remoteVisuals.values()) {
+        if (!vis.inPvpZone || vis.isDead) continue;
+        const p = vis.root.position;
+
+        // 1. Head sphere (calibrated for 0.38 Sakura avatar scale)
+        const headRadius = 0.42;
+        const hx = p.x - origin.x;
+        const hy = p.y + 1.66 - origin.y;
+        const hz = p.z - origin.z;
+        const hProj = hx * dir.x + hy * dir.y + hz * dir.z;
+        if (hProj > 0.1 && hProj < maxDist) {
+          const perpSq = hx * hx + hy * hy + hz * hz - hProj * hProj;
+          if (perpSq <= headRadius * headRadius) {
+            const hitDist = Math.max(0.1, hProj - Math.sqrt(headRadius * headRadius - perpSq));
+            if (hitDist < maxDist && (!best || hitDist < best.distance)) {
+              best = {
+                vis,
+                distance: hitDist,
+                hitPoint: origin.clone().addScaledVector(dir, hitDist),
+                isHeadshot: true,
+              };
+              continue;
+            }
+          }
+        }
+
+        // 2. Vertical torso/legs capsule
+        const segMinY = p.y + 0.2;
+        const segMaxY = p.y + 1.48;
+        const segLen = segMaxY - segMinY;
+        const w0x = origin.x - p.x;
+        const w0y = origin.y - segMinY;
+        const w0z = origin.z - p.z;
+        const b = dir.y;
+        const dDotW0 = dir.x * w0x + dir.y * w0y + dir.z * w0z;
+        const uDotW0 = w0y;
+        const denom = 1 - b * b;
+        const s =
+          denom < 1e-5
+            ? THREE.MathUtils.clamp(uDotW0, 0, segLen)
+            : THREE.MathUtils.clamp((uDotW0 - b * dDotW0) / denom, 0, segLen);
+        const t = Math.max(0, s * b - dDotW0);
+        if (t > 0.1 && t < maxDist) {
+          const rx = origin.x + dir.x * t;
+          const ry = origin.y + dir.y * t;
+          const rz = origin.z + dir.z * t;
+          const cy = segMinY + s;
+          const dx = rx - p.x;
+          const dy = ry - cy;
+          const dz = rz - p.z;
+          const distSq = dx * dx + dy * dy + dz * dz;
+          const bodyRadius = 0.56;
+          if (distSq <= bodyRadius * bodyRadius) {
+            const hitDist = Math.max(
+              0.1,
+              t - Math.sqrt(Math.max(0, bodyRadius * bodyRadius - distSq)) * 0.5,
+            );
+            if (hitDist < maxDist && (!best || hitDist < best.distance)) {
+              best = {
+                vis,
+                distance: hitDist,
+                hitPoint: origin.clone().addScaledVector(dir, hitDist),
+                isHeadshot: false,
+              };
+            }
+          }
+        }
+      }
+      return best;
+    };
+
+    const applyRemotePlayerHit = (
+      vis: RemotePlayerVisual,
+      dmg: number,
+      hitPoint: THREE.Vector3,
+      weaponLabel: string,
+      isHeadshot: boolean,
+      sparkCount = 10,
+    ): boolean => {
+      propsRef.current.onSendPvpHit?.({
+        targetUid: vis.uid,
+        damage: dmg,
+        weaponName: weaponLabel,
+        isHeadshot,
+      });
+
+      vfx.spawnSparks(hitPoint, sparkCount, isHeadshot ? 'gold' : 'cyan', isHeadshot ? 10 : 7);
+
+      const nowMs = Date.now();
+      vis.localPredictedHp = Math.max(0, vis.localPredictedHp - dmg);
+      if (vis.localPredictedHp <= 0 && nowMs > vis.killCreditCooldownMs) {
+        vis.killCreditCooldownMs = nowMs + 3200;
+        kills++;
+        streak++;
+        pushKillFeed('YOU', vis.displayName, weaponLabel, isHeadshot);
+        return true;
+      }
+      return false;
+    };
+
+    const pickRandomHospitalSpawn = () => {
+      const count = HOSPITAL_RESPAWN_SPOTS.length;
+      const candidateIndices: number[] = [];
+      for (let i = 0; i < count; i++) {
+        if (i !== lastRespawnSpotIdx) candidateIndices.push(i);
+      }
+
+      // Prefer spots safely away (>12m) from other live players in PVP so nobody gets spawn-camped
+      const safeIndices = candidateIndices.filter((idx) => {
+        const spot = HOSPITAL_RESPAWN_SPOTS[idx];
+        for (const vis of remoteVisuals.values()) {
+          if (!vis.inPvpZone || vis.isDead) continue;
+          const d = Math.hypot(vis.root.position.x - spot.x, vis.root.position.z - spot.z);
+          if (d < 12) return false;
+        }
+        return true;
+      });
+
+      const pool = safeIndices.length > 0 ? safeIndices : candidateIndices;
+      const chosenIdx = pool[Math.floor(Math.random() * pool.length)] ?? 0;
+      lastRespawnSpotIdx = chosenIdx;
+      return HOSPITAL_RESPAWN_SPOTS[chosenIdx];
     };
 
     // Input tracking
@@ -588,14 +800,16 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
 
     const respawnAtHospital = () => {
       if (isRidingMetro) exitMetroCar(true);
+      const spot = pickRandomHospitalSpawn();
       isDead = false;
       respawnTimer = 0;
-      playerPos.set(0, 0, 348);
-      playerPos.y = world.getGroundHeightAt(playerPos.x, playerPos.z, 0.5);
+      playerPos.set(spot.x, spot.y, spot.z);
+      playerPos.y = world.getGroundHeightAt(playerPos.x, playerPos.z, spot.y + 0.5);
+      world.resolveHorizontalCollision(playerPos, 0.48, 1.88);
       playerVel.set(0, 0, 0);
-      yaw = Math.PI;
+      yaw = spot.yaw;
       pitch = -0.04;
-      bodyYaw = 0;
+      bodyYaw = yaw + Math.PI;
       playerRig.root.rotation.x = 0;
       hp = maxHp;
       stamina = 100;
@@ -616,7 +830,7 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
       switchElapsed = 0;
       equipProgress = 0;
       vfx.spawnShockwave(new THREE.Vector3(playerPos.x, playerPos.y + 0.25, playerPos.z), 0x38bdf8, 2.2, 0.42);
-      showZoneToast('🏥 Respawned at Sakura Hospital PVP Courtyard!', 2.8);
+      showZoneToast(`🏥 Respawned at ${spot.name}!`, 2.8);
       hudDirty = true;
     };
 
@@ -649,10 +863,14 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
       isDead = false;
       respawnTimer = 0;
       playerRig.root.rotation.x = 0;
-      playerPos.set(spot.x, spot.y, spot.z);
-      playerPos.y = world.getGroundHeightAt(spot.x, spot.z, spot.y + 0.5);
+
+      // When pressing the PVP Zone drop button, drop at a random Hospital PVP location to avoid spawn stacking
+      const dropSpot = spotId === 'hosp_gate' ? pickRandomHospitalSpawn() : spot;
+      playerPos.set(dropSpot.x, dropSpot.y, dropSpot.z);
+      playerPos.y = world.getGroundHeightAt(dropSpot.x, dropSpot.z, dropSpot.y + 0.5);
+      world.resolveHorizontalCollision(playerPos, 0.48, 1.88);
       playerVel.set(0, 0, 0);
-      yaw = spot.yaw;
+      yaw = dropSpot.yaw;
       pitch = -0.04;
       bodyYaw = yaw + Math.PI;
       showcaseEmote = null;
@@ -672,7 +890,7 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
         equipProgress = 0;
         audio.playWeaponSwitch(activeWeapon === 'scissors');
         vfx.spawnShockwave(new THREE.Vector3(playerPos.x, playerPos.y + 0.25, playerPos.z), 0xf43f5e, 2.2, 0.4);
-        showZoneToast(`⚔️ Teleported to ${spot.name} (PVP Active — Weapons Equipped!)`, 3.2);
+        showZoneToast(`⚔️ Dropped into ${dropSpot.name} (PVP Active — Weapons Equipped!)`, 3.2);
       } else {
         disarmForSafeZone();
         showZoneToast(`${spot.icon} Teleported to ${spot.name} (Safe Zone — No PVP)`, 2.8);
@@ -785,6 +1003,21 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
         }
       }
 
+      for (const vis of remoteVisuals.values()) {
+        if (!vis.inPvpZone || vis.isDead) continue;
+        const dist = vis.root.position.distanceTo(playerPos);
+        if (dist <= 7.2) {
+          const hitPt = new THREE.Vector3(
+            vis.root.position.x,
+            vis.root.position.y + 1.15,
+            vis.root.position.z,
+          );
+          const killed = applyRemotePlayerHit(vis, 58, hitPt, 'Surge Nova', false, 12);
+          hitAny = true;
+          if (killed) killedAny = true;
+        }
+      }
+
       if (hitAny) {
         hitMarker = killedAny ? 'kill' : 'body';
         hitMarkerTimer = killedAny ? 0.3 : 0.18;
@@ -804,6 +1037,7 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
       meleeHitApplied = false;
       fireCooldown = heavy ? 0.54 : spec.fireInterval;
       meleeComboIndex = (meleeComboIndex + 1) % 3;
+      lastShotMs = Date.now();
 
       _camForward.set(-Math.sin(yaw), 0, -Math.cos(yaw)).normalize();
       if (!isSliding) {
@@ -883,6 +1117,47 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
         }
       }
 
+      // Check live multiplayer opponents inside melee reach & cone
+      const remoteHitSet = new Set<string>();
+      const directRemote = raycastRemotePlayers(_rayOrigin, _rayDir, reach + 2.4);
+      const applyRemoteScissors = (vis: RemotePlayerVisual) => {
+        if (!vis.inPvpZone || vis.isDead || remoteHitSet.has(vis.uid)) return;
+        remoteHitSet.add(vis.uid);
+        _sparkPos.set(vis.root.position.x, vis.root.position.y + 1.15, vis.root.position.z);
+        vfx.spawnShockwave(_sparkPos, 0x22d3ee, isHeavyMelee ? 2.1 : 1.5, 0.28);
+        const killed = applyRemotePlayerHit(
+          vis,
+          dmg,
+          _sparkPos.clone(),
+          isHeavyMelee ? 'Scissors X-Snip' : 'Scissors',
+          false,
+          isHeavyMelee ? 14 : 10,
+        );
+        if (killed) {
+          hitBest = 'kill';
+        } else if (hitBest !== 'kill') {
+          hitBest = isHeavyMelee ? 'head' : 'body';
+        }
+      };
+
+      if (directRemote && directRemote.vis.root.position.distanceTo(playerPos) <= reach + 0.85) {
+        applyRemoteScissors(directRemote.vis);
+      }
+      for (const vis of remoteVisuals.values()) {
+        if (!vis.inPvpZone || vis.isDead || remoteHitSet.has(vis.uid)) continue;
+        const dx = vis.root.position.x - playerPos.x;
+        const dy = Math.abs(vis.root.position.y - playerPos.y);
+        const dz = vis.root.position.z - playerPos.z;
+        const dist = Math.hypot(dx, dz);
+        if (dist > reach + 0.35 || dy > 2.2) continue;
+        _knockDir.set(dx, 0, dz);
+        if (_knockDir.lengthSq() > 0.001) _knockDir.normalize();
+        const dot = _knockDir.dot(_camForward);
+        if (dot > 0.1 || dist < 1.8) {
+          applyRemoteScissors(vis);
+        }
+      }
+
       if (hitBest !== 'none') {
         hitMarker = hitBest;
         hitMarkerTimer = hitBest === 'kill' ? 0.32 : 0.16;
@@ -907,6 +1182,7 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
       recoil = 1.0;
       muzzleFlash = 1.0;
       combatReadyTimer = 0.55;
+      lastShotMs = Date.now();
 
       const isSniper = activeWeapon === 'surgeBlaster';
       const aimFactor = 1 - aimBlend * 0.52;
@@ -944,9 +1220,17 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
 
       const worldDist = world.raycastWorldDistance(_rayOrigin, _shotDir, spec.range);
       const botHit = botManager.raycastBots(_rayOrigin, _shotDir, worldDist);
+      const remoteHit = raycastRemotePlayers(
+        _rayOrigin,
+        _shotDir,
+        botHit ? Math.min(worldDist, botHit.distance) : worldDist,
+      );
 
       let finalDist = worldDist;
-      if (botHit) {
+      if (remoteHit) {
+        finalDist = remoteHit.distance;
+        _aimTarget.copy(remoteHit.hitPoint);
+      } else if (botHit) {
         finalDist = botHit.distance;
         _aimTarget.copy(botHit.hitPoint);
       } else {
@@ -973,7 +1257,26 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
         vfx.spawnBeam(_muzzlePos, _aimTarget, 0x38bdf8, 0.026, 0.11);
       }
 
-      if (botHit) {
+      if (remoteHit) {
+        const dmg = Math.round(spec.damage * (remoteHit.isHeadshot ? spec.headMultiplier : 1));
+        const killed = applyRemotePlayerHit(
+          remoteHit.vis,
+          dmg,
+          remoteHit.hitPoint,
+          spec.shortName,
+          remoteHit.isHeadshot,
+          isSniper ? 16 : 9,
+        );
+        if (killed) {
+          hitMarker = 'kill';
+          hitMarkerTimer = 0.34;
+          audio.playHitMarker('kill');
+        } else {
+          hitMarker = remoteHit.isHeadshot ? 'head' : 'body';
+          hitMarkerTimer = 0.17;
+          audio.playHitMarker(remoteHit.isHeadshot ? 'head' : 'body');
+        }
+      } else if (botHit) {
         const dmg = Math.round(spec.damage * (botHit.isHeadshot ? spec.headMultiplier : 1));
         _knockDir.copy(_shotDir);
         _knockDir.y = 0;
@@ -2106,6 +2409,36 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
         }
       });
 
+      // 8A. Process incoming real-time PvP hits from other players in Hospital PVP
+      const incomingQueue = propsRef.current.incomingHitQueueRef?.current;
+      if (incomingQueue && incomingQueue.length > 0) {
+        while (incomingQueue.length > 0) {
+          const hit = incomingQueue.shift();
+          if (!hit || !inPvpZone || isDead) continue;
+          hp = Math.max(0, hp - hit.damage);
+          timeSinceDamaged = 0;
+          damageFlash = Math.min(1, damageFlash + (hit.isHeadshot ? 0.9 : 0.65));
+          hudDirty = true;
+          if (hp <= 0) {
+            deaths++;
+            streak = 0;
+            isDead = true;
+            respawnTimer = RESPAWN_DELAY;
+            isAimToggled = false;
+            isRightMouseHeld = false;
+            isLeftMouseHeld = false;
+            isReloading = false;
+            isSliding = false;
+            if (document.pointerLockElement === renderer.domElement) {
+              document.exitPointerLock?.();
+            }
+            pushKillFeed(hit.attackerName, 'YOU', hit.weaponName, hit.isHeadshot);
+            showZoneToast(`💀 Eliminated by ${hit.attackerName} — Respawning...`, RESPAWN_DELAY);
+            break;
+          }
+        }
+      }
+
       // 8B. Sync & smoothly animate real-time remote players (up to 15 players per area)
       const latestRemotes = propsRef.current.remotePlayers;
       const activeRemoteIds = new Set<string>();
@@ -2115,7 +2448,8 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
         const rp = latestRemotes[i];
         activeRemoteIds.add(rp.uid);
         const lookSig = `${rp.bodyType}|${rp.skinColor}|${rp.hairStyle}|${rp.hairColor}|${rp.faceExpression}|${rp.outfitId}`;
-        const nameSig = `${rp.displayName}|${rp.isAdmin ? '1' : '0'}`;
+        const hpBucket = Math.ceil(rp.hp / 5) * 5;
+        const nameSig = `${rp.displayName}|${rp.isAdmin ? '1' : '0'}|${rp.inPvpZone ? '1' : '0'}|${hpBucket}`;
         let vis = remoteVisuals.get(rp.uid);
 
         if (!vis) {
@@ -2146,27 +2480,104 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
             maxAniso,
           );
 
-          const nameSprite = createPlayerNameplateSprite(rp.displayName, rp.isAdmin);
+          // Mount all 3 TPP Arena Weapons onto remote player's right hand (shown when inside Hospital PVP)
+          const remoteWeapons: Record<ArenaWeaponId, ArenaWeaponModelHandle> = {
+            surgeGun: createArenaWeaponModel('surgeGun'),
+            surgeBlaster: createArenaWeaponModel('surgeBlaster'),
+            scissors: createArenaWeaponModel('scissors'),
+          };
+          remoteWeapons.surgeGun.group.visible = false;
+          remoteWeapons.surgeBlaster.group.visible = false;
+          remoteWeapons.scissors.group.visible = false;
+          rig
+            .getHandMount('right')
+            .add(
+              remoteWeapons.surgeGun.group,
+              remoteWeapons.surgeBlaster.group,
+              remoteWeapons.scissors.group,
+            );
+
+          const nameSprite = createPlayerNameplateSprite(
+            rp.displayName,
+            rp.isAdmin,
+            rp.inPvpZone,
+            rp.hp,
+          );
           root.add(nameSprite);
           remotePlayersGroup.add(root);
 
           vis = {
             uid: rp.uid,
+            displayName: rp.displayName,
             root,
             rig,
+            weapons: remoteWeapons,
             nameSprite,
             lookSig,
             nameSig,
             targetPos: new THREE.Vector3(rp.x, rp.y, rp.z),
             targetYaw: rp.yaw,
             anim: rp.anim,
+            inPvpZone: rp.inPvpZone,
+            weapon: rp.weapon,
+            hp: rp.hp,
+            localPredictedHp: rp.hp,
+            isDead: rp.isDead,
+            lastShotMs: rp.lastShotMs,
+            recoil: 0,
+            flash: 0,
+            meleeSwing: 0,
+            killCreditCooldownMs: 0,
             animPhase: Math.random() * 6,
           };
           remoteVisuals.set(rp.uid, vis);
         } else {
+          const wasDead = vis.isDead;
+          vis.displayName = rp.displayName;
           vis.targetPos.set(rp.x, rp.y, rp.z);
           vis.targetYaw = rp.yaw;
           vis.anim = rp.anim;
+          vis.inPvpZone = rp.inPvpZone;
+          vis.weapon = rp.weapon;
+          vis.hp = rp.hp;
+          vis.isDead = rp.isDead;
+
+          // Sync predicted HP cleanly on respawn or when server HP catches up
+          if (wasDead && !rp.isDead) {
+            vis.localPredictedHp = 100;
+          } else if (rp.hp < vis.localPredictedHp || rp.hp === 100) {
+            vis.localPredictedHp = rp.hp;
+          }
+
+          // Trigger visible muzzle flash, recoil & cyan laser tracer when remote player fires in PVP
+          if (rp.lastShotMs > vis.lastShotMs) {
+            vis.lastShotMs = rp.lastShotMs;
+            if (rp.inPvpZone && !rp.isDead) {
+              vis.recoil = 1.0;
+              vis.flash = 1.0;
+              if (rp.weapon === 'scissors') {
+                vis.meleeSwing = 1.0;
+              } else {
+                const isSniper = rp.weapon === 'surgeBlaster';
+                vis.weapons[rp.weapon].muzzleAnchor.getWorldPosition(_remoteMuzzle);
+                const fx = -Math.sin(vis.root.rotation.y);
+                const fz = -Math.cos(vis.root.rotation.y);
+                _remoteBeamEnd.set(
+                  _remoteMuzzle.x + fx * (isSniper ? 42 : 26),
+                  _remoteMuzzle.y,
+                  _remoteMuzzle.z + fz * (isSniper ? 42 : 26),
+                );
+                vfx.spawnBeam(
+                  _remoteMuzzle,
+                  _remoteBeamEnd,
+                  0x38bdf8,
+                  isSniper ? 0.055 : 0.024,
+                  isSniper ? 0.24 : 0.1,
+                );
+              }
+            }
+          }
+
           if (vis.lookSig !== lookSig) {
             vis.lookSig = lookSig;
             const outfitRec =
@@ -2192,7 +2603,12 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
             const oldMat = vis.nameSprite.material as THREE.SpriteMaterial;
             oldMat.map?.dispose();
             oldMat.dispose();
-            vis.nameSprite = createPlayerNameplateSprite(rp.displayName, rp.isAdmin);
+            vis.nameSprite = createPlayerNameplateSprite(
+              rp.displayName,
+              rp.isAdmin,
+              rp.inPvpZone,
+              rp.hp,
+            );
             vis.root.add(vis.nameSprite);
           }
         }
@@ -2208,9 +2624,70 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
         while (yawDiff < -Math.PI) yawDiff += Math.PI * 2;
         vis.root.rotation.y += yawDiff * lerpAlpha;
 
+        vis.recoil = Math.max(0, vis.recoil - dt * 6.5);
+        vis.flash = Math.max(0, vis.flash - dt * 14);
+        vis.meleeSwing = Math.max(0, vis.meleeSwing - dt * 3.1);
         vis.animPhase += dt;
-        const remoteFrame = evaluateAnimationFrame(vis.anim, vis.animPhase, _zeroPose);
-        vis.rig.applyPose(remoteFrame.pose, remoteFrame.rootOffsetY, dt, false, false);
+
+        // Show remote player's equipped weapon ONLY inside Hospital PVP while alive
+        const showWeapon = vis.inPvpZone && !vis.isDead;
+        vis.weapons.surgeGun.group.visible = showWeapon && vis.weapon === 'surgeGun';
+        vis.weapons.surgeBlaster.group.visible = showWeapon && vis.weapon === 'surgeBlaster';
+        vis.weapons.scissors.group.visible = showWeapon && vis.weapon === 'scissors';
+
+        if (vis.isDead) {
+          vis.rig.root.rotation.x = THREE.MathUtils.lerp(vis.rig.root.rotation.x, -Math.PI * 0.48, lerpAlpha);
+          const deadFrame = evaluateAnimationFrame('idle', vis.animPhase, _zeroPose);
+          vis.rig.applyPose(deadFrame.pose, deadFrame.rootOffsetY, dt, false, false);
+        } else if (vis.inPvpZone) {
+          vis.rig.root.rotation.x = THREE.MathUtils.lerp(vis.rig.root.rotation.x, 0, lerpAlpha);
+          const moveNorm = vis.anim === 'run' ? 1 : vis.anim === 'walk' ? 0.55 : 0;
+          const composed = composeCombatPose({
+            time: vis.animPhase,
+            weapon: vis.weapon,
+            moveSpeedNorm: moveNorm,
+            strafeNorm: 0,
+            forwardNorm: moveNorm,
+            isAirborne: vis.anim === 'jump',
+            velY: vis.anim === 'jump' ? 3 : 0,
+            isSliding: false,
+            slideBlend: 0,
+            aimPitchDeg: 0,
+            isAiming: vis.recoil > 0.05,
+            combatReady: 1,
+            recoil: vis.recoil,
+            isReloading: false,
+            reloadProgress: 0,
+            isSwitching: false,
+            switchProgress: 1,
+            meleeSwingProgress: vis.meleeSwing > 0 ? 1 - vis.meleeSwing : 0,
+            meleeComboIndex: 0,
+            isHeavyMelee: false,
+            abilityBurst: 0,
+          });
+          vis.rig.applyPose(composed.pose, composed.rootOffsetY, dt, false, false, {
+            pitchX: composed.rootPitchX,
+            yawY: composed.rootYawY,
+          });
+          vis.weapons[vis.weapon].updateLive({
+            time: vis.animPhase,
+            recoil: vis.recoil,
+            flash: vis.flash,
+            reloadProgress: 0,
+            isReloading: false,
+            meleeSwingProgress: vis.meleeSwing > 0 ? 1 - vis.meleeSwing : 0,
+            meleeComboIndex: 0,
+            isHeavyMelee: false,
+          });
+          const fg = vis.weapons[vis.weapon].foregripAnchor;
+          if (fg) {
+            vis.rig.solveLeftArmTwoHandGrip(fg, 1);
+          }
+        } else {
+          vis.rig.root.rotation.x = THREE.MathUtils.lerp(vis.rig.root.rotation.x, 0, lerpAlpha);
+          const remoteFrame = evaluateAnimationFrame(vis.anim, vis.animPhase, _zeroPose);
+          vis.rig.applyPose(remoteFrame.pose, remoteFrame.rootOffsetY, dt, false, false);
+        }
       }
 
       for (const [uidKey, vis] of remoteVisuals.entries()) {
@@ -2220,7 +2697,7 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
         }
       }
 
-      // Publish local player's pose to area room (throttled inside useAreaMultiplayer)
+      // Publish local player's pose, weapon, HP, death state & lastShotMs to area room
       const localAnimState: LocalArenaPose['anim'] = isAirborne
         ? 'jump'
         : moveSpeedNorm > 0.62
@@ -2235,6 +2712,10 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
         yaw,
         anim: localAnimState,
         inPvpZone,
+        weapon: activeWeapon,
+        hp: Math.round(hp),
+        isDead,
+        lastShotMs,
       });
 
       if (killFeed.length > 0 && now - killFeed[killFeed.length - 1].timestamp > 4500) {

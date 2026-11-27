@@ -13,12 +13,13 @@ import {
   where,
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../firebase';
+import type { ArenaWeaponId } from '../types/arena';
 import type { BodyType, FaceExpression, HairStyle } from '../types/rig';
 
 export const MAX_AREA_PLAYERS = 15;
 const STALE_PLAYER_MS = 45_000;
 const HEARTBEAT_INTERVAL_MS = 12_000;
-const MIN_SYNC_INTERVAL_MS = 160;
+const MIN_SYNC_INTERVAL_MS = 140;
 const AREA_ROOM_IDS = [
   'area_1',
   'area_2',
@@ -48,6 +49,10 @@ export interface RemoteArenaPlayer {
   yaw: number;
   anim: RemoteAnimState;
   inPvpZone: boolean;
+  weapon: ArenaWeaponId;
+  hp: number;
+  isDead: boolean;
+  lastShotMs: number;
   isAdmin: boolean;
   updatedAtMs: number;
 }
@@ -59,6 +64,28 @@ export interface LocalArenaPose {
   yaw: number;
   anim: RemoteAnimState;
   inPvpZone: boolean;
+  weapon: ArenaWeaponId;
+  hp: number;
+  isDead: boolean;
+  lastShotMs: number;
+}
+
+export interface IncomingPvpHit {
+  hitId: string;
+  attackerUid: string;
+  attackerName: string;
+  targetUid: string;
+  damage: number;
+  weaponName: string;
+  isHeadshot: boolean;
+  createdAtMs: number;
+}
+
+export interface OutgoingPvpHit {
+  targetUid: string;
+  damage: number;
+  weaponName: string;
+  isHeadshot: boolean;
 }
 
 interface UseAreaMultiplayerArgs {
@@ -72,6 +99,7 @@ interface UseAreaMultiplayerArgs {
   hairColor: string;
   faceExpression: FaceExpression;
   outfitId: string;
+  onIncomingPvpHit?: (hit: IncomingPvpHit) => void;
 }
 
 export interface AreaMultiplayerState {
@@ -81,6 +109,7 @@ export interface AreaMultiplayerState {
   playerCount: number;
   maxPlayers: number;
   publishLocalPose: (pose: LocalArenaPose) => void;
+  sendPvpHit: (hit: OutgoingPvpHit) => void;
 }
 
 function clampNum(v: number, min: number, max: number): number {
@@ -91,6 +120,11 @@ function clampNum(v: number, min: number, max: number): number {
 function formatRoomLabel(roomId: string): string {
   const num = roomId.replace(/[^0-9]/g, '');
   return num ? `Area ${num}` : 'Area 1';
+}
+
+function sanitizeWeaponId(raw: unknown): ArenaWeaponId {
+  if (raw === 'surgeBlaster' || raw === 'scissors') return raw;
+  return 'surgeGun';
 }
 
 export function useAreaMultiplayer({
@@ -104,6 +138,7 @@ export function useAreaMultiplayer({
   hairColor,
   faceExpression,
   outfitId,
+  onIncomingPvpHit,
 }: UseAreaMultiplayerArgs): AreaMultiplayerState {
   const [roomId, setRoomId] = useState<string>('area_1');
   const [remotePlayers, setRemotePlayers] = useState<RemoteArenaPlayer[]>([]);
@@ -111,6 +146,10 @@ export function useAreaMultiplayer({
 
   const activeRoomRef = useRef<string | null>(null);
   const lastWriteTimeRef = useRef<number>(0);
+  const processedHitIdsRef = useRef<Set<string>>(new Set());
+  const onIncomingHitRef = useRef(onIncomingPvpHit);
+  onIncomingHitRef.current = onIncomingPvpHit;
+
   const lastPoseRef = useRef<LocalArenaPose>({
     x: 6,
     y: 0,
@@ -118,6 +157,10 @@ export function useAreaMultiplayer({
     yaw: Math.PI,
     anim: 'idle',
     inPvpZone: false,
+    weapon: 'surgeGun',
+    hp: 100,
+    isDead: false,
+    lastShotMs: 0,
   });
 
   const appearanceRef = useRef({
@@ -162,6 +205,10 @@ export function useAreaMultiplayer({
           yaw: Math.round(clampNum(pose.yaw, -100, 100) * 1000) / 1000,
           anim: pose.anim,
           inPvpZone: Boolean(pose.inPvpZone),
+          weapon: sanitizeWeaponId(pose.weapon),
+          hp: Math.round(clampNum(pose.hp, 0, 100)),
+          isDead: Boolean(pose.isDead),
+          lastShotMs: Math.max(0, Math.round(Number.isFinite(pose.lastShotMs) ? pose.lastShotMs : 0)),
           isAdmin: Boolean(look.isAdmin),
           updatedAtMs: Date.now(),
           updatedAt: serverTimestamp(),
@@ -182,8 +229,11 @@ export function useAreaMultiplayer({
     }
 
     const uid = user.uid;
+    const joinedAtMs = Date.now();
+    processedHitIdsRef.current.clear();
     let cancelled = false;
     let unsubPlayers: (() => void) | null = null;
+    let unsubHits: (() => void) | null = null;
     let heartbeatTimer: number | null = null;
     let joinedRoomId: string | null = null;
 
@@ -243,6 +293,7 @@ export function useAreaMultiplayer({
         return;
       }
 
+      // 1. Subscribe to live players inside this area room (max 15)
       const roomQuery = query(
         collection(db, 'areaRooms', chosenRoom, 'players'),
         where('roomId', '==', chosenRoom),
@@ -284,6 +335,10 @@ export function useAreaMultiplayer({
               yaw: Number(data.yaw || 0),
               anim,
               inPvpZone: Boolean(data.inPvpZone),
+              weapon: sanitizeWeaponId(data.weapon),
+              hp: typeof data.hp === 'number' ? clampNum(data.hp, 0, 100) : 100,
+              isDead: Boolean(data.isDead),
+              lastShotMs: typeof data.lastShotMs === 'number' ? data.lastShotMs : 0,
               isAdmin: Boolean(data.isAdmin),
               updatedAtMs,
             });
@@ -294,6 +349,52 @@ export function useAreaMultiplayer({
         },
         (err) => {
           handleFirestoreError(err, OperationType.LIST, `areaRooms/${chosenRoom}/players`);
+        },
+      );
+
+      // 2. Subscribe to real-time incoming PvP hits targeting this player
+      const hitsQuery = query(
+        collection(db, 'areaRooms', chosenRoom, 'pvpHits'),
+        where('targetUid', '==', uid),
+        limit(30),
+      );
+
+      unsubHits = onSnapshot(
+        hitsQuery,
+        (snap) => {
+          for (const change of snap.docChanges()) {
+            if (change.type !== 'added') continue;
+            const d = change.doc;
+            if (processedHitIdsRef.current.has(d.id)) continue;
+            processedHitIdsRef.current.add(d.id);
+            if (processedHitIdsRef.current.size > 200) {
+              const first = processedHitIdsRef.current.values().next().value;
+              if (first) processedHitIdsRef.current.delete(first);
+            }
+
+            const data = d.data();
+            const createdAtMs = typeof data.createdAtMs === 'number' ? data.createdAtMs : Date.now();
+            // Always clean up consumed hit doc so collection stays fast
+            void deleteDoc(d.ref).catch(() => {});
+
+            if (createdAtMs < joinedAtMs - 2500) continue;
+            if (String(data.attackerUid || '') === uid) continue;
+
+            const hit: IncomingPvpHit = {
+              hitId: String(data.hitId || d.id),
+              attackerUid: String(data.attackerUid || ''),
+              attackerName: String(data.attackerName || 'Player'),
+              targetUid: uid,
+              damage: Math.round(clampNum(Number(data.damage || 0), 1, 250)),
+              weaponName: String(data.weaponName || 'Surge Gun').slice(0, 32),
+              isHeadshot: Boolean(data.isHeadshot),
+              createdAtMs,
+            };
+            onIncomingHitRef.current?.(hit);
+          }
+        },
+        (err) => {
+          handleFirestoreError(err, OperationType.LIST, `areaRooms/${chosenRoom}/pvpHits`);
         },
       );
 
@@ -315,6 +416,7 @@ export function useAreaMultiplayer({
       window.removeEventListener('beforeunload', onPageHide);
       if (heartbeatTimer !== null) window.clearInterval(heartbeatTimer);
       unsubPlayers?.();
+      unsubHits?.();
       cleanupPresence();
     };
   }, [enabled, user, writePresenceDoc]);
@@ -322,25 +424,64 @@ export function useAreaMultiplayer({
   const publishLocalPose = useCallback(
     (pose: LocalArenaPose) => {
       const prev = lastPoseRef.current;
+      const combatStateChanged =
+        pose.weapon !== prev.weapon ||
+        pose.isDead !== prev.isDead ||
+        pose.inPvpZone !== prev.inPvpZone ||
+        pose.lastShotMs !== prev.lastShotMs ||
+        Math.abs(pose.hp - prev.hp) >= 5 ||
+        (pose.hp <= 0 && prev.hp > 0);
+
       const moved =
         Math.hypot(pose.x - prev.x, pose.z - prev.z) > 0.12 ||
         Math.abs(pose.y - prev.y) > 0.12 ||
         Math.abs(pose.yaw - prev.yaw) > 0.08 ||
-        pose.anim !== prev.anim ||
-        pose.inPvpZone !== prev.inPvpZone;
+        pose.anim !== prev.anim;
 
       lastPoseRef.current = pose;
 
       const targetRoom = activeRoomRef.current;
-      if (!targetRoom || !user || !moved) return;
+      if (!targetRoom || !user || (!moved && !combatStateChanged)) return;
 
       const now = Date.now();
-      if (now - lastWriteTimeRef.current < MIN_SYNC_INTERVAL_MS) return;
+      const minGap = combatStateChanged ? 45 : MIN_SYNC_INTERVAL_MS;
+      if (now - lastWriteTimeRef.current < minGap) return;
       lastWriteTimeRef.current = now;
 
       void writePresenceDoc(targetRoom, user.uid, pose);
     },
     [user, writePresenceDoc],
+  );
+
+  const sendPvpHit = useCallback(
+    (hit: OutgoingPvpHit) => {
+      const targetRoom = activeRoomRef.current;
+      if (!targetRoom || !user || !user.emailVerified) return;
+      if (!hit.targetUid || hit.targetUid === user.uid) return;
+
+      const hitId = `hit_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`.replace(
+        /[^a-zA-Z0-9_-]/g,
+        '',
+      );
+      const docPath = `areaRooms/${targetRoom}/pvpHits/${hitId}`;
+      const attackerName = (appearanceRef.current.displayName || 'Player').slice(0, 64);
+
+      void setDoc(doc(db, 'areaRooms', targetRoom, 'pvpHits', hitId), {
+        hitId,
+        roomId: targetRoom,
+        attackerUid: user.uid,
+        attackerName,
+        targetUid: hit.targetUid,
+        damage: Math.round(clampNum(hit.damage, 1, 250)),
+        weaponName: (hit.weaponName || 'Surge Gun').slice(0, 32),
+        isHeadshot: Boolean(hit.isHeadshot),
+        createdAtMs: Date.now(),
+        createdAt: serverTimestamp(),
+      }).catch((err) => {
+        handleFirestoreError(err, OperationType.CREATE, docPath);
+      });
+    },
+    [user],
   );
 
   return {
@@ -350,5 +491,6 @@ export function useAreaMultiplayer({
     playerCount,
     maxPlayers: MAX_AREA_PLAYERS,
     publishLocalPose,
+    sendPvpHit,
   };
 }
