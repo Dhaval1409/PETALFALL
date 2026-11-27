@@ -12,7 +12,7 @@ import {
   setDoc,
   where,
 } from 'firebase/firestore';
-import { db, handleFirestoreError, OperationType } from '../firebase';
+import { db, handleFirestoreError, isFirestoreOfflineError, OperationType } from '../firebase';
 import type { ArenaWeaponId } from '../types/arena';
 import type { AnimationName, BodyType, FaceExpression, HairStyle } from '../types/rig';
 
@@ -220,6 +220,7 @@ export function useAreaMultiplayer({
           updatedAt: serverTimestamp(),
         });
       } catch (err) {
+        if (isFirestoreOfflineError(err)) return;
         handleFirestoreError(err, OperationType.WRITE, docPath);
       }
     },
@@ -560,6 +561,7 @@ export function useAreaMultiplayer({
         createdAtMs: Date.now(),
         createdAt: serverTimestamp(),
       }).catch((err) => {
+        if (isFirestoreOfflineError(err)) return;
         handleFirestoreError(err, OperationType.CREATE, docPath);
       });
     },

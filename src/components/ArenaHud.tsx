@@ -223,8 +223,8 @@ export function ArenaHud({
           <span className="text-white/85 truncate max-w-[130px] hidden lg:inline">{roomLabel}</span>
         </div>
 
-        {/* Compact Mobile HP / Kills Strip (Visible on mobile/tablet where desktop bottom dock is hidden) */}
-        {hud.inPvpZone && (
+        {/* Compact Mobile HP / Kills Strip (Hidden during Killer POV spectate) */}
+        {hud.inPvpZone && !hud.isDead && (
           <div className="lg:hidden flex items-center gap-2.5 px-3 py-1 rounded-full bg-black/40 border border-white/40 backdrop-blur-[3px] text-[11px] text-white">
             <div className="flex items-center gap-1.5">
               <span className="font-mono font-bold text-[10px] text-white/80">HP</span>
@@ -245,8 +245,8 @@ export function ArenaHud({
           </div>
         )}
 
-        {/* Zone Transition Toast */}
-        {hud.zoneToast && (
+        {/* Zone Transition Toast (hidden while Killer POV bar is active) */}
+        {hud.zoneToast && !hud.isDead && (
           <div className="px-3.5 py-1 rounded-full bg-black/55 backdrop-blur-[3px] border border-white/35 text-[11px] font-medium text-white shadow-lg text-center max-w-[85vw]">
             {hud.zoneToast}
           </div>
@@ -437,43 +437,111 @@ export function ArenaHud({
         </div>
       )}
 
-      {/* 6. Death & Instant Hospital Respawn Overlay */}
+      {/* 6. CoD-Style Killer POV Spectate Broadcast HUD (Center 100% Clear — Watch Killer Gameplay Until Respawn) */}
       {hud.isDead && (
-        <div className="fixed inset-0 z-30 flex items-center justify-center bg-slate-950/65 backdrop-blur-sm pointer-events-auto">
-          <div className="w-[min(420px,92vw)] rounded-2xl bg-[#0e1322]/96 border border-rose-500/50 p-6 text-center shadow-[0_24px_64px_rgba(0,0,0,0.75)]">
-            <div className="mx-auto mb-3 w-12 h-12 rounded-full bg-rose-500/20 border border-rose-400/50 flex items-center justify-center">
-              <Skull className="w-6 h-6 text-rose-400" />
-            </div>
-            <h2 className="font-display text-xl font-bold tracking-wide uppercase text-white">
-              Eliminated in Hospital PVP
-            </h2>
-            <p className="mt-1.5 text-xs text-slate-300">
-              Auto-respawning at Sakura Hospital Courtyard in{' '}
-              <span className="font-mono-num font-bold text-rose-300">
-                {hud.respawnTimer.toFixed(1)}s
-              </span>
-            </p>
+        <>
+          {/* Subtle crimson killcam edge frame (no center blur or obstruction) */}
+          <div
+            className="fixed inset-0 z-20 pointer-events-none"
+            style={{
+              background:
+                'radial-gradient(circle at center, rgba(15,23,42,0) 56%, rgba(190,18,60,0.28) 100%)',
+            }}
+          />
 
-            <div className="mt-5 flex flex-col sm:flex-row gap-2.5 justify-center">
-              <button
-                type="button"
-                onClick={() => commands?.respawnNow()}
-                className="flex-1 flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-lg bg-rose-500 hover:bg-rose-400 text-white text-xs font-bold uppercase tracking-wider cursor-pointer transition-colors"
-              >
-                <Swords className="w-4 h-4" />
-                <span>Respawn at Hospital</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => commands?.resetPlayer()}
-                className="flex-1 flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-lg bg-white/[0.08] hover:bg-white/[0.16] border border-white/15 text-emerald-200 text-xs font-semibold uppercase tracking-wider cursor-pointer transition-colors"
-              >
-                <Shield className="w-4 h-4" />
-                <span>Exit to Safe Zone</span>
-              </button>
+          {/* Top-Center Killer POV Broadcast Strip */}
+          <div
+            className="fixed left-1/2 -translate-x-1/2 z-30 pointer-events-none flex flex-col items-center gap-1.5 px-3 w-[min(460px,94vw)]"
+            style={{ top: 'calc(54px + env(safe-area-inset-top, 0px))' }}
+          >
+            <div className="w-full rounded-xl bg-[#0a0f1d]/92 border border-rose-500/65 shadow-[0_12px_36px_rgba(0,0,0,0.65)] overflow-hidden">
+              <div className="h-1 w-full bg-gradient-to-r from-rose-600 via-rose-400 to-amber-400" />
+              <div className="px-3.5 py-2 flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="w-8 h-8 rounded-lg bg-rose-500/20 border border-rose-400/50 flex items-center justify-center shrink-0">
+                    <Skull className="w-4 h-4 text-rose-400" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-[0.14em] text-rose-300">
+                      <Eye className="w-3 h-3 shrink-0" />
+                      <span>KILLER FPP POV</span>
+                      {hud.killerIsBot && (
+                        <span className="px-1.5 py-0.2 rounded bg-amber-500/20 border border-amber-400/40 text-amber-200 text-[9px]">
+                          AI BOT
+                        </span>
+                      )}
+                      {hud.killerWasHeadshot && (
+                        <span className="px-1.5 py-0.2 rounded bg-amber-400/25 border border-amber-300/50 text-amber-200 text-[9px]">
+                          HEADSHOT
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-sm sm:text-base font-display font-bold text-white truncate">
+                      {hud.killerName ?? 'Hospital Rival'}
+                    </div>
+                  </div>
+                </div>
+
+                {hud.killerWeapon && (
+                  <div className="shrink-0 text-right">
+                    <div className="text-[9px] uppercase tracking-wider text-slate-400">Weapon</div>
+                    <div className="text-xs font-semibold text-sky-300">{hud.killerWeapon}</div>
+                  </div>
+                )}
+              </div>
             </div>
           </div>
-        </div>
+
+          {/* Bottom-Center Compact Respawn Countdown Bar */}
+          <div
+            className="fixed left-1/2 -translate-x-1/2 z-30 pointer-events-auto w-[min(460px,94vw)]"
+            style={{ bottom: 'calc(16px + env(safe-area-inset-bottom, 0px))' }}
+          >
+            <div className="rounded-xl bg-[#0a0f1d]/92 border border-white/20 px-3.5 py-2.5 shadow-[0_14px_40px_rgba(0,0,0,0.7)]">
+              <div className="flex items-center justify-between gap-2 text-xs">
+                <span className="text-slate-300 font-medium">
+                  Spectating Killer · Respawning in{' '}
+                  <strong className="font-mono-num text-rose-300 text-sm">
+                    {hud.respawnTimer.toFixed(1)}s
+                  </strong>
+                </span>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => commands?.respawnNow()}
+                    className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-500 hover:bg-rose-400 text-white text-[11px] font-bold uppercase tracking-wider cursor-pointer transition-colors"
+                  >
+                    <Swords className="w-3 h-3" />
+                    <span>Respawn</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => commands?.resetPlayer()}
+                    className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white/[0.08] hover:bg-white/[0.16] border border-white/15 text-emerald-200 text-[11px] font-semibold uppercase tracking-wider cursor-pointer transition-colors"
+                  >
+                    <Shield className="w-3 h-3" />
+                    <span>Safe Zone</span>
+                  </button>
+                </div>
+              </div>
+
+              <div className="mt-2 w-full h-1.5 rounded-full bg-slate-800 overflow-hidden">
+                <div
+                  className="h-full bg-gradient-to-r from-rose-500 to-sky-400 transition-all duration-75"
+                  style={{
+                    width: `${Math.max(
+                      0,
+                      Math.min(
+                        100,
+                        ((hud.respawnDuration - hud.respawnTimer) / Math.max(0.1, hud.respawnDuration)) * 100,
+                      ),
+                    )}%`,
+                  }}
+                />
+              </div>
+            </div>
+          </div>
+        </>
       )}
 
       {/* 7. Sakura Village & Hospital Map + Fast Travel Drawer [M] */}
@@ -600,8 +668,8 @@ export function ArenaHud({
 
       {/* Desktop-only bottom dock (no floating keyboard-hint clutter on mobile or desktop) */}
 
-      {/* 10. Desktop Bottom HUD Dock (Hidden on Mobile/Touch so Roblox MobileControls stay clean & unobstructed) */}
-      {!isTouch && (
+      {/* 10. Desktop Bottom HUD Dock (Hidden on Mobile/Touch and during Killer POV Spectate) */}
+      {!isTouch && !hud.isDead && (
         <div className="hidden lg:block fixed bottom-4 left-1/2 -translate-x-1/2 w-[min(1080px,96vw)] pointer-events-auto">
         {hud.inPvpZone ? (
           /* FULL HOSPITAL PVP COMBAT DOCK */

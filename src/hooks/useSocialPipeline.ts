@@ -15,7 +15,7 @@ import {
   where,
   writeBatch,
 } from 'firebase/firestore';
-import { db, handleFirestoreError, OperationType } from '../firebase';
+import { db, handleFirestoreError, isFirestoreOfflineError, OperationType } from '../firebase';
 import type { PlayerEconomyProfile } from '../types/economy';
 import type { AppMode } from '../types/arena';
 import {
@@ -278,8 +278,11 @@ export function useSocialPipeline({
     const profileRef = doc(db, 'publicProfiles', uid);
     const profilePath = `publicProfiles/${uid}`;
     let active = true;
+    let retryTimer: number | null = null;
+    let retryAttempt = 0;
 
     const ensurePublicProfile = async () => {
+      if (!active) return;
       try {
         const snap = await getDoc(profileRef);
         if (!active) return;
@@ -361,9 +364,31 @@ export function useSocialPipeline({
           }
         }
       } catch (err) {
+        if (!active) return;
+        if (isFirestoreOfflineError(err)) {
+          if (retryAttempt < 6) {
+            const delayMs = Math.min(12000, 1800 * Math.pow(1.7, retryAttempt));
+            retryAttempt += 1;
+            retryTimer = window.setTimeout(() => {
+              void ensurePublicProfile();
+            }, delayMs);
+          }
+          return;
+        }
         handleFirestoreError(err, OperationType.WRITE, profilePath);
       }
     };
+
+    const onOnlineRetry = () => {
+      if (!active) return;
+      if (retryTimer !== null) {
+        window.clearTimeout(retryTimer);
+        retryTimer = null;
+      }
+      retryAttempt = 0;
+      void ensurePublicProfile();
+    };
+    window.addEventListener('online', onOnlineRetry);
 
     void ensurePublicProfile();
 
@@ -383,6 +408,8 @@ export function useSocialPipeline({
 
     return () => {
       active = false;
+      if (retryTimer !== null) window.clearTimeout(retryTimer);
+      window.removeEventListener('online', onOnlineRetry);
       unsub();
     };
   }, [authReady, user, isAdmin]); // eslint-disable-line react-hooks/exhaustive-deps

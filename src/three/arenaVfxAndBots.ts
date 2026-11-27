@@ -349,40 +349,52 @@ export class ArenaBotManager {
     const id = this.nextBotId++;
     const name = BOT_CALLSIGNS[(id - 1) % BOT_CALLSIGNS.length];
 
-    // Pick a Hospital PVP spawn point at a lively combat distance from the player
+    // Pick a truly randomized Hospital PVP spawn point well-separated from the player and other bots
     const candidates = world.botSpawnPoints;
-    let bestSpawn = candidates[(id - 1) % candidates.length];
+    const startIdx = Math.floor(Math.random() * candidates.length);
+    let bestSpawn = candidates[startIdx] ?? candidates[0];
     let bestScore = -1e9;
     for (let i = 0; i < candidates.length; i++) {
-      const pt = candidates[(id * 5 + i) % candidates.length];
-      const d = pt.distanceTo(playerPos);
-      const idealPenalty = d < 10 ? -100 : -Math.abs(d - 28);
-      const jitter = (Math.random() - 0.5) * 24;
-      if (idealPenalty + jitter > bestScore) {
-        bestScore = idealPenalty + jitter;
+      const pt = candidates[(startIdx + i) % candidates.length];
+      const dPlayer = pt.distanceTo(playerPos);
+      let score = dPlayer < 12 ? -120 : -Math.abs(dPlayer - 26);
+      // Keep bots spread across different wings of the Hospital
+      for (let b = 0; b < this.bots.length; b++) {
+        const dBot = pt.distanceTo(this.bots[b].pos);
+        if (dBot < 14) score -= 60;
+      }
+      score += (Math.random() - 0.5) * 32;
+      if (score > bestScore) {
+        bestScore = score;
         bestSpawn = pt;
       }
     }
 
     const rig = new RobloxCharacterRig();
     rig.root.scale.setScalar(0.38);
-    const outfitIdx = (id % (DEFAULT_OUTFITS.length - 1)) + 1; // Varied rival outfits
-    const outfit = DEFAULT_OUTFITS[outfitIdx] ?? DEFAULT_OUTFITS[1];
+    // Varied random rival outfits (skip admin-exclusive Psycho Doctor preset)
+    const eligibleOutfits = DEFAULT_OUTFITS.filter((o) => o.id !== 'psycho-doctor');
+    const outfit =
+      eligibleOutfits[Math.floor(Math.random() * eligibleOutfits.length)] ?? DEFAULT_OUTFITS[0];
+    const randSkin = BOT_SKIN_POOL[Math.floor(Math.random() * BOT_SKIN_POOL.length)];
+    const randHair = BOT_HAIR_POOL[Math.floor(Math.random() * BOT_HAIR_POOL.length)];
+    const randFace = BOT_FACE_POOL[Math.floor(Math.random() * BOT_FACE_POOL.length)];
     rig.applyAppearance(
       {
         bodyType: outfit.gender === 'girl' ? 'girl' : 'boy',
-        skinColor: BOT_SKIN_POOL[id % BOT_SKIN_POOL.length],
-        hairStyle: outfit.gender === 'girl' ? 'longWavy' : BOT_HAIR_POOL[id % BOT_HAIR_POOL.length],
-        hairColor: id % 2 === 0 ? '#181a20' : '#475569',
-        faceExpression: outfit.gender === 'girl' ? 'girlSweet' : BOT_FACE_POOL[id % BOT_FACE_POOL.length],
+        skinColor: randSkin,
+        hairStyle: outfit.gender === 'girl' ? 'longWavy' : randHair,
+        hairColor: Math.random() < 0.5 ? '#181a20' : '#475569',
+        faceExpression: outfit.gender === 'girl' ? 'girlSweet' : randFace,
         shirtSrc: outfit.shirtSrc,
         pantsSrc: outfit.pantsSrc,
       },
       this.maxAnisotropy,
     );
 
-    // Every 3rd bot is an agile Scissors duelist; others wield Surge Guns!
-    const weaponId: ArenaWeaponId = id % 3 === 0 ? 'scissors' : 'surgeGun';
+    // Ensure first solo bot uses Surge Gun; second randomly wields Surge Gun or Scissors
+    const weaponId: ArenaWeaponId =
+      this.bots.length === 0 ? 'surgeGun' : Math.random() < 0.35 ? 'scissors' : 'surgeGun';
     const weapon = createArenaWeaponModel(weaponId);
     rig.getHandMount('right').add(weapon.group);
 
@@ -395,6 +407,14 @@ export class ArenaBotManager {
       headpieceStyle: id % 3 === 0 ? 'abyssCrown' : 'none',
       auraStyle: 'none',
       shoulderStyle: 'none',
+    });
+
+    // Disable dynamic shadows on bots to keep FPS smooth during PvP
+    rig.root.traverse((child) => {
+      if ((child as THREE.Mesh).isMesh) {
+        child.castShadow = false;
+        child.receiveShadow = false;
+      }
     });
 
     const nameplate = createBotNameplate(name, 100);
@@ -592,7 +612,7 @@ export class ArenaBotManager {
     playerAlive: boolean,
     playerInPvpZone: boolean,
     botMode: BotBehaviorMode,
-    onBotShootPlayer: (damage: number, fromPos: THREE.Vector3) => void,
+    onBotShootPlayer: (damage: number, fromPos: THREE.Vector3, bot: ArenaBotInstance) => void,
   ) {
     const gravity = 24;
     const minX = HOSPITAL_PVP_BOUNDS.x0 + 5;
@@ -640,13 +660,13 @@ export class ArenaBotManager {
       let forwardNorm = 0;
 
       if (!canEngagePlayer || botMode === 'dummy') {
-        // Peaceful patrol strictly inside Sakura Hospital when player is in Safe Zone or bots are Dummy
+        // Active tactical patrol inside Sakura Hospital (looks lively during Killer POV spectate!)
         bot.strafeTimer -= dt;
         if (bot.strafeTimer <= 0) {
           bot.strafeDir *= -1;
-          bot.strafeTimer = 2.4 + Math.random() * 1.4;
+          bot.strafeTimer = 1.8 + Math.random() * 1.4;
           if (!canEngagePlayer) {
-            bot.yaw += (Math.random() - 0.5) * 1.6;
+            bot.yaw += (Math.random() - 0.5) * 1.35;
           }
         }
         if (canEngagePlayer) {
@@ -655,13 +675,38 @@ export class ArenaBotManager {
           while (diffYaw > Math.PI) diffYaw -= Math.PI * 2;
           while (diffYaw < -Math.PI) diffYaw += Math.PI * 2;
           bot.yaw += diffYaw * Math.min(1, dt * 6);
+          const sideX = Math.cos(bot.yaw) * bot.strafeDir;
+          const sideZ = -Math.sin(bot.yaw) * bot.strafeDir;
+          moveX = sideX * 2.4;
+          moveZ = sideZ * 2.4;
+          moveSpeedNorm = 0.3;
+          strafeNorm = bot.strafeDir * 0.4;
+        } else {
+          // Turn inward if approaching Hospital PvP border
+          if (
+            bot.pos.x < minX + 8 ||
+            bot.pos.x > maxX - 8 ||
+            bot.pos.z < minZ + 8 ||
+            bot.pos.z > maxZ - 8
+          ) {
+            const cx = (minX + maxX) * 0.5;
+            const cz = (minZ + maxZ) * 0.5;
+            const inwardYaw = Math.atan2(cx - bot.pos.x, cz - bot.pos.z);
+            let diffIn = inwardYaw - bot.yaw;
+            while (diffIn > Math.PI) diffIn -= Math.PI * 2;
+            while (diffIn < -Math.PI) diffIn += Math.PI * 2;
+            bot.yaw += diffIn * Math.min(1, dt * 5);
+          }
+          const fwdX = Math.sin(bot.yaw);
+          const fwdZ = Math.cos(bot.yaw);
+          const rightX = -Math.cos(bot.yaw) * bot.strafeDir;
+          const rightZ = Math.sin(bot.yaw) * bot.strafeDir;
+          moveX = fwdX * 4.6 + rightX * 1.4;
+          moveZ = fwdZ * 4.6 + rightZ * 1.4;
+          moveSpeedNorm = 0.62;
+          forwardNorm = 0.85;
+          strafeNorm = bot.strafeDir * 0.25;
         }
-        const sideX = Math.cos(bot.yaw) * bot.strafeDir;
-        const sideZ = -Math.sin(bot.yaw) * bot.strafeDir;
-        moveX = sideX * 2.2;
-        moveZ = sideZ * 2.2;
-        moveSpeedNorm = 0.28;
-        strafeNorm = bot.strafeDir * 0.4;
       } else {
         const targetYaw = Math.atan2(toPlayerX, toPlayerZ);
         let diffYaw = targetYaw - bot.yaw;
@@ -746,7 +791,7 @@ export class ArenaBotManager {
             if (distXZ < 2.4 && Math.abs(playerPos.y - bot.pos.y) < 1.8) {
               bot.meleeSwingTimer = 1.0;
               bot.fireCooldown = botMode === 'aggressive' ? 0.85 : 1.15;
-              onBotShootPlayer(12, bot.pos);
+              onBotShootPlayer(12, bot.pos, bot);
               vfx.spawnSparks(new THREE.Vector3(playerPos.x, playerPos.y + 1.15, playerPos.z), 6, 'crimson', 5.5);
             } else {
               bot.fireCooldown = 0.25;
@@ -782,7 +827,7 @@ export class ArenaBotManager {
 
               const aimError = shotDir.angleTo(dir);
               if (aimError < 0.048) {
-                onBotShootPlayer(botMode === 'aggressive' ? 8 : 6, bot.pos);
+                onBotShootPlayer(botMode === 'aggressive' ? 8 : 6, bot.pos, bot);
               }
             } else {
               bot.fireCooldown = 0.35;

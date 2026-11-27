@@ -103,6 +103,11 @@ const INITIAL_ARENA_HUD: ArenaHudSnapshot = {
   zoneName: 'Sakura Village',
   isDead: false,
   respawnTimer: 0,
+  respawnDuration: 3.8,
+  killerName: null,
+  killerWeapon: null,
+  killerIsBot: false,
+  killerWasHeadshot: false,
   isRidingMetro: false,
   isSeatedInMetro: false,
   metroPrompt: null,
@@ -789,35 +794,37 @@ export default function App() {
             maxPlayers={areaMp.maxPlayers}
             isAdmin={economy.isAdmin}
           />
-          <MobileControls
-            onJump={() => arenaCommandRef.current?.triggerJump()}
-            onToggleCamera={() => arenaCommandRef.current?.togglePerspective()}
-            onSelectAnimation={(anim) => arenaCommandRef.current?.triggerShowcaseEmote(anim)}
-            onStopAnimation={() => arenaCommandRef.current?.triggerShowcaseEmote(null)}
-            activeAnimation={arenaHud.showcaseEmote}
-            cameraMode={arenaHud.perspective}
-            inPvpZone={arenaHud.inPvpZone}
-            activeWeapon={arenaHud.weapon}
-            ammo={arenaHud.ammo}
-            maxAmmo={arenaHud.maxAmmo}
-            isAiming={arenaHud.isAiming}
-            isReloading={arenaHud.isReloading}
-            abilityCooldown={arenaHud.abilityCooldown}
-            onFireHoldChange={(active) => arenaCommandRef.current?.setFireHeld(active)}
-            onToggleAim={() => arenaCommandRef.current?.toggleAim()}
-            onReload={() => arenaCommandRef.current?.triggerReload()}
-            onSlide={() => arenaCommandRef.current?.triggerSlide()}
-            onSurgeAbility={() => arenaCommandRef.current?.triggerSurgeAbility()}
-            onSelectWeapon={(w) => arenaCommandRef.current?.selectWeapon(w)}
-            onOpenChat={() => {
-              if (document.pointerLockElement) {
-                document.exitPointerLock?.();
-              }
-              handleOpenWorldChat();
-            }}
-            chatOpen={chatModalOpen}
-            allowEmotes={economy.isAdmin}
-          />
+          {!arenaHud.isDead && (
+            <MobileControls
+              onJump={() => arenaCommandRef.current?.triggerJump()}
+              onToggleCamera={() => arenaCommandRef.current?.togglePerspective()}
+              onSelectAnimation={(anim) => arenaCommandRef.current?.triggerShowcaseEmote(anim)}
+              onStopAnimation={() => arenaCommandRef.current?.triggerShowcaseEmote(null)}
+              activeAnimation={arenaHud.showcaseEmote}
+              cameraMode={arenaHud.perspective}
+              inPvpZone={arenaHud.inPvpZone}
+              activeWeapon={arenaHud.weapon}
+              ammo={arenaHud.ammo}
+              maxAmmo={arenaHud.maxAmmo}
+              isAiming={arenaHud.isAiming}
+              isReloading={arenaHud.isReloading}
+              abilityCooldown={arenaHud.abilityCooldown}
+              onFireHoldChange={(active) => arenaCommandRef.current?.setFireHeld(active)}
+              onToggleAim={() => arenaCommandRef.current?.toggleAim()}
+              onReload={() => arenaCommandRef.current?.triggerReload()}
+              onSlide={() => arenaCommandRef.current?.triggerSlide()}
+              onSurgeAbility={() => arenaCommandRef.current?.triggerSurgeAbility()}
+              onSelectWeapon={(w) => arenaCommandRef.current?.selectWeapon(w)}
+              onOpenChat={() => {
+                if (document.pointerLockElement) {
+                  document.exitPointerLock?.();
+                }
+                handleOpenWorldChat();
+              }}
+              chatOpen={chatModalOpen}
+              allowEmotes={economy.isAdmin}
+            />
+          )}
         </>
       ) : (
         <Viewport3D

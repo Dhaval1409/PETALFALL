@@ -126,7 +126,7 @@ export const EMOTE_META_MAP: Record<EmoteName, EmoteMeta> = Object.fromEntries(
   EMOTE_CATALOG.map((e) => [e.id, e]),
 ) as Record<EmoteName, EmoteMeta>;
 
-export type EquippedItem = 'none' | 'bat' | 'pistol' | 'rifle' | 'burger' | 'surgeGun' | 'surgeBlaster' | 'scissors';
+export type EquippedItem = 'none' | 'bat' | 'pistol' | 'rifle' | 'burger' | 'surgeGun' | 'surgeBlaster' | 'scissors' | 'giantSyringe';
 
 export type ItemHand = 'right' | 'left';
 
@@ -140,7 +140,8 @@ export type WingStyle =
   | 'twinKatanas'
   | 'cobaltQuad'
   | 'obsidianGreatsword'
-  | 'phantomSpirit';
+  | 'phantomSpirit'
+  | 'giantSyringe';
 
 export type CapeStyle = 'none' | 'royal' | 'hero' | 'shadow';
 
@@ -157,7 +158,8 @@ export type HeadpieceStyle =
   | 'wolfEars'
   | 'backwardsCap'
   | 'catBowHeadphones'
-  | 'skyStarHeadphones';
+  | 'skyStarHeadphones'
+  | 'doctorAngerVein';
 
 export type AuraStyle =
   | 'none'
@@ -180,7 +182,8 @@ export type ShoulderStyle =
   | 'cobaltReaper'
   | 'wolfMantle'
   | 'kittyPurse'
-  | 'skyStarPurse';
+  | 'skyStarPurse'
+  | 'doctorStethoscope';
 
 export interface AccessoriesState {
   wingStyle: WingStyle;

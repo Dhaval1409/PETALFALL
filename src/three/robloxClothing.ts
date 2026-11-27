@@ -32,6 +32,32 @@ export const DEFAULT_OUTFITS: OutfitRecord[] = [
     },
   },
   {
+    id: 'psycho-doctor',
+    name: 'Psycho Doctor (Admin)',
+    category: 'Built-in',
+    gender: 'unisex',
+    shirtSrc: 'builtin:psycho-doctor-shirt',
+    pantsSrc: 'builtin:psycho-doctor-pants',
+    swatchPrimary: '#f8fafc',
+    swatchSecondary: '#0ea5e9',
+    presetLook: {
+      skinColor: '#f5decb',
+      hairStyle: 'messyAnime',
+      hairColor: '#d1d5db',
+      faceExpression: 'crimsonFierce',
+      headphones: false,
+      accessories: {
+        headpieceStyle: 'doctorAngerVein',
+        wingStyle: 'giantSyringe',
+        shoulderStyle: 'doctorStethoscope',
+        auraStyle: 'none',
+        capeStyle: 'hero',
+        capeColor: '#f8fafc',
+        headphoneStyle: 'none',
+      },
+    },
+  },
+  {
     id: 'pink-gingham-ribbon',
     name: 'Pink Gingham Ribbon',
     category: 'Built-in',
@@ -2673,6 +2699,162 @@ function generateBuiltInTemplate(key: string): HTMLCanvasElement {
     ctx.fillStyle = '#cbd5e1';
     ctx.fillRect(217, 485, 64, 64);
     ctx.fillRect(308, 485, 64, 64);
+  } else if (key === 'builtin:psycho-doctor-shirt') {
+    // Crisp White Doctor's Lab Coat over Dark Burgundy-Charcoal Dress Shirt + Black Necktie (exact artwork match!)
+    const coatWhite = '#f8fafc';
+    const coatShade = '#e2e8f0';
+    const coatBorder = '#cbd5e1';
+    const innerShirt = '#271722';
+    const tieBlack = '#0f1117';
+
+    // Fill torso base with white lab coat
+    ctx.fillStyle = coatWhite;
+    ctx.fillRect(165, 74, 390, 128);
+    ctx.fillRect(231, 8, 128, 64);
+    ctx.fillRect(231, 204, 128, 64);
+
+    // Front Torso (x=231..359, y=74..202): Open white lab coat lapels showing dark shirt & black tie
+    ctx.fillStyle = innerShirt;
+    ctx.fillRect(267, 74, 56, 128);
+
+    // Subtle shirt button placket & pinstripe sheen
+    ctx.fillStyle = '#3b2131';
+    ctx.fillRect(291, 74, 8, 128);
+
+    // Sleek black tie knot + blade down center chest
+    ctx.fillStyle = tieBlack;
+    ctx.beginPath();
+    ctx.moveTo(286, 74);
+    ctx.lineTo(304, 74);
+    ctx.lineTo(300, 88);
+    ctx.lineTo(290, 88);
+    ctx.closePath();
+    ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(290, 88);
+    ctx.lineTo(300, 88);
+    ctx.lineTo(304, 174);
+    ctx.lineTo(295, 190);
+    ctx.lineTo(286, 174);
+    ctx.closePath();
+    ctx.fill();
+
+    // Left & Right White Lab Coat Lapels with subtle folded shadow
+    ctx.fillStyle = coatShade;
+    ctx.beginPath();
+    ctx.moveTo(255, 74);
+    ctx.lineTo(271, 74);
+    ctx.lineTo(271, 202);
+    ctx.lineTo(251, 202);
+    ctx.closePath();
+    ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(319, 74);
+    ctx.lineTo(335, 74);
+    ctx.lineTo(339, 202);
+    ctx.lineTo(319, 202);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.strokeStyle = coatBorder;
+    ctx.lineWidth = 2;
+    ctx.strokeRect(231, 74, 38, 128);
+    ctx.strokeRect(321, 74, 38, 128);
+
+    // Left chest pocket with glowing cyan hospital pen + medical cross badge
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(327, 108, 24, 24);
+    ctx.strokeStyle = '#94a3b8';
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(327, 108, 24, 24);
+    // Clipped blue syringe-pen
+    ctx.fillStyle = '#0ea5e9';
+    ctx.fillRect(333, 98, 4, 14);
+    // Tiny red medical cross on pocket
+    ctx.fillStyle = '#ef4444';
+    ctx.fillRect(338, 114, 4, 12);
+    ctx.fillRect(334, 118, 12, 4);
+
+    // Lower lab coat pockets & silver buttons
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(236, 162, 26, 28);
+    ctx.fillRect(328, 162, 26, 28);
+    ctx.strokeStyle = coatBorder;
+    ctx.strokeRect(236, 162, 26, 28);
+    ctx.strokeRect(328, 162, 26, 28);
+    ctx.fillStyle = '#94a3b8';
+    for (const by of [126, 152, 178]) {
+      ctx.beginPath();
+      ctx.arc(262, by, 3, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Back Torso (x=427..555, y=74..202): Clean white lab coat back seam + waist half-belt
+    ctx.strokeStyle = coatBorder;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(491, 74);
+    ctx.lineTo(491, 202);
+    ctx.stroke();
+    ctx.fillStyle = coatShade;
+    ctx.fillRect(452, 156, 78, 14);
+    ctx.strokeRect(452, 156, 78, 14);
+
+    // White Lab Coat Sleeves (Right arm x=19..281, Left arm x=308..570, y=355..483)
+    for (const x of [19, 85, 151, 217, 308, 374, 440, 506]) {
+      ctx.fillStyle = coatWhite;
+      ctx.fillRect(x, 355, 64, 96);
+      // Folded sleeve cuff shadow
+      ctx.fillStyle = coatShade;
+      ctx.fillRect(x, 444, 64, 10);
+      // Black wristband / dark inner glove trim at wrist edge (matching artwork!)
+      ctx.fillStyle = '#18181b';
+      ctx.fillRect(x, 454, 64, 10);
+    }
+    // Top shoulder caps
+    ctx.fillStyle = coatWhite;
+    ctx.fillRect(217, 289, 64, 64);
+    ctx.fillRect(308, 289, 64, 64);
+    drawNoiseOverlay(ctx, 165, 74, 390, 128, 0.02);
+  } else if (key === 'builtin:psycho-doctor-pants') {
+    // Dark Charcoal Tailored Trousers + Silver Belt + Clean White Hospital Sneakers
+    const pantsDark = '#181920';
+    const pantsMid = '#22242e';
+
+    // Waistband & belt across torso bottom
+    ctx.fillStyle = pantsDark;
+    ctx.fillRect(165, 166, 390, 36);
+    ctx.fillStyle = '#09090b';
+    ctx.fillRect(165, 166, 390, 12);
+    // Silver belt buckle on front
+    ctx.fillStyle = '#cbd5e1';
+    ctx.fillRect(286, 167, 18, 10);
+    ctx.fillStyle = '#181920';
+    ctx.fillRect(290, 169, 10, 6);
+
+    for (const x of [19, 85, 151, 217, 308, 374, 440, 506]) {
+      ctx.fillStyle = pantsDark;
+      ctx.fillRect(x, 355, 64, 105);
+      // Subtle trouser crease highlight
+      ctx.fillStyle = pantsMid;
+      ctx.fillRect(x + 26, 358, 12, 96);
+      // Clean white/grey sneakers at bottom (y=460..483)
+      ctx.fillStyle = '#f8fafc';
+      ctx.fillRect(x, 460, 64, 16);
+      ctx.fillStyle = '#334155';
+      ctx.fillRect(x, 460, 64, 4);
+      ctx.fillStyle = '#cbd5e1';
+      ctx.fillRect(x, 476, 64, 7);
+    }
+
+    ctx.fillStyle = pantsDark;
+    ctx.fillRect(217, 289, 64, 64);
+    ctx.fillRect(308, 289, 64, 64);
+    ctx.fillStyle = '#94a3b8';
+    ctx.fillRect(217, 485, 64, 64);
+    ctx.fillRect(308, 485, 64, 64);
+    drawNoiseOverlay(ctx, 19, 355, 262, 104, 0.025);
+    drawNoiseOverlay(ctx, 308, 355, 262, 104, 0.025);
   }
 
   return canvas;

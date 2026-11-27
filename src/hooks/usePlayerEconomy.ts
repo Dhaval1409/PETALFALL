@@ -19,7 +19,14 @@ import {
   updateDoc,
   where,
 } from 'firebase/firestore';
-import { auth, db, googleProvider, handleFirestoreError, OperationType } from '../firebase';
+import {
+  auth,
+  db,
+  googleProvider,
+  handleFirestoreError,
+  isFirestoreOfflineError,
+  OperationType,
+} from '../firebase';
 import {
   ADMIN_EMAIL,
   ALL_UNLOCKABLE_AURAS,
@@ -201,8 +208,11 @@ export function usePlayerEconomy() {
     const userDocRef = doc(db, 'users', uid);
     const userDocPath = `users/${uid}`;
     let active = true;
+    let retryTimer: number | null = null;
+    let retryAttempt = 0;
 
     const ensureProfileExists = async () => {
+      if (!active) return;
       try {
         const snap = await getDoc(userDocRef);
         if (!active) return;
@@ -234,9 +244,31 @@ export function usePlayerEconomy() {
           }
         }
       } catch (err) {
+        if (!active) return;
+        if (isFirestoreOfflineError(err)) {
+          if (retryAttempt < 6) {
+            const delayMs = Math.min(12000, 1800 * Math.pow(1.7, retryAttempt));
+            retryAttempt += 1;
+            retryTimer = window.setTimeout(() => {
+              void ensureProfileExists();
+            }, delayMs);
+          }
+          return;
+        }
         handleFirestoreError(err, OperationType.WRITE, userDocPath);
       }
     };
+
+    const onOnlineRetry = () => {
+      if (!active) return;
+      if (retryTimer !== null) {
+        window.clearTimeout(retryTimer);
+        retryTimer = null;
+      }
+      retryAttempt = 0;
+      void ensureProfileExists();
+    };
+    window.addEventListener('online', onOnlineRetry);
 
     void ensureProfileExists();
 
@@ -379,6 +411,8 @@ export function usePlayerEconomy() {
 
     return () => {
       active = false;
+      if (retryTimer !== null) window.clearTimeout(retryTimer);
+      window.removeEventListener('online', onOnlineRetry);
       unsubProfile();
       unsubOrders();
       unsubSpins();

@@ -160,6 +160,7 @@ export const STARTER_OWNED_EMOTES: EmoteName[] = [];
 
 export const ALL_UNLOCKABLE_OUTFITS: string[] = [
   'squid-game-green',
+  'psycho-doctor',
   'pink-gingham-ribbon',
   'snowy-bow-street',
   'kitty-bow-y2k',
@@ -178,6 +179,7 @@ export const ALL_UNLOCKABLE_OUTFITS: string[] = [
 
 export const ALL_UNLOCKABLE_WINGS: WingStyle[] = [
   'none',
+  'giantSyringe',
   'obsidianGreatsword',
   'phantomSpirit',
   'cobaltQuad',
@@ -191,6 +193,7 @@ export const ALL_UNLOCKABLE_WINGS: WingStyle[] = [
 
 export const ALL_UNLOCKABLE_HEADPIECES: HeadpieceStyle[] = [
   'none',
+  'doctorAngerVein',
   'backwardsCap',
   'catBowHeadphones',
   'skyStarHeadphones',
@@ -205,6 +208,7 @@ export const ALL_UNLOCKABLE_HEADPIECES: HeadpieceStyle[] = [
 
 export const ALL_UNLOCKABLE_SHOULDERS: ShoulderStyle[] = [
   'none',
+  'doctorStethoscope',
   'kittyPurse',
   'skyStarPurse',
   'wolfMantle',

@@ -200,11 +200,17 @@ const _knockDir = new THREE.Vector3();
 const _sparkPos = new THREE.Vector3();
 const _remoteMuzzle = new THREE.Vector3();
 const _remoteBeamEnd = new THREE.Vector3();
+const _killerFwd = new THREE.Vector3();
+const _killerRight = new THREE.Vector3();
+const _killerPivot = new THREE.Vector3();
+const _killerDesired = new THREE.Vector3();
+const _killerLook = new THREE.Vector3();
 
 const AVATAR_SCALE = 0.38;
 const SLIDE_DURATION = 1.15;
 const SWITCH_DURATION = 0.42;
-const RESPAWN_DELAY = 2.5;
+const RESPAWN_DELAY = 3.8;
+const SOLO_HOSPITAL_BOT_COUNT = 2;
 
 // 10 interior Metro bench seats (left & right rows inside cabin)
 const METRO_SEATS: Array<{ x: number; z: number; faceYaw: number }> = [
@@ -425,6 +431,24 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
     let zoneToastTimer = 4.2;
     let isDead = false;
     let respawnTimer = 0;
+
+    // CoD-style Killer POV Spectate state (hides dead local rig & follows killer until respawn)
+    let killerType: 'remote' | 'bot' | null = null;
+    let killerUid: string | null = null;
+    let killerBotId: number | null = null;
+    let killerName: string | null = null;
+    let killerWeapon: string | null = null;
+    let killerWasHeadshot = false;
+    const killerLastPos = new THREE.Vector3();
+    let killerLastYaw = 0;
+    const spectateCamPos = new THREE.Vector3();
+    const spectateLookAt = new THREE.Vector3();
+    let spectateInitialized = false;
+
+    // Solo Hospital PVP Bot Controller: 2 AI bots when solo in PVP, auto-OFF when 2+ real players in PVP
+    let soloBotGraceTimer = 2.0;
+    let hadSoloBots = false;
+    let soloBotsToastShown = false;
 
     // Sakura Metro riding state
     let isRidingMetro = false;
@@ -857,11 +881,30 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
       hudDirty = true;
     };
 
+    const clearKillerSpectate = () => {
+      if (killerType === 'remote' && killerUid) {
+        const kv = remoteVisuals.get(killerUid);
+        if (kv) kv.root.visible = true;
+      }
+      for (let i = 0; i < botManager.bots.length; i++) {
+        botManager.bots[i].rig.root.visible = true;
+      }
+      killerType = null;
+      killerUid = null;
+      killerBotId = null;
+      killerName = null;
+      killerWeapon = null;
+      killerWasHeadshot = false;
+      spectateInitialized = false;
+      playerRig.root.visible = true;
+    };
+
     const respawnAtHospital = () => {
       if (isRidingMetro) exitMetroCar(true);
       const spot = pickRandomHospitalSpawn();
       isDead = false;
       respawnTimer = 0;
+      clearKillerSpectate();
       playerPos.set(spot.x, spot.y, spot.z);
       playerPos.y = world.getGroundHeightAt(playerPos.x, playerPos.z, spot.y + 0.5);
       world.resolveHorizontalCollision(playerPos, 0.48, 1.88);
@@ -897,6 +940,7 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
       if (isRidingMetro) exitMetroCar(true);
       isDead = false;
       respawnTimer = 0;
+      clearKillerSpectate();
       playerPos.set(6, 0, 36);
       playerPos.y = world.getGroundHeightAt(playerPos.x, playerPos.z, 0.5);
       playerVel.set(0, 0, 0);
@@ -921,6 +965,7 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
       if (isRidingMetro) exitMetroCar(true);
       isDead = false;
       respawnTimer = 0;
+      clearKillerSpectate();
       playerRig.root.rotation.x = 0;
 
       // When pressing the PVP Zone drop button, drop at a random Hospital PVP location to avoid spawn stacking
@@ -1465,7 +1510,8 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
           x: v.root.position.x,
           z: v.root.position.z,
         }));
-        world.drawMinimap(canvas, playerPos.x, playerPos.z, yaw, remoteCoords);
+        const botCoords = botManager.getAliveBotCoords();
+        world.drawMinimap(canvas, playerPos.x, playerPos.z, yaw, [...remoteCoords, ...botCoords]);
       },
       requestPointerLock() {
         try {
@@ -1880,10 +1926,10 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
         }
       }
 
-      // 1. Death Countdown & Auto-Respawn inside Sakura Hospital PVP
+      // 1. Death Countdown & Auto-Respawn inside Sakura Hospital PVP (Local rig hidden during Killer POV)
       if (isDead) {
         respawnTimer = Math.max(0, respawnTimer - dt);
-        playerRig.root.rotation.x = THREE.MathUtils.damp(playerRig.root.rotation.x, -Math.PI * 0.48, 8, dt);
+        playerRig.root.visible = false;
         tppWeapons.surgeGun.group.visible = false;
         tppWeapons.surgeBlaster.group.visible = false;
         tppWeapons.scissors.group.visible = false;
@@ -2157,11 +2203,11 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
       perspectiveBlend = THREE.MathUtils.damp(perspectiveBlend, perspective === 'fpp' ? 1 : 0, 10, dt);
 
       // Dynamic Camera FOV
-      let targetFov = THREE.MathUtils.lerp(65, 75, slideBlend);
-      if (inPvpZone && activeWeapon === 'surgeBlaster' && scopeBlend > 0.01) {
+      let targetFov = isDead ? 68 : THREE.MathUtils.lerp(65, 75, slideBlend);
+      if (!isDead && inPvpZone && activeWeapon === 'surgeBlaster' && scopeBlend > 0.01) {
         const scopedFov = scopeZoomIndex === 1 ? (spec.secondaryScopeFov ?? 10) : spec.adsFov;
         targetFov = THREE.MathUtils.lerp(targetFov, scopedFov, scopeBlend);
-      } else if (inPvpZone && activeWeapon === 'surgeGun' && scopeBlend > 0.01) {
+      } else if (!isDead && inPvpZone && activeWeapon === 'surgeGun' && scopeBlend > 0.01) {
         targetFov = THREE.MathUtils.lerp(targetFov, spec.adsFov, scopeBlend);
       }
       if (Math.abs(camera.fov - targetFov) > 0.05) {
@@ -2169,27 +2215,102 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
         camera.updateProjectionMatrix();
       }
 
-      // 5. Camera Placement (TPP Over-Shoulder in PVP, Centered in Safe Zone, FPP + Scope)
-      const baseEye = isSeatedInMetro ? 1.22 : 1.62;
-      const targetEyeY = THREE.MathUtils.lerp(baseEye, 0.95, slideBlend);
-      eyeHeightCur = THREE.MathUtils.damp(eyeHeightCur, targetEyeY, 14, dt);
+      // 5. Camera Placement (True First-Person Killer POV while dead; TPP/FPP + Scope while alive)
+      let effectiveFirstPerson = 0;
+      let finalArm = 4.8;
+      let killerFppWeapon: ArenaWeaponId = 'surgeGun';
+      let killerFppMoveNorm = 0;
+      let killerFppAirborne = false;
+      let killerFppRecoil = 0;
+      let killerFppFlash = 0;
+      let killerFppMelee = 0;
+      let hasLiveFppKiller = false;
 
-      const targetTppPivotY = THREE.MathUtils.lerp(1.66, 1.08, slideBlend) - aimBlend * 0.08;
-      tppPivotYCur = THREE.MathUtils.damp(tppPivotYCur, targetTppPivotY, 12, dt);
+      if (isDead) {
+        // Resolve live killer transform & weapon state (real remote player or Hospital AI bot)
+        if (killerType === 'remote' && killerUid) {
+          const kv = remoteVisuals.get(killerUid);
+          if (kv) {
+            killerLastPos.copy(kv.root.position);
+            killerLastYaw = kv.root.rotation.y;
+            _killerFwd.set(-Math.sin(killerLastYaw), 0, -Math.cos(killerLastYaw)).normalize();
+            _killerRight.set(Math.cos(killerLastYaw), 0, -Math.sin(killerLastYaw)).normalize();
+            killerFppWeapon = kv.weapon;
+            killerFppMoveNorm = kv.anim === 'run' ? 1 : kv.anim === 'walk' ? 0.55 : 0;
+            killerFppAirborne = kv.anim === 'jump';
+            killerFppRecoil = kv.recoil;
+            killerFppFlash = kv.flash;
+            killerFppMelee = kv.meleeSwing > 0 ? 1 - kv.meleeSwing : 0;
+            hasLiveFppKiller = true;
+          }
+        } else if (killerType === 'bot' && killerBotId !== null) {
+          const kb = botManager.bots.find((b) => b.id === killerBotId);
+          if (kb) {
+            killerLastPos.copy(kb.pos);
+            killerLastYaw = kb.yaw;
+            _killerFwd.set(Math.sin(killerLastYaw), 0, Math.cos(killerLastYaw)).normalize();
+            _killerRight.set(-Math.cos(killerLastYaw), 0, Math.sin(killerLastYaw)).normalize();
+            killerFppWeapon = kb.weaponId;
+            killerFppMoveNorm = Math.min(1, Math.hypot(kb.vel.x, kb.vel.z) / 7.5);
+            killerFppAirborne = kb.vel.y > 0.6;
+            killerFppRecoil = kb.recoil;
+            killerFppFlash = kb.flash;
+            killerFppMelee = kb.meleeSwingTimer > 0 ? 1 - kb.meleeSwingTimer : 0;
+            hasLiveFppKiller = true;
+          }
+        }
 
-      const cosP = Math.cos(pitch);
-      _rayDir.set(-Math.sin(yaw) * cosP, Math.sin(pitch), -Math.cos(yaw) * cosP).normalize();
-      _camRight.set(Math.cos(yaw), 0, -Math.sin(yaw)).normalize();
+        if (!hasLiveFppKiller) {
+          // Graceful slow look-around from killer's last eye position if they left mid-killcam
+          killerLastYaw += dt * 0.35;
+          _killerFwd.set(Math.sin(killerLastYaw), 0, Math.cos(killerLastYaw)).normalize();
+          _killerRight.set(-Math.cos(killerLastYaw), 0, Math.sin(killerLastYaw)).normalize();
+        }
 
-      _fppEye.set(playerPos.x, playerPos.y + eyeHeightCur, playerPos.z);
+        // True First-Person Eye Camera (CoD Killcam FPP — directly inside killer's eyes looking along their aim)
+        _killerDesired.set(
+          killerLastPos.x + _killerFwd.x * 0.14,
+          killerLastPos.y + 1.64,
+          killerLastPos.z + _killerFwd.z * 0.14,
+        );
+        _killerLook.set(
+          killerLastPos.x + _killerFwd.x * 28,
+          killerLastPos.y + 1.56,
+          killerLastPos.z + _killerFwd.z * 28,
+        );
 
-      const tppRightOffset =
-        !inPvpZone || showcaseEmote || isRidingMetro || isDead
-          ? 0.0
-          : THREE.MathUtils.lerp(0.92, 0.78, aimBlend);
-      const tppArmLength = isDead
-        ? 5.6
-        : isRidingMetro
+        if (!spectateInitialized) {
+          // Instant CoD-style cut directly into the killer's FPP eyes
+          spectateCamPos.copy(_killerDesired);
+          spectateLookAt.copy(_killerLook);
+          spectateInitialized = true;
+        } else {
+          spectateCamPos.lerp(_killerDesired, 1 - Math.exp(-22 * dt));
+          spectateLookAt.lerp(_killerLook, 1 - Math.exp(-16 * dt));
+        }
+
+        camera.position.copy(spectateCamPos);
+        camera.lookAt(spectateLookAt);
+        _crosshairWorldPt.copy(spectateLookAt);
+      } else {
+        const baseEye = isSeatedInMetro ? 1.22 : 1.62;
+        const targetEyeY = THREE.MathUtils.lerp(baseEye, 0.95, slideBlend);
+        eyeHeightCur = THREE.MathUtils.damp(eyeHeightCur, targetEyeY, 14, dt);
+
+        const targetTppPivotY = THREE.MathUtils.lerp(1.66, 1.08, slideBlend) - aimBlend * 0.08;
+        tppPivotYCur = THREE.MathUtils.damp(tppPivotYCur, targetTppPivotY, 12, dt);
+
+        const cosP = Math.cos(pitch);
+        _rayDir.set(-Math.sin(yaw) * cosP, Math.sin(pitch), -Math.cos(yaw) * cosP).normalize();
+        _camRight.set(Math.cos(yaw), 0, -Math.sin(yaw)).normalize();
+
+        _fppEye.set(playerPos.x, playerPos.y + eyeHeightCur, playerPos.z);
+
+        const tppRightOffset =
+          !inPvpZone || showcaseEmote || isRidingMetro
+            ? 0.0
+            : THREE.MathUtils.lerp(0.92, 0.78, aimBlend);
+        const tppArmLength = isRidingMetro
           ? 2.2
           : showcaseEmote
             ? 4.6
@@ -2197,63 +2318,67 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
               ? THREE.MathUtils.lerp(4.4, 3.3, aimBlend) + slideBlend * 0.45
               : 4.8;
 
-      _tppPivot.set(
-        playerPos.x + _camRight.x * tppRightOffset,
-        playerPos.y + tppPivotYCur,
-        playerPos.z + _camRight.z * tppRightOffset,
-      );
-      _tppArmDir.copy(_rayDir).negate();
+        _tppPivot.set(
+          playerPos.x + _camRight.x * tppRightOffset,
+          playerPos.y + tppPivotYCur,
+          playerPos.z + _camRight.z * tppRightOffset,
+        );
+        _tppArmDir.copy(_rayDir).negate();
 
-      let finalArm = Math.min(
-        tppArmLength,
-        Math.max(1.0, world.raycastWorldDistance(_tppPivot, _tppArmDir, tppArmLength) - 0.35),
-      );
-      // Extra wall-block safety step-in for tight Hospital corridors & Metro interiors
-      for (let step = 0; step < 5; step++) {
-        const cx = _tppPivot.x + _tppArmDir.x * finalArm;
-        const cy = _tppPivot.y + _tppArmDir.y * finalArm;
-        const cz = _tppPivot.z + _tppArmDir.z * finalArm;
-        if (!world.isCameraBlocked(cx, cy, cz)) break;
-        finalArm = Math.max(0.85, finalArm * 0.72);
-      }
+        finalArm = Math.min(
+          tppArmLength,
+          Math.max(1.0, world.raycastWorldDistance(_tppPivot, _tppArmDir, tppArmLength) - 0.35),
+        );
+        // Extra wall-block safety step-in for tight Hospital corridors & Metro interiors
+        for (let step = 0; step < 5; step++) {
+          const cx = _tppPivot.x + _tppArmDir.x * finalArm;
+          const cy = _tppPivot.y + _tppArmDir.y * finalArm;
+          const cz = _tppPivot.z + _tppArmDir.z * finalArm;
+          if (!world.isCameraBlocked(cx, cy, cz)) break;
+          finalArm = Math.max(0.85, finalArm * 0.72);
+        }
 
-      if (gfx.smoothCamera) {
-        // Instant pull-in near walls (zero clipping), silky smooth ease-out when space opens up
-        smoothedArmLength =
-          finalArm < smoothedArmLength
-            ? finalArm
-            : THREE.MathUtils.damp(smoothedArmLength, finalArm, 20, dt);
-      } else {
-        smoothedArmLength = finalArm;
-      }
+        if (gfx.smoothCamera) {
+          // Instant pull-in near walls (zero clipping), silky smooth ease-out when space opens up
+          smoothedArmLength =
+            finalArm < smoothedArmLength
+              ? finalArm
+              : THREE.MathUtils.damp(smoothedArmLength, finalArm, 20, dt);
+        } else {
+          smoothedArmLength = finalArm;
+        }
 
-      _tppDesired.copy(_tppPivot).addScaledVector(_tppArmDir, smoothedArmLength);
-      _tppDesired.y = Math.max(playerPos.y + 0.35, _tppDesired.y);
+        _tppDesired.copy(_tppPivot).addScaledVector(_tppArmDir, smoothedArmLength);
+        _tppDesired.y = Math.max(playerPos.y + 0.35, _tppDesired.y);
 
-      const effectiveFirstPerson = isDead ? 0 : Math.max(perspectiveBlend, scopeBlend);
-      camera.position.lerpVectors(_tppDesired, _fppEye, effectiveFirstPerson);
+        effectiveFirstPerson = Math.max(perspectiveBlend, scopeBlend);
+        camera.position.lerpVectors(_tppDesired, _fppEye, effectiveFirstPerson);
 
-      _lookPoint.copy(camera.position).addScaledVector(_rayDir, 100);
-      camera.lookAt(_lookPoint);
+        _lookPoint.copy(camera.position).addScaledVector(_rayDir, 100);
+        camera.lookAt(_lookPoint);
 
-      if (effectiveFirstPerson > 0.5 && slideBlend > 0.05) {
-        camera.rotateZ(-0.075 * slideBlend * effectiveFirstPerson * (1 - scopeBlend));
-      }
+        if (effectiveFirstPerson > 0.5 && slideBlend > 0.05) {
+          camera.rotateZ(-0.075 * slideBlend * effectiveFirstPerson * (1 - scopeBlend));
+        }
 
-      // Compute crosshair world target ONLY inside Hospital PVP (saves full world raycast every frame in Safe Zone!)
-      if (inPvpZone) {
-        const crossWorldDist = world.raycastWorldDistance(camera.position, _rayDir, 160);
-        const crossBotHit = botManager.raycastBots(camera.position, _rayDir, crossWorldDist);
-        const convergeDist = Math.max(6, crossBotHit ? crossBotHit.distance : crossWorldDist);
-        _crosshairWorldPt.copy(camera.position).addScaledVector(_rayDir, convergeDist);
-      } else {
-        _crosshairWorldPt.copy(camera.position).addScaledVector(_rayDir, 40);
+        // Compute crosshair world target ONLY inside Hospital PVP (saves full world raycast every frame in Safe Zone!)
+        if (inPvpZone) {
+          const crossWorldDist = world.raycastWorldDistance(camera.position, _rayDir, 160);
+          const crossBotHit = botManager.raycastBots(camera.position, _rayDir, crossWorldDist);
+          const convergeDist = Math.max(6, crossBotHit ? crossBotHit.distance : crossWorldDist);
+          _crosshairWorldPt.copy(camera.position).addScaledVector(_rayDir, convergeDist);
+        } else {
+          _crosshairWorldPt.copy(camera.position).addScaledVector(_rayDir, 40);
+        }
       }
 
       // 6. Player R15 Character Pose, Safe-Zone Unarmed Animation vs Hospital PVP Armed Combat Pose
+      playerRig.root.visible = !isDead;
       const hidePlayerRig =
         !isDead && (effectiveFirstPerson > 0.62 || (finalArm < 1.0 && effectiveFirstPerson < 0.5));
-      playerRig.setFirstPersonHidden(hidePlayerRig);
+      if (!isDead) {
+        playerRig.setFirstPersonHidden(hidePlayerRig);
+      }
       playerRig.root.position.copy(playerPos);
 
       const moveSpeedNorm = Math.min(1, horizSpeed / (inPvpZone ? 11.2 : 12.0));
@@ -2412,28 +2537,52 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
         }
       }
 
-      // 7. Update FPP Weapon Rig (strictly visible ONLY inside Hospital PVP in FPP!)
-      fppRig.update({
-        weapon: displayedWeapon,
-        time: elapsedTime,
-        delta: dt,
-        moveSpeedNorm,
-        isAirborne,
-        isSliding,
-        aimBlend,
-        scopeBlend,
-        combatReady: combatReadyBlend,
-        recoil,
-        flash: muzzleFlash,
-        isReloading,
-        reloadProgress: isReloading ? Math.min(1, reloadElapsed / Math.max(0.1, spec.reloadTime)) : 0,
-        equipProgress,
-        isSwitching,
-        meleeSwingProgress: meleeProgress,
-        meleeComboIndex,
-        isHeavyMelee,
-        visible: inPvpZone && !isDead && !isRidingMetro && perspectiveBlend > 0.52 && !showcaseEmote,
-      });
+      // 7. Update FPP Weapon Rig (local player in FPP, OR killer's live FPP weapon viewmodel during Killcam!)
+      if (isDead) {
+        fppRig.update({
+          weapon: killerFppWeapon,
+          time: elapsedTime,
+          delta: dt,
+          moveSpeedNorm: killerFppMoveNorm,
+          isAirborne: killerFppAirborne,
+          isSliding: false,
+          aimBlend: killerFppRecoil > 0.08 ? 0.35 : 0,
+          scopeBlend: 0,
+          combatReady: 1,
+          recoil: killerFppRecoil,
+          flash: killerFppFlash,
+          isReloading: false,
+          reloadProgress: 0,
+          equipProgress: 1,
+          isSwitching: false,
+          meleeSwingProgress: killerFppMelee,
+          meleeComboIndex: Math.floor(elapsedTime * 2) % 2,
+          isHeavyMelee: false,
+          visible: hasLiveFppKiller,
+        });
+      } else {
+        fppRig.update({
+          weapon: displayedWeapon,
+          time: elapsedTime,
+          delta: dt,
+          moveSpeedNorm,
+          isAirborne,
+          isSliding,
+          aimBlend,
+          scopeBlend,
+          combatReady: combatReadyBlend,
+          recoil,
+          flash: muzzleFlash,
+          isReloading,
+          reloadProgress: isReloading ? Math.min(1, reloadElapsed / Math.max(0.1, spec.reloadTime)) : 0,
+          equipProgress,
+          isSwitching,
+          meleeSwingProgress: meleeProgress,
+          meleeComboIndex,
+          isHeavyMelee,
+          visible: inPvpZone && !isRidingMetro && perspectiveBlend > 0.52 && !showcaseEmote,
+        });
+      }
 
       // 8. Update Sakura World (graphics-aware LOD, PVP boost & shadow sync), VFX & Hospital Bots
       world.update(dt, elapsedTime, camera.position, sunLight, {
@@ -2444,7 +2593,47 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
         shadowsEnabled: appliedShadows !== 'off',
       });
       vfx.update(dt);
-      botManager.update(dt, world, vfx, playerPos, !isDead && hp > 0, inPvpZone, botMode, (dmg) => {
+
+      // 8.0 Dynamic Solo Hospital PVP Bot Controller:
+      // Spawn 2 random AI bots on Hospital when no other real player is in the PVP zone;
+      // turn bots OFF immediately the moment a 2nd real player enters the Hospital PVP zone!
+      const latestRemotes = propsRef.current.remotePlayersRef.current;
+      let remotePlayersInPvp = 0;
+      for (let i = 0; i < latestRemotes.length; i++) {
+        if (latestRemotes[i].inPvpZone) remotePlayersInPvp++;
+      }
+
+      if (remotePlayersInPvp >= 1) {
+        soloBotGraceTimer = 0;
+        soloBotsToastShown = false;
+        if (botManager.bots.length > 0) {
+          botManager.clearAll();
+          hudDirty = true;
+          if (hadSoloBots && inPvpZone) {
+            showZoneToast('⚔️ Real player entered Hospital PVP — AI Bots turned OFF!', 3.2);
+          }
+          hadSoloBots = false;
+        }
+      } else if (inPvpZone || latestRemotes.length === 0) {
+        soloBotGraceTimer += dt;
+        if (soloBotGraceTimer >= 1.2) {
+          let spawnedAny = false;
+          while (botManager.bots.length < SOLO_HOSPITAL_BOT_COUNT) {
+            botManager.spawnBot(world, playerPos);
+            spawnedAny = true;
+          }
+          if (spawnedAny) {
+            hadSoloBots = true;
+            hudDirty = true;
+          }
+          if (inPvpZone && !soloBotsToastShown && botManager.bots.length > 0) {
+            soloBotsToastShown = true;
+            showZoneToast('🤖 Solo Hospital PVP — 2 AI Bots active for combat!', 3.0);
+          }
+        }
+      }
+
+      botManager.update(dt, world, vfx, playerPos, !isDead && hp > 0, inPvpZone, botMode, (dmg, _fromPos, attackerBot) => {
         if (!inPvpZone || isDead) return;
         hp = Math.max(0, hp - dmg);
         timeSinceDamaged = 0;
@@ -2455,6 +2644,16 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
           streak = 0;
           isDead = true;
           respawnTimer = RESPAWN_DELAY;
+          killerType = 'bot';
+          killerUid = null;
+          killerBotId = attackerBot.id;
+          killerName = attackerBot.name;
+          killerWeapon = attackerBot.weaponId === 'scissors' ? 'Surge Scissors' : 'MED-50 AR';
+          killerWasHeadshot = false;
+          killerLastPos.copy(attackerBot.pos);
+          killerLastYaw = attackerBot.yaw;
+          spectateInitialized = false;
+          playerRig.root.visible = false;
           isAimToggled = false;
           isRightMouseHeld = false;
           isLeftMouseHeld = false;
@@ -2463,10 +2662,15 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
           if (document.pointerLockElement === renderer.domElement) {
             document.exitPointerLock?.();
           }
-          pushKillFeed('HOSPITAL BOT', 'YOU', 'Surge Fire', false);
-          showZoneToast('💀 Eliminated in Hospital PVP — Respawning...', RESPAWN_DELAY);
+          pushKillFeed(attackerBot.name, 'YOU', killerWeapon, false);
         }
       });
+
+      // Hide only the spectated bot's body/head while inside its FPP eyes so its head never blocks the camera
+      for (let i = 0; i < botManager.bots.length; i++) {
+        const b = botManager.bots[i];
+        b.rig.root.visible = !(isDead && killerType === 'bot' && killerBotId === b.id);
+      }
 
       // 8A. Process incoming real-time PvP hits from other players in Hospital PVP
       const incomingQueue = propsRef.current.incomingHitQueueRef?.current;
@@ -2483,6 +2687,22 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
             streak = 0;
             isDead = true;
             respawnTimer = RESPAWN_DELAY;
+            killerType = 'remote';
+            killerUid = hit.attackerUid;
+            killerBotId = null;
+            killerName = hit.attackerName;
+            killerWeapon = hit.weaponName;
+            killerWasHeadshot = hit.isHeadshot;
+            const kv = remoteVisuals.get(hit.attackerUid);
+            if (kv) {
+              killerLastPos.copy(kv.root.position);
+              killerLastYaw = kv.root.rotation.y;
+            } else {
+              killerLastPos.copy(playerPos);
+              killerLastYaw = yaw;
+            }
+            spectateInitialized = false;
+            playerRig.root.visible = false;
             isAimToggled = false;
             isRightMouseHeld = false;
             isLeftMouseHeld = false;
@@ -2492,7 +2712,6 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
               document.exitPointerLock?.();
             }
             pushKillFeed(hit.attackerName, 'YOU', hit.weaponName, hit.isHeadshot);
-            showZoneToast(`💀 Eliminated by ${hit.attackerName} — Respawning...`, RESPAWN_DELAY);
             break;
           }
         }
@@ -2500,7 +2719,6 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
 
       // 8B. Sync & smoothly animate real-time remote players (up to 15 players per area)
       // Uses zero-re-render ref, distance culling/LOD, zero-GC nameplates & no remote shadows for smooth PvP FPS.
-      const latestRemotes = propsRef.current.remotePlayersRef.current;
       activeRemoteIds.clear();
       remoteFrameCounter += 1;
       const lerpAlpha = 1 - Math.exp(-12 * dt);
@@ -2544,6 +2762,19 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
             },
             maxAniso,
           );
+          if (rp.isAdmin && outfitRec.presetLook?.accessories) {
+            const pa = outfitRec.presetLook.accessories;
+            rig.setAccessories({
+              wingStyle: pa.wingStyle ?? 'none',
+              wingScale: pa.wingScale ?? 1.05,
+              capeStyle: pa.capeStyle ?? 'none',
+              capeColor: pa.capeColor ?? '#f8fafc',
+              headphoneStyle: pa.headphoneStyle ?? 'none',
+              headpieceStyle: pa.headpieceStyle ?? 'none',
+              auraStyle: pa.auraStyle ?? 'none',
+              shoulderStyle: pa.shoulderStyle ?? 'none',
+            });
+          }
           disableShadowsOnSubtree(rig.root);
 
           const nameplate = createPlayerNameplate(
@@ -2625,6 +2856,19 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
               },
               maxAniso,
             );
+            if (rp.isAdmin) {
+              const pa = outfitRec.presetLook?.accessories;
+              vis.rig.setAccessories({
+                wingStyle: pa?.wingStyle ?? 'none',
+                wingScale: pa?.wingScale ?? 1.05,
+                capeStyle: pa?.capeStyle ?? 'none',
+                capeColor: pa?.capeColor ?? '#f8fafc',
+                headphoneStyle: pa?.headphoneStyle ?? 'none',
+                headpieceStyle: pa?.headpieceStyle ?? 'none',
+                auraStyle: pa?.auraStyle ?? 'none',
+                shoulderStyle: pa?.shoulderStyle ?? 'none',
+              });
+            }
             disableShadowsOnSubtree(vis.rig.root);
           }
 
@@ -2651,18 +2895,20 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
         while (yawDiff < -Math.PI) yawDiff += Math.PI * 2;
         vis.root.rotation.y += yawDiff * lerpAlpha;
 
-        // Compute distance to local player for LOD culling (skip drawing/animating far-off players)
+        // Compute distance to local player for LOD culling (never cull active Killer POV target!)
+        const isSpectatedKiller = isDead && killerType === 'remote' && killerUid === vis.uid;
         const rdx = vis.root.position.x - playerPos.x;
         const rdz = vis.root.position.z - playerPos.z;
         const distSq = rdx * rdx + rdz * rdz;
 
-        if (distSq > CULL_DIST_SQ) {
+        if (!isSpectatedKiller && distSq > CULL_DIST_SQ) {
           vis.root.visible = false;
           vis.lastShotMs = Math.max(vis.lastShotMs, rp.lastShotMs);
           continue;
         }
-        vis.root.visible = true;
-        vis.nameplate.sprite.visible = distSq < NAMEPLATE_DIST_SQ;
+        // In true FPP Killer POV, hide the spectated killer's 3D head/body so the camera sits cleanly inside their eyes
+        vis.root.visible = !isSpectatedKiller;
+        vis.nameplate.sprite.visible = !isSpectatedKiller && distSq < NAMEPLATE_DIST_SQ;
 
         // Trigger visible muzzle flash, recoil & cyan laser tracer when remote player fires nearby in PVP
         if (rp.lastShotMs > vis.lastShotMs) {
@@ -2673,11 +2919,21 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
             if (rp.weapon === 'scissors') {
               vis.meleeSwing = 1.0;
             } else {
-              const weapons = ensureRemoteWeapons(vis);
               const isSniper = rp.weapon === 'surgeBlaster';
-              weapons[rp.weapon].muzzleAnchor.getWorldPosition(_remoteMuzzle);
               const fx = -Math.sin(vis.root.rotation.y);
               const fz = -Math.cos(vis.root.rotation.y);
+              if (isSpectatedKiller) {
+                const rx = Math.cos(vis.root.rotation.y);
+                const rz = -Math.sin(vis.root.rotation.y);
+                _remoteMuzzle.set(
+                  vis.root.position.x + fx * 0.85 + rx * 0.24,
+                  vis.root.position.y + 1.44,
+                  vis.root.position.z + fz * 0.85 + rz * 0.24,
+                );
+              } else {
+                const weapons = ensureRemoteWeapons(vis);
+                weapons[rp.weapon].muzzleAnchor.getWorldPosition(_remoteMuzzle);
+              }
               _remoteBeamEnd.set(
                 _remoteMuzzle.x + fx * (isSniper ? 42 : 26),
                 _remoteMuzzle.y,
@@ -2708,12 +2964,12 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
           weapons.scissors.group.visible = showWeapon && vis.weapon === 'scissors';
         }
 
-        // Half-rate skeletal pose evaluation for distant players (55m–165m) to keep 15-player fights silky smooth
+        // Half-rate skeletal pose evaluation for distant players (55m–165m), always full-rate for spectated killer
         const shouldAnimateThisFrame =
-          distSq < HALF_RATE_DIST_SQ || ((remoteFrameCounter + i) & 1) === 0;
+          isSpectatedKiller || distSq < HALF_RATE_DIST_SQ || ((remoteFrameCounter + i) & 1) === 0;
         if (!shouldAnimateThisFrame) continue;
 
-        const animDt = distSq < HALF_RATE_DIST_SQ ? dt : dt * 2;
+        const animDt = isSpectatedKiller || distSq < HALF_RATE_DIST_SQ ? dt : dt * 2;
 
         if (vis.isDead) {
           vis.rig.root.rotation.x = THREE.MathUtils.lerp(vis.rig.root.rotation.x, -Math.PI * 0.48, lerpAlpha);
@@ -2782,6 +3038,10 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
           vis.rig.root.rotation.x = THREE.MathUtils.lerp(vis.rig.root.rotation.x, 0, lerpAlpha);
           const remoteFrame = evaluateAnimationFrame(vis.anim, vis.animPhase, _zeroPose);
           vis.rig.applyPose(remoteFrame.pose, remoteFrame.rootOffsetY, animDt, false, false);
+        }
+
+        if (rp.isAdmin) {
+          vis.rig.updateAccessories(vis.emote ?? vis.anim, vis.animPhase, true, animDt);
         }
       }
 
@@ -2862,6 +3122,11 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
           zoneName,
           isDead,
           respawnTimer,
+          respawnDuration: RESPAWN_DELAY,
+          killerName,
+          killerWeapon,
+          killerIsBot: killerType === 'bot',
+          killerWasHeadshot,
           isRidingMetro,
           isSeatedInMetro,
           metroPrompt,

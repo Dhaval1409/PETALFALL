@@ -1976,6 +1976,93 @@ export function buildHeadpiece(style: Exclude<HeadpieceStyle, 'none'>): Animated
     clip2.position.set(-0.34, 0.99, 0.55);
     clip2.rotation.set(-0.16, -0.3, -0.18);
     group.add(clip2);
+  } else if (style === 'doctorAngerVein') {
+    // Admin Psycho Doctor: Classic Reflective Chrome Doctor's Forehead Mirror + Floating Comic Anime Anger Vein Mark (💢)
+    const strapMat = trackMat(
+      new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.72, metalness: 0.15 }),
+    );
+    const chromeMat = trackMat(
+      new THREE.MeshPhysicalMaterial({
+        color: 0xf8fafc,
+        metalness: 0.96,
+        roughness: 0.08,
+        clearcoat: 1.0,
+      }),
+    );
+    const inkMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0x111116,
+        emissive: 0x991b1b,
+        emissiveIntensity: 0.55,
+        roughness: 0.35,
+      }),
+    );
+    const veinAccentMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0xef4444,
+        emissive: 0xdc2626,
+        emissiveIntensity: 1.05,
+        roughness: 0.25,
+      }),
+    );
+
+    // Elastic black medical headband circling above brow
+    const band = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.66, 0.042, 10, 32)), strapMat);
+    band.rotation.x = Math.PI / 2;
+    band.position.set(0, 0.76, 0.02);
+    band.scale.set(1.02, 1.04, 1);
+    group.add(band);
+
+    // Chrome ball-joint mount + circular concave Doctor's reflective forehead mirror
+    const mount = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.065, 10, 8)), chromeMat);
+    mount.position.set(-0.24, 0.84, 0.67);
+    group.add(mount);
+
+    const mirrorGroup = new THREE.Group();
+    mirrorGroup.position.set(-0.26, 0.88, 0.74);
+    mirrorGroup.rotation.set(-0.14, -0.18, 0.08);
+    group.add(mirrorGroup);
+
+    const mirrorRim = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.24, 0.24, 0.036, 24)), strapMat);
+    mirrorRim.rotation.x = Math.PI / 2;
+    mirrorGroup.add(mirrorRim);
+
+    const mirrorDisc = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.215, 0.215, 0.042, 24)), chromeMat);
+    mirrorDisc.rotation.x = Math.PI / 2;
+    mirrorDisc.position.z = 0.004;
+    mirrorGroup.add(mirrorDisc);
+
+    const peephole = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.042, 0.042, 0.052, 14)), strapMat);
+    peephole.rotation.x = Math.PI / 2;
+    mirrorGroup.add(peephole);
+
+    // Floating Comic Anime Cross-Vein Anger Mark (💢) hovering above upper-right temple (matching artwork!)
+    const angerNode = new THREE.Group();
+    angerNode.position.set(0.66, 1.18, 0.42);
+    angerNode.rotation.set(0, 0.22, -0.18);
+    group.add(angerNode);
+    orbitingStars.push(angerNode);
+
+    for (let q = 0; q < 4; q++) {
+      const ang = (q * Math.PI) / 2 + Math.PI / 4;
+      const bracketCurve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(Math.cos(ang - 0.55) * 0.21, Math.sin(ang - 0.55) * 0.21, 0),
+        new THREE.Vector3(Math.cos(ang) * 0.085, Math.sin(ang) * 0.085, 0.015),
+        new THREE.Vector3(Math.cos(ang + 0.55) * 0.21, Math.sin(ang + 0.55) * 0.21, 0),
+      ]);
+      const outerBracket = new THREE.Mesh(
+        trackGeo(new THREE.TubeGeometry(bracketCurve, 12, 0.032, 8, false)),
+        inkMat,
+      );
+      angerNode.add(outerBracket);
+
+      const innerGlow = new THREE.Mesh(
+        trackGeo(new THREE.TubeGeometry(bracketCurve, 12, 0.016, 6, false)),
+        veinAccentMat,
+      );
+      innerGlow.position.z = 0.022;
+      angerNode.add(innerGlow);
+    }
   }
 
   return {
@@ -1992,6 +2079,13 @@ export function buildHeadpiece(style: Exclude<HeadpieceStyle, 'none'>): Animated
           // Lively subtle wolf ear twitch every few seconds
           const twitch = Math.pow(Math.max(0, Math.sin(t * 1.45 + i * 2.7)), 14) * 0.16;
           orbitingStars[i].rotation.z = -side * (0.14 + Math.sin(t * 2.1 + i) * 0.025 + twitch);
+        }
+      } else if (style === 'doctorAngerVein') {
+        // Comical anime throbbing anger mark pulse!
+        for (const mark of orbitingStars) {
+          const throb = 1 + Math.pow(Math.max(0, Math.sin(t * 6.2)), 4) * 0.24;
+          mark.scale.setScalar(throb);
+          mark.position.y = 1.18 + Math.sin(t * 4.5) * 0.03;
         }
       } else {
         for (let i = 0; i < orbitingStars.length; i++) {
@@ -2705,6 +2799,104 @@ export function buildShoulderOrnaments(style: Exclude<ShoulderStyle, 'none'>): A
       heartCharm.position.set(0.17, -0.24, 0);
       plushieSwingPivot.add(heartCharm);
     }
+  } else if (style === 'doctorStethoscope') {
+    // Admin Psycho Doctor: Realistic 3D Matte-Black Stethoscope Draped Around Neck with Chrome Earpieces & Swinging Diaphragm!
+    const rubberMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0x111318,
+        roughness: 0.62,
+        metalness: 0.14,
+      }),
+    );
+    const chromeMat = trackMat(
+      new THREE.MeshPhysicalMaterial({
+        color: 0xe2e8f0,
+        metalness: 0.94,
+        roughness: 0.14,
+        clearcoat: 0.9,
+      }),
+    );
+    const earTipMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0xf8fafc,
+        roughness: 0.38,
+        metalness: 0.05,
+      }),
+    );
+    const cyanSealMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0x38bdf8,
+        emissive: 0x0284c7,
+        emissiveIntensity: 0.75,
+        roughness: 0.2,
+        metalness: 0.25,
+      }),
+    );
+
+    // Main curved black rubber tubing looping cleanly behind the neck and down both sides of chest
+    const neckLoopCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(-0.46, 0.76, 0.56), // right chest (diaphragm end)
+      new THREE.Vector3(-0.48, 1.24, 0.42),
+      new THREE.Vector3(-0.42, 1.54, 0.06),
+      new THREE.Vector3(0.0, 1.56, -0.34), // behind collar
+      new THREE.Vector3(0.42, 1.54, 0.06),
+      new THREE.Vector3(0.48, 1.26, 0.42),
+      new THREE.Vector3(0.46, 0.88, 0.54), // left chest (binaural Y-junction)
+    ]);
+    const mainTube = new THREE.Mesh(
+      trackGeo(new THREE.TubeGeometry(neckLoopCurve, 40, 0.044, 10, false)),
+      rubberMat,
+    );
+    mainTube.castShadow = true;
+    group.add(mainTube);
+
+    // Left chest: brushed chrome Y-junction + twin curved stainless binaural ear-tubes + white ear tips
+    const yHub = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.052, 0.048, 0.12, 12)), chromeMat);
+    yHub.position.set(0.46, 0.85, 0.54);
+    group.add(yHub);
+
+    for (const s of [-1, 1]) {
+      const earCurve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(0.46, 0.82, 0.54),
+        new THREE.Vector3(0.46 + s * 0.16, 0.64, 0.58),
+        new THREE.Vector3(0.46 + s * 0.19, 0.44, 0.56),
+        new THREE.Vector3(0.46 + s * 0.09, 0.36, 0.55),
+      ]);
+      const armMesh = new THREE.Mesh(
+        trackGeo(new THREE.TubeGeometry(earCurve, 16, 0.022, 8, false)),
+        chromeMat,
+      );
+      group.add(armMesh);
+
+      const tip = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.042, 10, 8)), earTipMat);
+      tip.position.set(0.46 + s * 0.08, 0.355, 0.55);
+      tip.scale.set(1.15, 0.85, 0.85);
+      group.add(tip);
+    }
+
+    // Right chest: swinging circular chrome acoustic chestpiece diaphragm
+    plushieSwingPivot = new THREE.Group();
+    plushieSwingPivot.position.set(-0.46, 0.76, 0.56);
+    group.add(plushieSwingPivot);
+
+    const stem = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.026, 0.026, 0.14, 10)), chromeMat);
+    stem.position.set(0, -0.07, 0);
+    plushieSwingPivot.add(stem);
+
+    const chestRim = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.165, 0.165, 0.068, 22)), rubberMat);
+    chestRim.rotation.x = Math.PI / 2;
+    chestRim.position.set(0, -0.19, 0.01);
+    plushieSwingPivot.add(chestRim);
+
+    const chestFace = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.142, 0.142, 0.076, 22)), chromeMat);
+    chestFace.rotation.x = Math.PI / 2;
+    chestFace.position.set(0, -0.19, 0.012);
+    plushieSwingPivot.add(chestFace);
+
+    const centerDot = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.048, 0.048, 0.082, 14)), cyanSealMat);
+    centerDot.rotation.x = Math.PI / 2;
+    centerDot.position.set(0, -0.19, 0.016);
+    plushieSwingPivot.add(centerDot);
   }
 
   return {
@@ -4173,4 +4365,176 @@ export function buildPhantomSpirit(): ExtraWingRigHandle {
     texs,
   };
 }
+
+// ============================================================================
+// 8. ADMIN PSYCHO DOCTOR: GIANT GLOWING BLUE SYRINGE BACK ACCESSORY
+// ============================================================================
+
+export function buildGiantSyringeBack(): ExtraWingRigHandle {
+  const group = new THREE.Group();
+  group.name = 'Accessory_GiantBlueSyringe_Back';
+  const geos: THREE.BufferGeometry[] = [];
+  const mats: THREE.Material[] = [];
+  const texs: THREE.Texture[] = [];
+
+  const trackGeo = <T extends THREE.BufferGeometry>(g: T): T => {
+    geos.push(g);
+    return g;
+  };
+  const trackMat = <T extends THREE.Material>(m: T): T => {
+    mats.push(m);
+    return m;
+  };
+
+  // Procedural crisp white measurement graduation texture wrapped around the glass barrel
+  const tickCanvas = document.createElement('canvas');
+  tickCanvas.width = 256;
+  tickCanvas.height = 512;
+  const tctx = tickCanvas.getContext('2d');
+  if (tctx) {
+    tctx.clearRect(0, 0, 256, 512);
+    tctx.fillStyle = 'rgba(224, 242, 254, 0.22)';
+    tctx.fillRect(0, 0, 256, 512);
+    tctx.fillStyle = '#ffffff';
+    for (let i = 0; i < 16; i++) {
+      const y = 44 + i * 26;
+      const major = i % 3 === 0;
+      tctx.fillRect(16, y, major ? 62 : 34, major ? 6 : 3);
+      tctx.fillRect(144, y, major ? 62 : 34, major ? 6 : 3);
+    }
+    tctx.font = 'bold 26px system-ui, sans-serif';
+    tctx.fillText('50mL', 84, 72);
+    tctx.fillText('30mL', 84, 228);
+    tctx.fillText('10mL', 84, 384);
+  }
+  const tickTex = new THREE.CanvasTexture(tickCanvas);
+  tickTex.colorSpace = THREE.SRGBColorSpace;
+  texs.push(tickTex);
+
+  const glassMat = trackMat(
+    new THREE.MeshPhysicalMaterial({
+      color: 0xe0f2fe,
+      map: tickTex,
+      roughness: 0.08,
+      metalness: 0.06,
+      clearcoat: 1.0,
+      transparent: true,
+      opacity: 0.56,
+    }),
+  );
+  const serumMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x0ea5e9,
+      emissive: 0x0284c7,
+      emissiveIntensity: 1.35,
+      roughness: 0.16,
+      metalness: 0.1,
+    }),
+  );
+  const bubbleMat = trackMat(
+    new THREE.MeshBasicMaterial({
+      color: 0xe0f2fe,
+      transparent: true,
+      opacity: 0.85,
+    }),
+  );
+  const chromeMat = trackMat(
+    new THREE.MeshPhysicalMaterial({
+      color: 0xf1f5f9,
+      metalness: 0.94,
+      roughness: 0.14,
+      clearcoat: 0.9,
+    }),
+  );
+  const rubberMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x1e293b,
+      roughness: 0.62,
+      metalness: 0.16,
+    }),
+  );
+
+  // Strapped diagonally across the back (plunger over right shoulder, gleaming needle tip down-left)
+  const leftPivot = new THREE.Group();
+  leftPivot.position.set(0.05, 0.2, -0.22);
+  leftPivot.rotation.set(0.08, 0, -0.68);
+  group.add(leftPivot);
+
+  const rightPivot = new THREE.Group();
+  group.add(rightPivot);
+
+  // Main giant clear syringe barrel
+  const barrel = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.36, 0.36, 2.05, 24)), glassMat);
+  barrel.castShadow = true;
+  leftPivot.add(barrel);
+
+  // Glowing electric-blue serum core (spinGroup pulses subtly!)
+  const spinGroup = new THREE.Group();
+  leftPivot.add(spinGroup);
+
+  const serum = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.305, 0.305, 1.56, 22)), serumMat);
+  serum.position.y = -0.14;
+  spinGroup.add(serum);
+
+  const bubbleGeo = trackGeo(new THREE.SphereGeometry(0.065, 8, 8));
+  for (const [bx, by, bz, bs] of [
+    [0.12, -0.42, 0.11, 1.15],
+    [-0.14, 0.05, -0.09, 0.85],
+    [0.09, 0.36, -0.1, 0.75],
+    [-0.08, -0.68, 0.08, 0.7],
+  ] as Array<[number, number, number, number]>) {
+    const bub = new THREE.Mesh(bubbleGeo, bubbleMat);
+    bub.position.set(bx, by, bz);
+    bub.scale.setScalar(bs);
+    spinGroup.add(bub);
+  }
+
+  // Rubber plunger piston stopper
+  const stopper = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.32, 0.32, 0.2, 20)), rubberMat);
+  stopper.position.y = 0.72;
+  leftPivot.add(stopper);
+
+  // Top chrome finger flange + plunger rod + wide thumb pad
+  const flange = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.18, 0.11, 0.52)), chromeMat);
+  flange.position.y = 1.06;
+  leftPivot.add(flange);
+
+  const plungerRod = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.085, 0.085, 0.88, 14)), chromeMat);
+  plungerRod.position.y = 1.5;
+  leftPivot.add(plungerRod);
+
+  const thumbPad = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.36, 0.36, 0.1, 20)), chromeMat);
+  thumbPad.position.y = 1.96;
+  leftPivot.add(thumbPad);
+
+  // Bottom chrome Luer collar + tapered nozzle + razor needle + glowing cyan drop
+  const frontCollar = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.38, 0.38, 0.11, 22)), chromeMat);
+  frontCollar.position.y = -1.04;
+  leftPivot.add(frontCollar);
+
+  const luerCone = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.24, 0.1, 0.36, 16)), rubberMat);
+  luerCone.position.y = -1.26;
+  leftPivot.add(luerCone);
+
+  const needle = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.045, 0.015, 1.38, 12)), chromeMat);
+  needle.position.y = -2.1;
+  leftPivot.add(needle);
+
+  const droplet = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.075, 10, 8)), serumMat);
+  droplet.position.y = -2.8;
+  droplet.scale.set(0.85, 1.4, 0.85);
+  leftPivot.add(droplet);
+
+  return {
+    group,
+    leftPivot,
+    rightPivot,
+    spinGroup,
+    style: 'giantSyringe',
+    geos,
+    mats,
+    texs,
+  };
+}
+
 

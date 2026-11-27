@@ -141,6 +141,11 @@ export interface ArenaHudSnapshot {
   zoneName: string;
   isDead: boolean;
   respawnTimer: number;
+  respawnDuration: number;
+  killerName: string | null;
+  killerWeapon: string | null;
+  killerIsBot: boolean;
+  killerWasHeadshot: boolean;
   isRidingMetro: boolean;
   isSeatedInMetro: boolean;
   metroPrompt: string | null;

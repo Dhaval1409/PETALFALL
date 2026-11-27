@@ -817,11 +817,159 @@ function createBurgerProp(): PropHandle {
   };
 }
 
+function createGiantSyringeProp(): PropHandle {
+  const group = new THREE.Group();
+  group.name = 'Prop_GiantBlueSyringe';
+  const geos: THREE.BufferGeometry[] = [];
+  const mats: THREE.Material[] = [];
+
+  const trackGeo = <T extends THREE.BufferGeometry>(g: T): T => {
+    geos.push(g);
+    return g;
+  };
+  const trackMat = <T extends THREE.Material>(m: T): T => {
+    mats.push(m);
+    return m;
+  };
+
+  const glassMat = trackMat(
+    new THREE.MeshPhysicalMaterial({
+      color: 0xe0f2fe,
+      roughness: 0.08,
+      metalness: 0.05,
+      clearcoat: 1.0,
+      transparent: true,
+      opacity: 0.42,
+    }),
+  );
+  const serumMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x0ea5e9,
+      emissive: 0x0284c7,
+      emissiveIntensity: 1.15,
+      roughness: 0.18,
+      metalness: 0.1,
+    }),
+  );
+  const chromeMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xe2e8f0,
+      metalness: 0.92,
+      roughness: 0.16,
+    }),
+  );
+  const darkRubberMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x1e293b,
+      roughness: 0.65,
+      metalness: 0.15,
+    }),
+  );
+  const bubbleMat = trackMat(
+    new THREE.MeshBasicMaterial({
+      color: 0xbae6fd,
+      transparent: true,
+      opacity: 0.85,
+    }),
+  );
+
+  const holder = new THREE.Group();
+  // Held upright/angled forward like the Hospital Chase Doctor raising the syringe
+  holder.position.set(0, -0.05, 0.28);
+  holder.rotation.set(Math.PI * 0.42, 0, 0);
+  group.add(holder);
+
+  // Main transparent barrel
+  const barrel = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.24, 0.24, 1.38, 20)), glassMat);
+  barrel.position.y = 0.28;
+  holder.add(barrel);
+
+  // Glowing electric-blue serum inside barrel
+  const serum = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.205, 0.205, 1.06, 18)), serumMat);
+  serum.position.y = 0.4;
+  holder.add(serum);
+
+  // Floating bubbles inside serum
+  const bubbleGeo = trackGeo(new THREE.SphereGeometry(0.042, 8, 8));
+  const bubbleSpecs: Array<[number, number, number, number]> = [
+    [0.08, 0.22, 0.09, 1.1],
+    [-0.09, 0.48, -0.06, 0.85],
+    [0.05, 0.68, -0.08, 0.7],
+    [-0.06, 0.12, 0.08, 0.65],
+  ];
+  for (const [bx, by, bz, bs] of bubbleSpecs) {
+    const b = new THREE.Mesh(bubbleGeo, bubbleMat);
+    b.position.set(bx, by, bz);
+    b.scale.setScalar(bs);
+    holder.add(b);
+  }
+
+  // White measurement rings along glass barrel
+  const tickMat = trackMat(new THREE.MeshBasicMaterial({ color: 0xf8fafc }));
+  for (let i = 0; i < 6; i++) {
+    const tick = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.14, 0.018, 0.015)), tickMat);
+    tick.position.set(0, -0.18 + i * 0.18, 0.242);
+    holder.add(tick);
+  }
+
+  // Black rubber plunger stopper
+  const stopper = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.215, 0.215, 0.14, 18)), darkRubberMat);
+  stopper.position.y = -0.18;
+  holder.add(stopper);
+
+  // Finger flange grip wings
+  const flange = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.76, 0.075, 0.34)), chromeMat);
+  flange.position.y = -0.42;
+  holder.add(flange);
+
+  // Plunger rod + T-handle cap
+  const rod = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.055, 0.055, 0.62, 12)), chromeMat);
+  rod.position.y = -0.72;
+  holder.add(rod);
+
+  const thumbCap = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.24, 0.24, 0.07, 18)), chromeMat);
+  thumbCap.position.y = -1.04;
+  holder.add(thumbCap);
+
+  // Front chrome nozzle collar + tapered Luer cone
+  const frontCap = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.25, 0.25, 0.08, 18)), chromeMat);
+  frontCap.position.y = 0.99;
+  holder.add(frontCap);
+
+  const nozzle = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.07, 0.16, 0.24, 16)), darkRubberMat);
+  nozzle.position.y = 1.14;
+  holder.add(nozzle);
+
+  // Long gleaming needle + glowing blue serum droplet at tip
+  const needle = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.012, 0.032, 0.88, 10)), chromeMat);
+  needle.position.y = 1.66;
+  holder.add(needle);
+
+  const droplet = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.048, 10, 8)), serumMat);
+  droplet.position.y = 2.11;
+  droplet.scale.set(0.85, 1.35, 0.85);
+  holder.add(droplet);
+
+  return {
+    group,
+    updateEffects(_animation, animTime, _isPlaying) {
+      const pulse = 0.92 + Math.sin(animTime * 6.5) * 0.22;
+      droplet.scale.set(0.85 * pulse, 1.35 * pulse, 0.85 * pulse);
+      serumMat.emissiveIntensity = 1.05 + Math.sin(animTime * 4.2) * 0.28;
+    },
+    dispose() {
+      geos.forEach((g) => g.dispose());
+      mats.forEach((m) => m.dispose());
+    },
+  };
+}
+
 export function createEquippedProp(item: EquippedItem): PropHandle | null {
   if (item === 'bat') return createBaseballBatProp();
   if (item === 'pistol') return createPistolProp();
   if (item === 'rifle') return createRifleProp();
   if (item === 'burger') return createBurgerProp();
+  if (item === 'giantSyringe') return createGiantSyringeProp();
   if (item === 'surgeGun' || item === 'surgeBlaster' || item === 'scissors') {
     return createArenaWeaponPropAdapter(item);
   }

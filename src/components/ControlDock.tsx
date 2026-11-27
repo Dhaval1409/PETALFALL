@@ -204,6 +204,7 @@ function getOutfitRarity(outfit: OutfitRecord): Exclude<RarityTier, 'all'> {
 
 const WING_OPTIONS: Array<{ id: WingStyle; label: string; rarity: Exclude<RarityTier, 'all'>; tint: string }> = [
   { id: 'none', label: 'None', rarity: 'classic', tint: '#475569' },
+  { id: 'giantSyringe', label: 'Giant Blue Syringe', rarity: 'mythic', tint: '#0ea5e9' },
   { id: 'obsidianGreatsword', label: 'Rune Greatsword', rarity: 'mythic', tint: '#60a5fa' },
   { id: 'phantomSpirit', label: 'Phantom Spirit', rarity: 'mythic', tint: '#f8fafc' },
   { id: 'cobaltQuad', label: 'Cobalt Quad Wings', rarity: 'mythic', tint: '#2563eb' },
@@ -217,6 +218,7 @@ const WING_OPTIONS: Array<{ id: WingStyle; label: string; rarity: Exclude<Rarity
 
 const HEADPIECE_OPTIONS: Array<{ id: HeadpieceStyle; label: string; rarity: Exclude<RarityTier, 'all'>; tint: string }> = [
   { id: 'none', label: 'None', rarity: 'classic', tint: '#475569' },
+  { id: 'doctorAngerVein', label: 'Doctor Mirror + 💢', rarity: 'mythic', tint: '#ef4444' },
   { id: 'backwardsCap', label: 'Backwards Cap', rarity: 'mythic', tint: '#94a3b8' },
   { id: 'catBowHeadphones', label: 'Cat Bow Phones', rarity: 'mythic', tint: '#f8fafc' },
   { id: 'skyStarHeadphones', label: 'Sky Star Phones', rarity: 'mythic', tint: '#93c5fd' },
@@ -231,6 +233,7 @@ const HEADPIECE_OPTIONS: Array<{ id: HeadpieceStyle; label: string; rarity: Excl
 
 const SHOULDER_OPTIONS: Array<{ id: ShoulderStyle; label: string; rarity: Exclude<RarityTier, 'all'>; tint: string }> = [
   { id: 'none', label: 'None', rarity: 'classic', tint: '#475569' },
+  { id: 'doctorStethoscope', label: 'Doctor Stethoscope', rarity: 'mythic', tint: '#38bdf8' },
   { id: 'kittyPurse', label: 'Heart Purse + Chain', rarity: 'mythic', tint: '#f8fafc' },
   { id: 'skyStarPurse', label: 'Sky Star Bag', rarity: 'mythic', tint: '#93c5fd' },
   { id: 'wolfMantle', label: 'Plaid Scarf + Fur', rarity: 'mythic', tint: '#94a3b8' },
@@ -376,6 +379,7 @@ const EQUIP_ITEMS: Array<{
   tint: string;
 }> = [
   { id: 'none', label: 'Unarmed', detail: 'Empty Hand', group: 'classic', rarity: 'classic', tint: '#64748b' },
+  { id: 'giantSyringe', label: 'Giant Blue Syringe', detail: 'Doctor Chase Prop', group: 'surge', rarity: 'mythic', tint: '#0ea5e9' },
   { id: 'surgeGun', label: 'MED-50 Surge AR', detail: 'Syringe Assault', group: 'surge', rarity: 'mythic', tint: '#38bdf8' },
   { id: 'surgeBlaster', label: 'AMP-10 Sniper', detail: '1-Shot Syringe', group: 'surge', rarity: 'mythic', tint: '#f43f5e' },
   { id: 'scissors', label: 'Surge Scissors', detail: '1-Shot Melee', group: 'surge', rarity: 'legendary', tint: '#a855f7' },

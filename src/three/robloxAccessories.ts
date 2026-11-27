@@ -13,6 +13,7 @@ import {
   buildCosmicBack,
   buildCrystalWings,
   buildForestWings,
+  buildGiantSyringeBack,
   buildHeadpiece,
   buildObsidianGreatsword,
   buildPhantomSpirit,
@@ -1121,6 +1122,8 @@ export class RobloxAccessoriesLayer {
         this.wingRig = buildObsidianGreatsword();
       } else if (next.wingStyle === 'phantomSpirit') {
         this.wingRig = buildPhantomSpirit();
+      } else if (next.wingStyle === 'giantSyringe') {
+        this.wingRig = buildGiantSyringeBack();
       }
       if (this.wingRig) {
         this.wingAnchor.add(this.wingRig.group);
@@ -1225,6 +1228,16 @@ export class RobloxAccessoriesLayer {
         this.wingRig.rightPivot.rotation.z = Math.sin(t * 3.1) * chainAmp;
         this.wingRig.rightPivot.rotation.x = Math.cos(t * 2.3) * chainAmp * 0.65;
         this.wingRig.rightPivot.rotation.y = Math.sin(t * 1.9) * 0.14;
+      } else if (this.wingRig.style === 'giantSyringe') {
+        // Giant glowing blue syringe stays strapped diagonally across back with subtle recoil/run sway
+        const swayAmp = isFlying ? 0.045 : isMovingFast ? 0.032 : 0.014;
+        this.wingRig.leftPivot.rotation.z = -0.68 + Math.sin(t * 3.2) * swayAmp;
+        this.wingRig.leftPivot.rotation.y = 0;
+        if (this.wingRig.spinGroup) {
+          // Subtle glowing serum bubble pulse inside the syringe barrel
+          const pulse = 1 + Math.sin(t * 4.5) * 0.045;
+          this.wingRig.spinGroup.scale.set(1, pulse, 1);
+        }
       } else if (this.wingRig.style === 'phantomSpirit') {
         // Towering spectral phantom Stand floats & breathes menacingly behind the character with claw sway
         const bob = Math.sin(t * 2.1) * (isFlying ? 0.18 : 0.11);
