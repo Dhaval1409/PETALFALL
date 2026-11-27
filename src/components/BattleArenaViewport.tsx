@@ -482,6 +482,8 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
       targetPos: THREE.Vector3;
       targetYaw: number;
       anim: 'idle' | 'walk' | 'run' | 'jump';
+      emote: AnimationName | null;
+      emoteTime: number;
       inPvpZone: boolean;
       weapon: ArenaWeaponId;
       hp: number;
@@ -2518,6 +2520,8 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
             targetPos: new THREE.Vector3(rp.x, rp.y, rp.z),
             targetYaw: rp.yaw,
             anim: rp.anim,
+            emote: rp.emote,
+            emoteTime: 0,
             inPvpZone: rp.inPvpZone,
             weapon: rp.weapon,
             hp: rp.hp,
@@ -2537,6 +2541,10 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
           vis.targetPos.set(rp.x, rp.y, rp.z);
           vis.targetYaw = rp.yaw;
           vis.anim = rp.anim;
+          if (vis.emote !== rp.emote) {
+            vis.emote = rp.emote;
+            vis.emoteTime = 0;
+          }
           vis.inPvpZone = rp.inPvpZone;
           vis.weapon = rp.weapon;
           vis.hp = rp.hp;
@@ -2629,8 +2637,8 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
         vis.meleeSwing = Math.max(0, vis.meleeSwing - dt * 3.1);
         vis.animPhase += dt;
 
-        // Show remote player's equipped weapon ONLY inside Hospital PVP while alive
-        const showWeapon = vis.inPvpZone && !vis.isDead;
+        // Show remote player's equipped weapon ONLY inside Hospital PVP while alive & not emoting
+        const showWeapon = vis.inPvpZone && !vis.isDead && !vis.emote;
         vis.weapons.surgeGun.group.visible = showWeapon && vis.weapon === 'surgeGun';
         vis.weapons.surgeBlaster.group.visible = showWeapon && vis.weapon === 'surgeBlaster';
         vis.weapons.scissors.group.visible = showWeapon && vis.weapon === 'scissors';
@@ -2639,6 +2647,17 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
           vis.rig.root.rotation.x = THREE.MathUtils.lerp(vis.rig.root.rotation.x, -Math.PI * 0.48, lerpAlpha);
           const deadFrame = evaluateAnimationFrame('idle', vis.animPhase, _zeroPose);
           vis.rig.applyPose(deadFrame.pose, deadFrame.rootOffsetY, dt, false, false);
+        } else if (vis.emote) {
+          vis.rig.root.rotation.x = THREE.MathUtils.lerp(vis.rig.root.rotation.x, 0, lerpAlpha);
+          vis.emoteTime += dt;
+          const emoteFrame = evaluateAnimationFrame(vis.emote, vis.emoteTime, _zeroPose);
+          vis.rig.applyPose(emoteFrame.pose, emoteFrame.rootOffsetY, dt, true, false, {
+            offsetX: emoteFrame.rootOffsetX,
+            offsetZ: emoteFrame.rootOffsetZ,
+            pitchX: emoteFrame.rootPitchX,
+            yawY: emoteFrame.rootYawY,
+            directRootRotation: emoteFrame.directRootRotation,
+          });
         } else if (vis.inPvpZone) {
           vis.rig.root.rotation.x = THREE.MathUtils.lerp(vis.rig.root.rotation.x, 0, lerpAlpha);
           const moveNorm = vis.anim === 'run' ? 1 : vis.anim === 'walk' ? 0.55 : 0;
@@ -2711,6 +2730,7 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
         z: playerPos.z,
         yaw,
         anim: localAnimState,
+        emote: showcaseEmote,
         inPvpZone,
         weapon: activeWeapon,
         hp: Math.round(hp),

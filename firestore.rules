@@ -332,7 +332,7 @@ service cloud.firestore {
         ]) &&
         data.keys().hasOnly([
           'uid', 'roomId', 'displayName', 'bodyType', 'skinColor', 'hairStyle', 'hairColor',
-          'faceExpression', 'outfitId', 'x', 'y', 'z', 'yaw', 'anim', 'inPvpZone',
+          'faceExpression', 'outfitId', 'x', 'y', 'z', 'yaw', 'anim', 'emote', 'inPvpZone',
           'weapon', 'hp', 'isDead', 'lastShotMs',
           'isAdmin', 'updatedAtMs', 'updatedAt'
         ]) &&
@@ -350,6 +350,7 @@ service cloud.firestore {
         data.z is number && data.z >= -1200 && data.z <= 1200 &&
         data.yaw is number && data.yaw >= -100 && data.yaw <= 100 &&
         data.anim in ['idle', 'walk', 'run', 'jump'] &&
+        (!('emote' in data) || (data.emote is string && data.emote.size() <= 32)) &&
         data.inPvpZone is bool &&
         (!('weapon' in data) || data.weapon in ['surgeGun', 'surgeBlaster', 'scissors']) &&
         (!('hp' in data) || (data.hp is number && data.hp >= 0 && data.hp <= 100)) &&

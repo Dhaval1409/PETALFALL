@@ -294,6 +294,7 @@
         "z": { "type": "number" },
         "yaw": { "type": "number" },
         "anim": { "type": "string", "enum": ["idle", "walk", "run", "jump"] },
+        "emote": { "type": "string", "minLength": 0, "maxLength": 32 },
         "inPvpZone": { "type": "boolean" },
         "weapon": { "type": "string", "enum": ["surgeGun", "surgeBlaster", "scissors"] },
         "hp": { "type": "number" },

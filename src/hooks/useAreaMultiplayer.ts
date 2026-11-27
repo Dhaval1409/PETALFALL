@@ -14,7 +14,7 @@ import {
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../firebase';
 import type { ArenaWeaponId } from '../types/arena';
-import type { BodyType, FaceExpression, HairStyle } from '../types/rig';
+import type { AnimationName, BodyType, FaceExpression, HairStyle } from '../types/rig';
 
 export const MAX_AREA_PLAYERS = 15;
 const STALE_PLAYER_MS = 45_000;
@@ -48,6 +48,7 @@ export interface RemoteArenaPlayer {
   z: number;
   yaw: number;
   anim: RemoteAnimState;
+  emote: AnimationName | null;
   inPvpZone: boolean;
   weapon: ArenaWeaponId;
   hp: number;
@@ -63,6 +64,7 @@ export interface LocalArenaPose {
   z: number;
   yaw: number;
   anim: RemoteAnimState;
+  emote: AnimationName | null;
   inPvpZone: boolean;
   weapon: ArenaWeaponId;
   hp: number;
@@ -156,6 +158,7 @@ export function useAreaMultiplayer({
     z: 36,
     yaw: Math.PI,
     anim: 'idle',
+    emote: null,
     inPvpZone: false,
     weapon: 'surgeGun',
     hp: 100,
@@ -204,6 +207,7 @@ export function useAreaMultiplayer({
           z: Math.round(clampNum(pose.z, -1200, 1200) * 100) / 100,
           yaw: Math.round(clampNum(pose.yaw, -100, 100) * 1000) / 1000,
           anim: pose.anim,
+          emote: (pose.emote || '').slice(0, 32),
           inPvpZone: Boolean(pose.inPvpZone),
           weapon: sanitizeWeaponId(pose.weapon),
           hp: Math.round(clampNum(pose.hp, 0, 100)),
@@ -334,6 +338,10 @@ export function useAreaMultiplayer({
               z: Number(data.z || 0),
               yaw: Number(data.yaw || 0),
               anim,
+              emote:
+                typeof data.emote === 'string' && data.emote.length > 0
+                  ? (data.emote as AnimationName)
+                  : null,
               inPvpZone: Boolean(data.inPvpZone),
               weapon: sanitizeWeaponId(data.weapon),
               hp: typeof data.hp === 'number' ? clampNum(data.hp, 0, 100) : 100,
@@ -425,6 +433,7 @@ export function useAreaMultiplayer({
     (pose: LocalArenaPose) => {
       const prev = lastPoseRef.current;
       const combatStateChanged =
+        pose.emote !== prev.emote ||
         pose.weapon !== prev.weapon ||
         pose.isDead !== prev.isDead ||
         pose.inPvpZone !== prev.inPvpZone ||
