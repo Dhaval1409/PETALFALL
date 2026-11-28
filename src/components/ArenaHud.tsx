@@ -1,8 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import {
+  Bike,
+  Car,
   Crosshair,
   Eye,
   Flame,
+  Lock,
   Map as MapIcon,
   RotateCcw,
   Scissors,
@@ -21,8 +24,9 @@ import type {
   ArenaCommandBridge,
   ArenaHudSnapshot,
   ArenaWeaponId,
+  SakuraVehicleId,
 } from '../types/arena';
-import { ARENA_WEAPON_LIST, ARENA_WEAPONS } from '../types/arena';
+import { ARENA_WEAPON_LIST, ARENA_WEAPONS, SAKURA_VEHICLE_LIST, SAKURA_VEHICLES } from '../types/arena';
 import type { AnimationName } from '../types/rig';
 import { FAST_TRAVEL_SPOTS } from '../three/sakuraTextures';
 
@@ -35,6 +39,7 @@ interface ArenaHudProps {
   playerCount: number;
   maxPlayers: number;
   isAdmin: boolean;
+  playerLevel: number;
 }
 
 const QUICK_EMOTES: Array<{ id: AnimationName; label: string }> = [
@@ -64,8 +69,10 @@ export function ArenaHud({
   playerCount,
   maxPlayers,
   isAdmin,
+  playerLevel,
 }: ArenaHudProps) {
   const [mapOpen, setMapOpen] = useState(false);
+  const [garageOpen, setGarageOpen] = useState(false);
   const [isTouch, setIsTouch] = useState<boolean>(detectTouchHud);
   const minimapCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const radarCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -111,6 +118,7 @@ export function ArenaHud({
       if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
       if (e.code === 'KeyM') {
         e.preventDefault();
+        setGarageOpen(false);
         setMapOpen((prev) => {
           const next = !prev;
           if (next && document.pointerLockElement) {
@@ -118,13 +126,24 @@ export function ArenaHud({
           }
           return next;
         });
-      } else if (e.code === 'Escape' && mapOpen) {
+      } else if (e.code === 'KeyG' && isAdmin && !hud.inPvpZone && !hud.isDead && !hud.isRidingMetro) {
+        e.preventDefault();
         setMapOpen(false);
+        setGarageOpen((prev) => {
+          const next = !prev;
+          if (next && document.pointerLockElement) {
+            document.exitPointerLock?.();
+          }
+          return next;
+        });
+      } else if (e.code === 'Escape' && (mapOpen || garageOpen)) {
+        setMapOpen(false);
+        setGarageOpen(false);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [mapOpen]);
+  }, [isAdmin, mapOpen, garageOpen, hud.inPvpZone, hud.isDead, hud.isRidingMetro]);
 
   // Redraw live Sakura Circular Radar & Full Map Drawer throttled to ~8Hz so 2D canvas doesn't bottleneck mobile FPS
   const lastRadarDrawRef = useRef({ time: 0, x: Number.NaN, z: Number.NaN, yaw: Number.NaN, bots: -1 });
@@ -197,6 +216,44 @@ export function ArenaHud({
           </span>
         )}
       </button>
+
+      {/* 1A-2. Admin-Only Safe-Zone Vehicle Garage / Dismount Trigger */}
+      {isAdmin && !hud.inPvpZone && !hud.isDead && !hud.isRidingMetro && (
+        <div
+          className="fixed z-20 flex items-center gap-1.5 pointer-events-auto"
+          style={{
+            left: isTouch
+              ? 'calc(66px + env(safe-area-inset-left, 0px))'
+              : 'calc(92px + env(safe-area-inset-left, 0px))',
+            top: 'calc(44px + env(safe-area-inset-top, 0px))',
+          }}
+        >
+          <button
+            type="button"
+            onClick={() => {
+              setMapOpen(false);
+              setGarageOpen(true);
+            }}
+            title="Open Sakura Vehicle Garage [G]"
+            className={`flex items-center gap-1 rounded-full bg-black/62 hover:bg-pink-600/80 border border-pink-300/45 text-white font-bold shadow-[0_4px_12px_rgba(0,0,0,0.45)] cursor-pointer active:scale-95 transition ${
+              isTouch ? 'h-8 px-2.5 text-[10px]' : 'h-8 px-3 text-[11px]'
+            }`}
+          >
+            <Car className="w-3.5 h-3.5 text-pink-300 shrink-0" />
+            <span>{hud.activeVehicle ? SAKURA_VEHICLES[hud.activeVehicle].shortName : 'Ride'}</span>
+          </button>
+          {hud.activeVehicle && (
+            <button
+              type="button"
+              onClick={() => commands?.selectVehicle?.(null)}
+              title="Dismount Vehicle"
+              className="h-8 px-2.5 rounded-full bg-rose-600/85 hover:bg-rose-500 border border-rose-200/45 text-white text-[10px] font-bold shadow cursor-pointer active:scale-95 transition"
+            >
+              Exit
+            </button>
+          )}
+        </div>
+      )}
 
       {/* 1B. Top-Center Ultra-Compact Zone Indicator + Mobile Vitals Strip */}
       <div
@@ -661,6 +718,110 @@ export function ArenaHud({
         </div>
       )}
 
+      {/* 7B. Admin-Only Sakura Village Vehicle Garage Modal [G] */}
+      {isAdmin && garageOpen && !hud.inPvpZone && !hud.isDead && (
+        <div className="fixed inset-0 z-30 flex items-center justify-center bg-slate-950/65 backdrop-blur-xs pointer-events-auto p-4">
+          <div className="w-[min(640px,96vw)] max-h-[86vh] overflow-y-auto rounded-2xl bg-[#0d1222]/96 border border-pink-400/30 p-5 shadow-[0_24px_70px_rgba(0,0,0,0.75)]">
+            <div className="flex items-center justify-between gap-3 pb-3 border-b border-white/10">
+              <div className="flex items-center gap-2">
+                <Car className="w-4 h-4 text-pink-300" />
+                <div>
+                  <h3 className="font-display text-sm font-bold tracking-wider uppercase text-white">
+                    Admin Exclusive Garage
+                  </h3>
+                  <p className="text-[11px] text-slate-400">
+                    Your Level: <strong className="text-pink-300">Lv.{playerLevel}</strong> · Admin All-Access Vehicles
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setGarageOpen(false)}
+                className="p-1.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.15] text-slate-300 hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {SAKURA_VEHICLE_LIST.map((v) => {
+                const unlocked = isAdmin || playerLevel >= v.unlockLevel;
+                const isRiding = hud.activeVehicle === v.id;
+                const Icon = v.id === 'supercar' ? Car : v.id === 'hoverboard' ? Zap : Bike;
+                return (
+                  <div
+                    key={v.id}
+                    className={`rounded-xl border p-3.5 flex flex-col justify-between gap-3 transition ${
+                      isRiding
+                        ? 'bg-pink-500/15 border-pink-400/70 shadow-[0_0_24px_rgba(244,114,182,0.22)]'
+                        : unlocked
+                          ? 'bg-white/[0.04] border-white/12 hover:border-pink-300/45'
+                          : 'bg-white/[0.02] border-white/8 opacity-65'
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <div
+                          className="w-9 h-9 rounded-lg flex items-center justify-center shrink-0 border border-white/15"
+                          style={{ backgroundColor: `${v.accentHex}24`, color: v.accentHex }}
+                        >
+                          <Icon className="w-4 h-4" />
+                        </div>
+                        <div className="min-w-0">
+                          <div className="text-xs font-bold text-white truncate">{v.name}</div>
+                          <div className="text-[10.5px] text-slate-400 truncate">{v.tagline}</div>
+                        </div>
+                      </div>
+                      <span
+                        className={`shrink-0 px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                          unlocked
+                            ? 'bg-emerald-500/15 border-emerald-400/40 text-emerald-300'
+                            : 'bg-slate-800 border-white/10 text-slate-400'
+                        }`}
+                      >
+                        Lv.{v.unlockLevel}
+                      </span>
+                    </div>
+
+                    <div className="flex items-center justify-between text-[10.5px] text-slate-300 font-mono-num">
+                      <span>Cruise {Math.round(v.maxSpeed * 3.6)} km/h</span>
+                      <span style={{ color: v.accentHex }}>Boost {Math.round(v.boostSpeed * 3.6)} km/h</span>
+                    </div>
+
+                    <button
+                      type="button"
+                      disabled={!unlocked}
+                      onClick={() => {
+                        commands?.selectVehicle?.(isRiding ? null : (v.id as SakuraVehicleId));
+                        setGarageOpen(false);
+                      }}
+                      className={`w-full py-1.5 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition ${
+                        !unlocked
+                          ? 'bg-slate-800/80 text-slate-500 cursor-not-allowed'
+                          : isRiding
+                            ? 'bg-rose-500/90 hover:bg-rose-400 text-white cursor-pointer'
+                            : 'bg-pink-500 hover:bg-pink-400 text-white cursor-pointer'
+                      }`}
+                    >
+                      {!unlocked ? (
+                        <>
+                          <Lock className="w-3.5 h-3.5" />
+                          <span>Requires Level {v.unlockLevel}</span>
+                        </>
+                      ) : isRiding ? (
+                        <span>Dismount</span>
+                      ) : (
+                        <span>Ride Now</span>
+                      )}
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* 8. Sakura Metro Interactive Prompt (Zero Blur) */}
       {hud.metroPrompt && !hud.isDead && (
         <div className="fixed top-14 sm:top-20 left-1/2 -translate-x-1/2 z-20 pointer-events-auto flex items-center gap-1.5 px-2.5 sm:px-3.5 py-1 rounded-full bg-black/68 border border-white/35 text-[11px] sm:text-xs text-white shadow-lg">
@@ -899,6 +1060,20 @@ export function ArenaHud({
                 <Swords className="w-3.5 h-3.5" />
                 <span>Enter Hospital PVP</span>
               </button>
+
+              {isAdmin && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMapOpen(false);
+                    setGarageOpen(true);
+                  }}
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-fuchsia-500/25 border border-fuchsia-400/50 hover:bg-fuchsia-500/40 text-fuchsia-100 text-xs font-semibold cursor-pointer whitespace-nowrap"
+                >
+                  <Car className="w-3.5 h-3.5" />
+                  <span>{hud.activeVehicle ? `Riding ${SAKURA_VEHICLES[hud.activeVehicle].shortName} [G]` : 'Vehicles [G]'}</span>
+                </button>
+              )}
 
               <button
                 type="button"

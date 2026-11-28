@@ -7,8 +7,9 @@ import type {
   BotBehaviorMode,
   CameraPerspective,
   KillFeedEntry,
+  SakuraVehicleId,
 } from '../types/arena';
-import { ARENA_WEAPONS } from '../types/arena';
+import { ARENA_WEAPONS, SAKURA_VEHICLES } from '../types/arena';
 import type {
   AccessoriesState,
   AnimationName,
@@ -20,6 +21,7 @@ import { createZeroPose } from '../types/rig';
 import { evaluateAnimationFrame } from '../three/animations';
 import { RobloxCharacterRig } from '../three/robloxRig';
 import { StagePropsManager } from '../three/stageProps';
+import { SakuraVehicleManager } from '../three/sakuraVehicles';
 import { buildSakuraWorld } from '../three/sakuraWorld';
 import { FAST_TRAVEL_SPOTS } from '../three/sakuraTextures';
 import {
@@ -38,6 +40,7 @@ import {
   resetMobileInput,
 } from '../three/mobileInputBus';
 import { computeEffectivePixelRatio, type GraphicsSettings } from '../types/graphics';
+import { AdaptivePerfController } from '../three/adaptivePerf';
 import type {
   IncomingPvpHit,
   LocalArenaPose,
@@ -56,6 +59,7 @@ export interface BattleArenaViewportProps {
   pantsSrc: string | null;
   hairPhysics: boolean;
   audioMuted: boolean;
+  isAdmin: boolean;
   graphics: GraphicsSettings;
   remotePlayersRef: MutableRefObject<RemoteArenaPlayer[]>;
   onSyncLocalPose?: (pose: LocalArenaPose) => void;
@@ -305,6 +309,7 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
       antialias: !isSoftwareGl && !isMobileTouch && initialGfx.preset !== 'low',
       powerPreference: 'high-performance',
       preserveDrawingBuffer: false,
+      stencil: false,
     });
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -419,6 +424,13 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
     // Live 3D Stage Props (Thrones, Floating Meditation Aura, Clouds, Campfire, Royal Crest) attached to player avatar!
     const playerStageProps = new StagePropsManager();
     playerRig.root.add(playerStageProps.group);
+
+    // Sakura Village Rideable Vehicles (Cycle, Neon Drift Scooter, Cyber Hoverboard, Sakura Apex Supercar)
+    const vehicleManager = new SakuraVehicleManager();
+    scene.add(vehicleManager.group);
+    let activeVehicle: SakuraVehicleId | null = null;
+    let vehicleSteerInput = 0;
+    let isVehicleBoosting = false;
 
     // Mount TPP Arena Weapons onto right hand (strictly hidden outside Hospital PVP!)
     const tppWeapons: Record<ArenaWeaponId, ArenaWeaponModelHandle> = {
@@ -826,11 +838,47 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
       hp = maxHp;
     };
 
+    const selectVehicle = (vehicle: SakuraVehicleId | null) => {
+      if (vehicle) {
+        if (isDead) return;
+        if (inPvpZone) {
+          showZoneToast('⚔️ Vehicles are disabled inside Hospital PVP Zone!', 2.4);
+          return;
+        }
+        if (isRidingMetro) {
+          showZoneToast('🚇 Exit the Sakura Metro first to summon a vehicle!', 2.4);
+          return;
+        }
+        activeVehicle = vehicle;
+        vehicleManager.setActiveVehicle(vehicle);
+        showcaseEmote = null;
+        perspective = 'tpp';
+        isAimToggled = false;
+        isSliding = false;
+        const specV = SAKURA_VEHICLES[vehicle];
+        audio.playJump(false);
+        showZoneToast(`🏎️ ${specV.name} summoned! Hold Shift to Boost`, 2.6);
+      } else if (activeVehicle) {
+        activeVehicle = null;
+        vehicleManager.setActiveVehicle(null);
+        vehicleSteerInput = 0;
+        isVehicleBoosting = false;
+        showZoneToast('🚶 Dismounted vehicle', 1.6);
+      }
+      hudDirty = true;
+    };
+
     const syncPvpZoneState = (silent = false) => {
       const nowInPvp = !isRidingMetro && world.isInHospitalPvpZone(playerPos.x, playerPos.z);
       if (nowInPvp !== inPvpZone) {
         inPvpZone = nowInPvp;
         if (nowInPvp) {
+          if (activeVehicle) {
+            activeVehicle = null;
+            vehicleManager.setActiveVehicle(null);
+            vehicleSteerInput = 0;
+            isVehicleBoosting = false;
+          }
           displayedWeapon = activeWeapon;
           isSwitching = true;
           switchElapsed = 0;
@@ -886,6 +934,12 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
         metroKnockCooldown = 0;
         metroTumbleTimer = 0;
         showcaseEmote = null;
+        if (activeVehicle) {
+          activeVehicle = null;
+          vehicleManager.setActiveVehicle(null);
+          vehicleSteerInput = 0;
+          isVehicleBoosting = false;
+        }
         disarmForSafeZone();
         world.setMetroCarInterior(nearCar, true);
         showZoneToast('🚇 Boarded Sakura Metro! Press [F] to Sit, [R] to Exit at Station', 3.2);
@@ -1542,6 +1596,7 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
       triggerReload: startReload,
       triggerSurgeAbility,
       triggerShowcaseEmote(anim: AnimationName | null) {
+        if (!propsRef.current.isAdmin && anim !== null) return;
         if (isRidingMetro || isDead) return;
         showcaseEmote = anim;
         showcaseTime = 0;
@@ -1556,6 +1611,10 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
       teleportToSpot,
       toggleMetroRide,
       toggleMetroSit,
+      selectVehicle(id: SakuraVehicleId | null) {
+        if (!propsRef.current.isAdmin && id !== null) return;
+        selectVehicle(id);
+      },
       drawMinimap(canvas: HTMLCanvasElement) {
         const remoteCoords = Array.from(remoteVisuals.values()).map((v) => ({
           x: v.root.position.x,
@@ -1800,7 +1859,7 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
       } else if (e.code === 'KeyF') {
         if (isRidingMetro) {
           toggleMetroSit();
-        } else {
+        } else if (propsRef.current.isAdmin) {
           if (showcaseEmote) {
             showcaseCycleIdx = (showcaseCycleIdx + 1) % SHOWCASE_EMOTE_CYCLE.length;
             showcaseEmote = SHOWCASE_EMOTE_CYCLE[showcaseCycleIdx];
@@ -1844,18 +1903,28 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
     window.addEventListener('keyup', onKeyUp);
     window.addEventListener('blur', onWindowBlur);
 
-    let lastViewportW = width;
-    let lastViewportH = height;
+    const perfCtrl = new AdaptivePerfController(isMobileTouch);
+    let cachedW = Math.max(1, Math.floor(width));
+    let cachedH = Math.max(1, Math.floor(height));
+    let lastViewportW = cachedW;
+    let lastViewportH = cachedH;
     let appliedPixelRatio = computeEffectivePixelRatio(initialGfx.resolutionScale, isSoftwareGl);
     let appliedShadows: 'off' | 'fast' | 'soft' = initialShadows ? initialGfx.shadows : 'off';
-    let appliedFar = initialGfx.drawDistance;
+    let appliedFar = initialFar;
 
+    const updateCachedViewportSize = () => {
+      cachedW = Math.max(1, Math.floor(container.clientWidth || window.innerWidth));
+      cachedH = Math.max(1, Math.floor(container.clientHeight || window.innerHeight));
+    };
+
+    // Zero-reflow viewport sync (never reads DOM layout inside tick!)
     const syncViewportSize = (force = false) => {
       const gfx = propsRef.current.graphics;
-      const targetDpr = computeEffectivePixelRatio(gfx.resolutionScale, isSoftwareGl);
-      const w = Math.max(1, Math.floor(container.clientWidth || window.innerWidth));
-      const h = Math.max(1, Math.floor(container.clientHeight || window.innerHeight));
-      const dprChanged = Math.abs(targetDpr - appliedPixelRatio) > 0.01;
+      const baseDpr = computeEffectivePixelRatio(gfx.resolutionScale, isSoftwareGl);
+      const targetDpr = Math.max(0.45, Math.round(baseDpr * perfCtrl.getScale() * 100) / 100);
+      const w = cachedW;
+      const h = cachedH;
+      const dprChanged = Math.abs(targetDpr - appliedPixelRatio) > 0.015;
       if (!force && !dprChanged && w === lastViewportW && h === lastViewportH) return;
       lastViewportW = w;
       lastViewportH = h;
@@ -1919,8 +1988,14 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
       }
     };
 
-    const onViewportResizeEvent = () => syncViewportSize(true);
-    const resizeObserver = new ResizeObserver(() => syncViewportSize(false));
+    const onViewportResizeEvent = () => {
+      updateCachedViewportSize();
+      syncViewportSize(true);
+    };
+    const resizeObserver = new ResizeObserver(() => {
+      updateCachedViewportSize();
+      syncViewportSize(false);
+    });
     resizeObserver.observe(container);
     window.addEventListener('resize', onViewportResizeEvent);
     window.addEventListener('orientationchange', onViewportResizeEvent);
@@ -1929,7 +2004,7 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
     window.visualViewport?.addEventListener('resize', onViewportResizeEvent);
 
     // =========================================================================
-    // MAIN SIMULATION & RENDER LOOP (with Software-WebGL fence pacing)
+    // MAIN SIMULATION & RENDER LOOP (240Hz-ready + Thermal DRS + Software Fence)
     // =========================================================================
     const gl = renderer.getContext() as WebGL2RenderingContext;
     const afterDraw = (next: () => void) => {
@@ -1957,27 +2032,43 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
     let disposed = false;
     let rafId = 0;
     let lastTime = performance.now();
-    let lastFrameRenderTime = lastTime;
+
+    const onVisibilityChange = () => {
+      if (!document.hidden) {
+        lastTime = performance.now();
+        perfCtrl.reset();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
 
     const tick = () => {
       if (disposed) return;
 
+      // Instant thermal/battery pause when app/tab is backgrounded
+      if (document.hidden) {
+        lastTime = performance.now();
+        rafId = requestAnimationFrame(tick);
+        return;
+      }
+
       const now = performance.now();
       const gfx = propsRef.current.graphics;
-      // Optional FPS cap for battery saver / 30 / 60 / 90 Hz; 120 = uncapped native refresh!
-      if (!isSoftwareGl && gfx.fpsLimit < 120) {
-        const minFrameMs = 1000 / gfx.fpsLimit - 1.5;
-        if (now - lastFrameRenderTime < minFrameMs) {
-          rafId = requestAnimationFrame(tick);
-          return;
-        }
+      // Optional FPS cap for battery saver (30/60/90/120); 240 = uncapped native refresh!
+      if (perfCtrl.shouldSkipFrame(now, gfx.fpsLimit, isSoftwareGl)) {
+        rafId = requestAnimationFrame(tick);
+        return;
       }
-      lastFrameRenderTime = now;
 
-      syncViewportSize(false);
+      const rawFrameMs = now - lastTime;
+      const drsStepped = perfCtrl.recordFrame(
+        rawFrameMs,
+        gfx.fpsLimit,
+        !isSoftwareGl && (isMobileTouch || gfx.pvpBoost),
+      );
+      syncViewportSize(drsStepped);
       syncLiveGraphics();
 
-      const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
+      const dt = Math.min(0.05, Math.max(0.001, rawFrameMs / 1000));
       lastTime = now;
       elapsedTime += dt;
 
@@ -2225,23 +2316,47 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
 
           const isShiftHeld =
             keys.has('ShiftLeft') || keys.has('ShiftRight') || mobileInput.sprinting;
-          const moveSpeed = inPvpZone
-            ? isAimingNow
-              ? 7.2
-              : activeWeapon === 'scissors'
-                ? isShiftHeld
-                  ? 14.5
-                  : 12.5
-                : isShiftHeld
-                  ? 13.6
-                  : 11.2
-            : isShiftHeld
-              ? 15.5
-              : 8.5;
+          const vehSpec = !inPvpZone && activeVehicle ? SAKURA_VEHICLES[activeVehicle] : null;
+          isVehicleBoosting = Boolean(vehSpec && isShiftHeld && wishMag > 0.15);
+
+          const moveSpeed = vehSpec
+            ? isShiftHeld
+              ? vehSpec.boostSpeed
+              : vehSpec.maxSpeed
+            : inPvpZone
+              ? isAimingNow
+                ? 7.2
+                : activeWeapon === 'scissors'
+                  ? isShiftHeld
+                    ? 14.5
+                    : 12.5
+                  : isShiftHeld
+                    ? 13.6
+                    : 11.2
+              : isShiftHeld
+                ? 15.5
+                : 8.5;
           const targetSpeed = moveSpeed * wishMag;
-          const accel = isAirborne ? (metroTumbleTimer > 0 ? 1.2 : 6.0) : 15.0;
+          const accel = isAirborne
+            ? metroTumbleTimer > 0
+              ? 1.2
+              : 6.0
+            : vehSpec
+              ? vehSpec.accel
+              : 15.0;
           playerVel.x = THREE.MathUtils.damp(playerVel.x, _moveWish.x * targetSpeed, accel, dt);
           playerVel.z = THREE.MathUtils.damp(playerVel.z, _moveWish.z * targetSpeed, accel, dt);
+
+          if (vehSpec && wishMag > 0.08) {
+            // Compute smooth steering input (-1 right .. +1 left) relative to current vehicle heading
+            const wishYaw = Math.atan2(_moveWish.x, _moveWish.z);
+            let steerDiff = wishYaw - bodyYaw;
+            while (steerDiff > Math.PI) steerDiff -= Math.PI * 2;
+            while (steerDiff < -Math.PI) steerDiff += Math.PI * 2;
+            vehicleSteerInput = THREE.MathUtils.clamp(steerDiff * 1.4, -1, 1);
+          } else {
+            vehicleSteerInput = 0;
+          }
         }
 
         // Apply station escalator conveyor assist
@@ -2278,7 +2393,8 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
           }
         }
 
-        world.resolveHorizontalCollision(playerPos, 0.48, isSliding ? 1.0 : 1.88);
+        const activeColRadius = !inPvpZone && activeVehicle ? SAKURA_VEHICLES[activeVehicle].collisionRadius : 0.48;
+        world.resolveHorizontalCollision(playerPos, activeColRadius, isSliding ? 1.0 : 1.88);
         const groundY = world.getGroundHeightAt(playerPos.x, playerPos.z, playerPos.y);
         if (playerPos.y <= groundY) {
           playerPos.y = groundY;
@@ -2443,11 +2559,13 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
             : THREE.MathUtils.lerp(0.92, 0.78, aimBlend);
         const tppArmLength = isRidingMetro
           ? 2.2
-          : showcaseEmote
-            ? 4.6
-            : inPvpZone
-              ? THREE.MathUtils.lerp(4.4, 3.3, aimBlend) + slideBlend * 0.45
-              : 4.8;
+          : !inPvpZone && activeVehicle
+            ? SAKURA_VEHICLES[activeVehicle].cameraDist + (isVehicleBoosting ? 0.55 : 0)
+            : showcaseEmote
+              ? 4.6
+              : inPvpZone
+                ? THREE.MathUtils.lerp(4.4, 3.3, aimBlend) + slideBlend * 0.45
+                : 4.8;
 
         _tppPivot.set(
           playerPos.x + _camRight.x * tppRightOffset,
@@ -2557,6 +2675,33 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
         });
         playerRig.updateAccessories(showcaseEmote, showcaseTime, true, dt);
         playerStageProps.update(showcaseEmote, showcaseTime, true, dt);
+        tppWeapons.surgeGun.group.visible = false;
+        tppWeapons.surgeBlaster.group.visible = false;
+        tppWeapons.scissors.group.visible = false;
+      } else if (!inPvpZone && !isRidingMetro && activeVehicle) {
+        playerStageProps.update('idle', elapsedTime, false, dt);
+        const rider = vehicleManager.update(
+          dt,
+          playerPos,
+          bodyYaw,
+          horizSpeed,
+          vehicleSteerInput,
+          isVehicleBoosting,
+        );
+        if (rider) {
+          playerRig.root.position.set(
+            playerPos.x + Math.sin(bodyYaw) * rider.worldOffsetForward,
+            playerPos.y + rider.worldOffsetY,
+            playerPos.z + Math.cos(bodyYaw) * rider.worldOffsetForward,
+          );
+          playerRig.applyPose(rider.pose, rider.rootOffsetY, dt, true, propsRef.current.hairPhysics, {
+            offsetX: rider.rootOffsetX,
+            offsetZ: rider.rootOffsetZ,
+            pitchX: rider.rootPitchX,
+            yawY: rider.rootYawY,
+          });
+        }
+        playerRig.updateAccessories(horizSpeed > 6 ? 'run' : 'idle', elapsedTime, true, dt);
         tppWeapons.surgeGun.group.visible = false;
         tppWeapons.surgeBlaster.group.visible = false;
         tppWeapons.scissors.group.visible = false;
@@ -3243,9 +3388,12 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
         hudDirty = true;
       }
 
-      // 9. Emit throttled HUD snapshot (9Hz on Mobile/Low/Med, 14Hz on Desktop High/Ultra, instant on combat events)
-      const hudEmitInterval =
-        isMobileTouch || gfx.preset === 'low' || gfx.preset === 'medium' ? 0.11 : 0.07;
+      // 9. Emit throttled HUD snapshot (8Hz on Mobile, 10Hz Low/Med, 14Hz Desktop High/Ultra, instant on combat events)
+      const hudEmitInterval = isMobileTouch
+        ? 0.125
+        : gfx.preset === 'low' || gfx.preset === 'medium'
+          ? 0.105
+          : 0.07;
       hudEmitTimer += dt;
       if (hudDirty || hudEmitTimer >= hudEmitInterval) {
         hudDirty = false;
@@ -3302,6 +3450,7 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
           playerYaw: yaw,
           trainX: metroState.headX,
           trainZ: metroState.headZ,
+          activeVehicle,
         });
       }
 
@@ -3325,6 +3474,7 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
       document.removeEventListener('fullscreenchange', onViewportResizeEvent);
       document.removeEventListener('webkitfullscreenchange', onViewportResizeEvent);
       window.visualViewport?.removeEventListener('resize', onViewportResizeEvent);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
       document.removeEventListener('pointerlockchange', onPointerLockChange);
       if (document.pointerLockElement === renderer.domElement) {
         document.exitPointerLock?.();
@@ -3360,6 +3510,7 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
       botManager.dispose();
       vfx.dispose();
       world.dispose();
+      vehicleManager.dispose();
       playerStageProps.dispose();
       playerRig.dispose();
       audio.dispose();

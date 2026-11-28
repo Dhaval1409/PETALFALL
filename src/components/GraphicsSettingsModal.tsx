@@ -33,9 +33,10 @@ const PRESET_ORDER: GraphicsPreset[] = ['low', 'medium', 'high', 'ultra'];
 
 const FPS_OPTIONS: Array<{ value: FpsLimit; label: string; tag: string }> = [
   { value: 30, label: '30', tag: 'Battery' },
-  { value: 60, label: '60', tag: 'Standard' },
-  { value: 90, label: '90', tag: 'High' },
-  { value: 120, label: '120 / Max', tag: 'PC Smooth' },
+  { value: 60, label: '60', tag: 'Cool' },
+  { value: 90, label: '90', tag: 'Smooth' },
+  { value: 120, label: '120', tag: 'Pro' },
+  { value: 240, label: '240 / Max', tag: 'Ultra' },
 ];
 
 const RES_OPTIONS: Array<{ value: number; label: string }> = [
@@ -181,9 +182,9 @@ export function GraphicsSettingsModal({
                 <Gauge className="w-3.5 h-3.5 text-emerald-300" />
                 <span>Frame Rate (FPS)</span>
               </div>
-              <span className="text-[10px] text-white/55">Matches screen Hz up to 120+ FPS</span>
+              <span className="text-[10px] text-white/55">Matches screen Hz up to 240 FPS</span>
             </div>
-            <div className="grid grid-cols-4 gap-2">
+            <div className="grid grid-cols-3 sm:grid-cols-5 gap-2">
               {FPS_OPTIONS.map((opt) => {
                 const active = settings.fpsLimit === opt.value;
                 return (

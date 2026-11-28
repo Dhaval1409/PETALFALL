@@ -800,7 +800,7 @@ export function ControlDock(props: ControlDockProps) {
 
   const MAIN_CATEGORIES: Array<{ id: VaultMainSection; label: string }> = [
     { id: 'fashion', label: 'FASHION' },
-    { id: 'emote', label: 'EMOTE' },
+    ...(props.isAdmin ? [{ id: 'emote' as VaultMainSection, label: 'EMOTE' }] : []),
     { id: 'posture', label: 'POSTURE' },
     { id: 'weapons', label: 'WEAPONS' },
     { id: 'rig', label: 'RIG POSE' },

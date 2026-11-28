@@ -563,7 +563,7 @@ export default function App() {
       const target = e.target as HTMLElement | null;
       if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
 
-      if (e.key >= '1' && e.key <= '9') {
+      if (e.key >= '1' && e.key <= '9' && economy.isAdmin) {
         const index = Number(e.key) - 1;
         const list =
           emoteCategory === 'all'
@@ -585,7 +585,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [appMode, emoteCategory]);
+  }, [appMode, emoteCategory, economy.isAdmin]);
 
   const handleSelectJoint = useCallback((joint: JointId) => {
     setSelectedJoint(joint);
@@ -593,6 +593,7 @@ export default function App() {
 
   const handleAnimationChange = useCallback(
     (nextAnim: AnimationName) => {
+      if (!economy.isAdmin && nextAnim !== 'idle') return;
       setAnimation(nextAnim);
       setIsPlaying(true);
       if (nextAnim === 'batSwing' && equippedItem !== 'bat' && equippedItem !== 'scissors') {
@@ -620,7 +621,7 @@ export default function App() {
         setEquippedItem('none');
       }
     },
-    [equippedItem],
+    [equippedItem, economy.isAdmin],
   );
 
   const handleTriggerItemAction = useCallback(
@@ -906,6 +907,7 @@ export default function App() {
               pantsSrc={activePantsSrc}
               hairPhysics={hairPhysics && graphicsSettings.preset !== 'low'}
               audioMuted={arenaAudioMuted}
+              isAdmin={economy.isAdmin}
               graphics={graphicsSettings}
               remotePlayersRef={areaMp.remotePlayersRef}
               onSyncLocalPose={areaMp.publishLocalPose}
@@ -925,6 +927,7 @@ export default function App() {
             playerCount={areaMp.playerCount}
             maxPlayers={areaMp.maxPlayers}
             isAdmin={economy.isAdmin}
+            playerLevel={social.myPublicProfile?.level ?? (economy.isAdmin ? 65 : 1)}
           />
           {!arenaHud.isDead && (
             <MobileControls
@@ -1238,6 +1241,7 @@ export default function App() {
           onSignIn={() => void economy.signInWithGoogle()}
           onToast={economy.showToast}
           onPlayLobbyEmote={(anim) => {
+            if (!economy.isAdmin && anim !== 'idle') return;
             setAnimation(anim);
             setIsPlaying(true);
           }}

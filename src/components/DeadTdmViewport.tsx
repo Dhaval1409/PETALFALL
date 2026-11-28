@@ -36,6 +36,7 @@ import {
   resetMobileInput,
 } from '../three/mobileInputBus';
 import { computeEffectivePixelRatio, type GraphicsSettings } from '../types/graphics';
+import { AdaptivePerfController } from '../three/adaptivePerf';
 
 export const DEAD_TDM_TARGET_KILLS = 40;
 const AVATAR_SCALE = 0.38;
@@ -278,13 +279,21 @@ export function DeadTdmViewport(props: DeadTdmViewportProps) {
       (navigator.maxTouchPoints > 0 && Math.min(window.innerWidth, window.innerHeight) < 900);
     const isMobileOrLow = isMobileTouch || graphics.preset === 'low' || graphics.preset === 'medium';
     const shadowsEnabled = !isMobileTouch && graphics.shadows !== 'off';
+    const initW = Math.max(1, Math.floor(mount.clientWidth || window.innerWidth));
+    const initH = Math.max(1, Math.floor(mount.clientHeight || window.innerHeight));
     const renderer = new THREE.WebGLRenderer({
       antialias: !isMobileTouch && graphics.preset !== 'low',
       powerPreference: 'high-performance',
       preserveDrawingBuffer: false,
+      stencil: false,
     });
-    renderer.setPixelRatio(computeEffectivePixelRatio(graphics.resolutionScale, false));
-    renderer.setSize(mount.clientWidth || window.innerWidth, mount.clientHeight || window.innerHeight);
+    const initialDpr = computeEffectivePixelRatio(graphics.resolutionScale, false);
+    renderer.setPixelRatio(initialDpr);
+    renderer.domElement.style.display = 'block';
+    renderer.domElement.style.width = '100%';
+    renderer.domElement.style.height = '100%';
+    renderer.domElement.style.touchAction = 'none';
+    renderer.setSize(initW, initH, false);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.28;
@@ -1419,14 +1428,44 @@ export function DeadTdmViewport(props: DeadTdmViewportProps) {
       resetMobileInput();
     };
 
-    const onResize = () => {
+    const perfCtrl = new AdaptivePerfController(isMobileTouch);
+    let cachedW = initW;
+    let cachedH = initH;
+    let lastViewportW = initW;
+    let lastViewportH = initH;
+    let appliedPixelRatio = initialDpr;
+
+    const updateCachedSize = () => {
       if (!mount) return;
-      const w = mount.clientWidth || window.innerWidth;
-      const h = Math.max(1, mount.clientHeight || window.innerHeight);
-      camera.aspect = w / h;
-      camera.updateProjectionMatrix();
-      renderer.setSize(w, h);
+      cachedW = Math.max(1, Math.floor(mount.clientWidth || window.innerWidth));
+      cachedH = Math.max(1, Math.floor(mount.clientHeight || window.innerHeight));
     };
+
+    // Zero-reflow DPR & viewport sync (never touches DOM layout during tick)
+    const syncViewportSize = (force = false) => {
+      const gfx = propsRef.current.graphics;
+      const baseDpr = computeEffectivePixelRatio(gfx.resolutionScale, false);
+      const targetDpr = Math.max(0.48, Math.round(baseDpr * perfCtrl.getScale() * 100) / 100);
+      const dprChanged = Math.abs(targetDpr - appliedPixelRatio) > 0.015;
+      if (!force && !dprChanged && cachedW === lastViewportW && cachedH === lastViewportH) return;
+      lastViewportW = cachedW;
+      lastViewportH = cachedH;
+      appliedPixelRatio = targetDpr;
+      renderer.setPixelRatio(targetDpr);
+      camera.aspect = cachedW / cachedH;
+      camera.updateProjectionMatrix();
+      renderer.setSize(cachedW, cachedH, false);
+    };
+
+    const onResize = () => {
+      updateCachedSize();
+      syncViewportSize(true);
+    };
+    const resizeObserver = new ResizeObserver(() => {
+      updateCachedSize();
+      syncViewportSize(false);
+    });
+    resizeObserver.observe(mount);
 
     document.addEventListener('pointerlockchange', onPointerLockChange);
     window.addEventListener('mousemove', onMouseMove);
@@ -1438,6 +1477,10 @@ export function DeadTdmViewport(props: DeadTdmViewportProps) {
     window.addEventListener('keyup', onKeyUp);
     window.addEventListener('blur', onWindowBlur);
     window.addEventListener('resize', onResize);
+    window.addEventListener('orientationchange', onResize);
+    document.addEventListener('fullscreenchange', onResize);
+    document.addEventListener('webkitfullscreenchange', onResize);
+    window.visualViewport?.addEventListener('resize', onResize);
     renderer.domElement.addEventListener('touchstart', onTouchStart, { passive: true });
     renderer.domElement.addEventListener('touchmove', onTouchMove, { passive: false });
     renderer.domElement.addEventListener('touchend', onTouchEnd, { passive: true });
@@ -1472,7 +1515,7 @@ export function DeadTdmViewport(props: DeadTdmViewportProps) {
     };
 
     // =========================================================================
-    // MAIN 60FPS HORROR TDM SIMULATION & RENDER LOOP
+    // MAIN 240Hz-READY HORROR TDM SIMULATION & RENDER LOOP (with Thermal DRS)
     // =========================================================================
     let rafId = 0;
     let lastTime = performance.now();
@@ -1480,9 +1523,36 @@ export function DeadTdmViewport(props: DeadTdmViewportProps) {
     let hudEmitAccum = 0;
     let readyFired = false;
 
+    const onVisibilityChange = () => {
+      if (!document.hidden) {
+        lastTime = performance.now();
+        perfCtrl.reset();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+
     const tick = (nowMs: number) => {
       rafId = window.requestAnimationFrame(tick);
-      const dt = Math.min(0.05, Math.max(0.001, (nowMs - lastTime) / 1000));
+
+      if (document.hidden) {
+        lastTime = nowMs;
+        return;
+      }
+
+      const gfx = propsRef.current.graphics;
+      if (perfCtrl.shouldSkipFrame(nowMs, gfx.fpsLimit, false)) {
+        return;
+      }
+
+      const rawFrameMs = nowMs - lastTime;
+      const drsStepped = perfCtrl.recordFrame(
+        rawFrameMs,
+        gfx.fpsLimit,
+        isMobileTouch || gfx.pvpBoost,
+      );
+      syncViewportSize(drsStepped);
+
+      const dt = Math.min(0.05, Math.max(0.001, rawFrameMs / 1000));
       lastTime = nowMs;
       elapsed += dt;
       if (!winner) matchElapsedSec += dt;
@@ -2288,9 +2358,10 @@ export function DeadTdmViewport(props: DeadTdmViewportProps) {
         propsRef.current.onReady?.();
       }
 
-      // Emit throttled HUD snapshot (~10Hz steady-state, immediate on shots/kills/damage)
+      // Emit throttled HUD snapshot (8Hz on mobile touch, 13Hz desktop, immediate on shots/kills/damage)
+      const hudEmitInterval = isMobileTouch ? 0.125 : 0.075;
       hudEmitAccum += dt;
-      if (hudDirty || hudEmitAccum >= 0.095) {
+      if (hudDirty || hudEmitAccum >= hudEmitInterval) {
         hudEmitAccum = 0;
         hudDirty = false;
         propsRef.current.onHudUpdate({
@@ -2356,6 +2427,12 @@ export function DeadTdmViewport(props: DeadTdmViewportProps) {
       window.removeEventListener('keyup', onKeyUp);
       window.removeEventListener('blur', onWindowBlur);
       window.removeEventListener('resize', onResize);
+      window.removeEventListener('orientationchange', onResize);
+      document.removeEventListener('fullscreenchange', onResize);
+      document.removeEventListener('webkitfullscreenchange', onResize);
+      window.visualViewport?.removeEventListener('resize', onResize);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      resizeObserver.disconnect();
       resetMobileInput();
       renderer.domElement.removeEventListener('touchstart', onTouchStart);
       renderer.domElement.removeEventListener('touchmove', onTouchMove);
@@ -2406,7 +2483,6 @@ export function DeadTdmViewport(props: DeadTdmViewportProps) {
     props.shirtSrc,
     props.pantsSrc,
     props.graphics.preset,
-    props.graphics.resolutionScale,
     props.graphics.shadows,
   ]);
 

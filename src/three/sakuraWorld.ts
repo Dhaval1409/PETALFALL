@@ -3990,10 +3990,10 @@ export function buildSakuraWorld(maxAniso = 4): SakuraWorld {
       }
     }
 
-    // Hospital animations (helicopter rotors, windsock, ECG monitor, ER pulse, PVP threshold)
+    // Hospital & district animations (distance-culled per landmark for mobile FPS!)
     if (options?.inPvpZone || animLevel !== 'minimal') {
       for (let i = 0; i < HOSP_ANIM.length; i++) {
-        HOSP_ANIM[i](dt, elapsed);
+        HOSP_ANIM[i](dt, elapsed, camPos.x, camPos.z);
       }
     }
 

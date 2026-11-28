@@ -1,5 +1,5 @@
 export type GraphicsPreset = 'low' | 'medium' | 'high' | 'ultra';
-export type FpsLimit = 30 | 60 | 90 | 120;
+export type FpsLimit = 30 | 60 | 90 | 120 | 240;
 export type ShadowQuality = 'off' | 'fast' | 'soft';
 export type WorldAnimationLevel = 'minimal' | 'normal' | 'full';
 
@@ -39,18 +39,18 @@ export const GRAPHICS_PRESET_CONFIGS: Record<
 > = {
   low: {
     label: 'Smooth',
-    subtitle: 'Low-end phones · Max FPS',
-    resolutionScale: 0.72,
+    subtitle: 'Long Battery · Max FPS',
+    resolutionScale: 0.68,
     shadows: 'off',
-    drawDistance: 280,
+    drawDistance: 260,
     worldAnimations: 'minimal',
   },
   medium: {
     label: 'Balanced',
-    subtitle: 'Mid-range phones · Smooth',
-    resolutionScale: 1.0,
+    subtitle: 'Mobile Pro · Cool & Smooth',
+    resolutionScale: 0.85,
     shadows: 'off',
-    drawDistance: 520,
+    drawDistance: 460,
     worldAnimations: 'normal',
   },
   high: {
@@ -76,7 +76,7 @@ export function detectRecommendedGraphics(): GraphicsSettings {
     const cfg = GRAPHICS_PRESET_CONFIGS.medium;
     return {
       preset: 'medium',
-      fpsLimit: 120,
+      fpsLimit: 240,
       resolutionScale: cfg.resolutionScale,
       shadows: cfg.shadows,
       drawDistance: cfg.drawDistance,
@@ -107,7 +107,7 @@ export function detectRecommendedGraphics(): GraphicsSettings {
   const cfg = GRAPHICS_PRESET_CONFIGS[preset];
   return {
     preset,
-    fpsLimit: 120,
+    fpsLimit: 240,
     resolutionScale: cfg.resolutionScale,
     shadows: cfg.shadows,
     drawDistance: cfg.drawDistance,
@@ -136,9 +136,10 @@ export function loadSavedGraphicsSettings(): GraphicsSettings {
       parsed.fpsLimit === 30 ||
       parsed.fpsLimit === 60 ||
       parsed.fpsLimit === 90 ||
-      parsed.fpsLimit === 120
+      parsed.fpsLimit === 120 ||
+      parsed.fpsLimit === 240
         ? parsed.fpsLimit
-        : 120;
+        : 240;
     const shadows: ShadowQuality =
       parsed.shadows === 'off' || parsed.shadows === 'fast' || parsed.shadows === 'soft'
         ? parsed.shadows
@@ -197,6 +198,6 @@ export function computeEffectivePixelRatio(
     typeof window !== 'undefined' &&
     (window.matchMedia?.('(pointer: coarse)').matches ||
       (navigator.maxTouchPoints > 0 && Math.min(window.innerWidth, window.innerHeight) < 900));
-  const maxDpr = isMobileTouch ? Math.min(nativeDpr, 1.35) : Math.min(nativeDpr, 1.75);
-  return Math.max(0.6, Math.min(resolutionScale, maxDpr));
+  const maxDpr = isMobileTouch ? Math.min(nativeDpr, 1.25) : Math.min(nativeDpr, 1.75);
+  return Math.max(0.55, Math.min(resolutionScale, maxDpr));
 }

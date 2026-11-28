@@ -1029,13 +1029,24 @@ export class SakuraVehicleManager {
       }
     }
 
-    // Build zero-GC synchronized Roblox R15 rider pose
+    // Build zero-GC synchronized Roblox R15 rider pose (no per-frame Object.keys allocation)
     const p = this.poseScratch;
-    for (const k of Object.keys(p) as Array<keyof RigPoseMap>) {
-      p[k].x = 0;
-      p[k].y = 0;
-      p[k].z = 0;
-    }
+    p.pelvis.x = 0; p.pelvis.y = 0; p.pelvis.z = 0;
+    p.waist.x = 0; p.waist.y = 0; p.waist.z = 0;
+    p.neck.x = 0; p.neck.y = 0; p.neck.z = 0;
+    p.head.x = 0; p.head.y = 0; p.head.z = 0;
+    p.leftShoulder.x = 0; p.leftShoulder.y = 0; p.leftShoulder.z = 0;
+    p.leftElbow.x = 0; p.leftElbow.y = 0; p.leftElbow.z = 0;
+    p.leftWrist.x = 0; p.leftWrist.y = 0; p.leftWrist.z = 0;
+    p.rightShoulder.x = 0; p.rightShoulder.y = 0; p.rightShoulder.z = 0;
+    p.rightElbow.x = 0; p.rightElbow.y = 0; p.rightElbow.z = 0;
+    p.rightWrist.x = 0; p.rightWrist.y = 0; p.rightWrist.z = 0;
+    p.leftHip.x = 0; p.leftHip.y = 0; p.leftHip.z = 0;
+    p.leftKnee.x = 0; p.leftKnee.y = 0; p.leftKnee.z = 0;
+    p.leftAnkle.x = 0; p.leftAnkle.y = 0; p.leftAnkle.z = 0;
+    p.rightHip.x = 0; p.rightHip.y = 0; p.rightHip.z = 0;
+    p.rightKnee.x = 0; p.rightKnee.y = 0; p.rightKnee.z = 0;
+    p.rightAnkle.x = 0; p.rightAnkle.y = 0; p.rightAnkle.z = 0;
 
     if (id === 'cycle') {
       const ped = this.crankRad;

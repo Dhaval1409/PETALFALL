@@ -386,7 +386,7 @@ export interface SakuraBuildContext {
   BENCHES: Array<{ x: number; z: number; yaw: number }>;
   POOLS: Array<{ x: number; z: number; s: number }>;
   WATER: THREE.MeshStandardMaterial[];
-  HOSP_ANIM: Array<(dt: number, t: number) => void>;
+  HOSP_ANIM: Array<(dt: number, t: number, camX?: number, camZ?: number) => void>;
   water: (m: THREE.MeshStandardMaterial) => THREE.MeshStandardMaterial;
   applyEnv: (envTex: THREE.Texture | null) => void;
   addB: (x: number, z: number, w: number, d: number, h?: number) => void;
@@ -879,7 +879,7 @@ export function createSakuraBuildContext(
   const BENCHES: Array<{ x: number; z: number; yaw: number }> = [];
   const POOLS: Array<{ x: number; z: number; s: number }> = [];
   const WATER: THREE.MeshStandardMaterial[] = [];
-  const HOSP_ANIM: Array<(dt: number, t: number) => void> = [];
+  const HOSP_ANIM: Array<(dt: number, t: number, camX?: number, camZ?: number) => void> = [];
 
   let currentEnv: THREE.Texture | null = null;
   const applyEnv = (envTex: THREE.Texture | null) => {

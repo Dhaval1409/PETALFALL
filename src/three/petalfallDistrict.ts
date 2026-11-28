@@ -887,6 +887,7 @@ export function buildPetalfallDistrict(ctx: SakuraBuildContext): PetalfallDistri
   let waitingBoyRig: RobloxCharacterRig | null = null;
   const waitingBoyPose = createZeroPose();
   const stationNeonMats: THREE.MeshStandardMaterial[] = [];
+  const districtLights: Array<{ light: THREE.PointLight; x: number; z: number; maxDistSq: number }> = [];
 
   {
     const PLAT_Y = 0.72;
@@ -1000,14 +1001,18 @@ export function buildPetalfallDistrict(ctx: SakuraBuildContext): PetalfallDistri
       GLOWP.push(-94.5, roofY - 0.3, tz);
     }
 
-    // Soft moody magenta-rose PointLights under the canopy (just 2 well-placed lights for performance!)
+    // Soft moody magenta-rose PointLights under the canopy (distance-culled when player is away!)
     const stationLight1 = new THREE.PointLight(0xff6aa8, 16, 26, 1.5);
     stationLight1.position.set(-95, PLAT_Y + 4.2, 228);
+    stationLight1.visible = false;
     districtGroup.add(stationLight1);
+    districtLights.push({ light: stationLight1, x: -95, z: 228, maxDistSq: 54 * 54 });
 
     const stationLight2 = new THREE.PointLight(0xff84b7, 10, 22, 1.6);
     stationLight2.position.set(-96, PLAT_Y + 4.1, 212);
+    stationLight2.visible = false;
     districtGroup.add(stationLight2);
+    districtLights.push({ light: stationLight2, x: -96, z: 212, maxDistSq: 48 * 48 });
 
     // Hanging Japanese Platform Sign: "🌸 ペタルフォール駅 Petalfall Station | Platform 1"
     const signGroup = new THREE.Group();
@@ -1533,10 +1538,12 @@ export function buildPetalfallDistrict(ctx: SakuraBuildContext): PetalfallDistri
       if (idx % 2 === 0) GLOWP.push(cxPos, 0.48 + ch + 0.08, czPos);
     });
 
-    // Warm rose-amber spotlight illuminating the Memory Wall at night
+    // Warm rose-amber spotlight illuminating the Memory Wall at night (distance-culled)
     const wallLight = new THREE.PointLight(0xffb0c8, 15, 24, 1.5);
     wallLight.position.set(WALL_CX, 3.8, WALL_Z + 3.2);
+    wallLight.visible = false;
     districtGroup.add(wallLight);
+    districtLights.push({ light: wallLight, x: WALL_CX, z: WALL_Z + 3.2, maxDistSq: 50 * 50 });
 
     // Framing sakura trees behind & beside the Memory Wall
     [
@@ -1850,10 +1857,12 @@ export function buildPetalfallDistrict(ctx: SakuraBuildContext): PetalfallDistri
     addC(postX, postZ, 0.35);
     GLOWP.push(postX + 0.5, 3.16, postZ);
 
-    // Warm romantic lantern glow directly over the bench, photograph, teddy bear & rose!
+    // Warm romantic lantern glow directly over the bench, photograph, teddy bear & rose! (distance-culled)
     const benchLight = new THREE.PointLight(0xffb4c8, 13, 18, 1.5);
     benchLight.position.set(BENCH_CX, 3.1, BENCH_Z - 0.8);
+    benchLight.visible = false;
     districtGroup.add(benchLight);
+    districtLights.push({ light: benchLight, x: BENCH_CX, z: BENCH_Z - 0.8, maxDistSq: 44 * 44 });
 
     // Engraved Brass Plaque on a low stone plinth on the right side of the bench
     const plaqueX = BENCH_CX + 2.35;
@@ -1962,7 +1971,22 @@ export function buildPetalfallDistrict(ctx: SakuraBuildContext): PetalfallDistri
   // ===========================================================================
   // ZERO-GC LIVE ANIMATION TICK (Registered in ctx.HOSP_ANIM)
   // ===========================================================================
-  HOSP_ANIM.push((dt, elapsed) => {
+  HOSP_ANIM.push((dt, elapsed, camX, camZ) => {
+    // 0. Distance-cull all 4 Petalfall PointLights & animations when camera is away (huge mobile FPS boost!)
+    if (typeof camX === 'number' && typeof camZ === 'number') {
+      for (let i = 0; i < districtLights.length; i++) {
+        const dl = districtLights[i];
+        const dx = camX - dl.x;
+        const dz = camZ - dl.z;
+        dl.light.visible = dx * dx + dz * dz <= dl.maxDistSq;
+      }
+      const distX = camX + 68;
+      const distZ = camZ - 226;
+      if (distX * distX + distZ * distZ > 95 * 95) {
+        return;
+      }
+    }
+
     // 1. Subtle breathing & wistful head sway on the real R15 Waiting Boy at Platform 1
     if (waitingBoyRig) {
       const breath = Math.sin(elapsed * 1.45);
