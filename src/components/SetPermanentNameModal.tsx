@@ -1,11 +1,12 @@
 import { useState } from 'react';
-import { AlertTriangle, Check, Lock, UserCheck } from 'lucide-react';
+import { AlertTriangle, Check, History, Lock, UserCheck } from 'lucide-react';
 import { GameButton } from './GameButton';
 
 interface SetPermanentNameModalProps {
   suggestedName: string;
   email: string;
   onConfirmName: (name: string) => Promise<boolean>;
+  onRestoreLegacyAccount?: () => Promise<{ ok: boolean; message: string }>;
 }
 
 const VALID_NAME_RE = /^[a-zA-Z0-9 _\-!]+$/;
@@ -14,6 +15,7 @@ export function SetPermanentNameModal({
   suggestedName,
   email,
   onConfirmName,
+  onRestoreLegacyAccount,
 }: SetPermanentNameModalProps) {
   const initialClean = suggestedName
     .replace(/[^a-zA-Z0-9 _\-!]/g, '')
@@ -21,12 +23,14 @@ export function SetPermanentNameModal({
     .slice(0, 20);
   const [nameInput, setNameInput] = useState(initialClean);
   const [submitting, setSubmitting] = useState(false);
+  const [restoring, setRestoring] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [restoreNote, setRestoreNote] = useState<string | null>(null);
 
   const trimmed = nameInput.trim();
   const isLengthValid = trimmed.length >= 3 && trimmed.length <= 20;
   const isPatternValid = trimmed.length > 0 && VALID_NAME_RE.test(trimmed);
-  const canSubmit = isLengthValid && isPatternValid && !submitting;
+  const canSubmit = isLengthValid && isPatternValid && !submitting && !restoring;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -48,6 +52,23 @@ export function SetPermanentNameModal({
       }
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const handleRestoreOld = async () => {
+    if (!onRestoreLegacyAccount || restoring || submitting) return;
+    setError(null);
+    setRestoreNote(null);
+    setRestoring(true);
+    try {
+      const res = await onRestoreLegacyAccount();
+      if (!res.ok) {
+        setError(res.message);
+      } else {
+        setRestoreNote(res.message);
+      }
+    } finally {
+      setRestoring(false);
     }
   };
 
@@ -115,6 +136,12 @@ export function SetPermanentNameModal({
           </div>
         )}
 
+        {restoreNote && (
+          <div className="px-3.5 py-2 rounded-xl bg-emerald-950/85 border border-emerald-400/45 text-emerald-200 text-xs">
+            {restoreNote}
+          </div>
+        )}
+
         <GameButton
           variant="active"
           type="submit"
@@ -131,6 +158,24 @@ export function SetPermanentNameModal({
             </>
           )}
         </GameButton>
+
+        {onRestoreLegacyAccount && (
+          <div className="pt-3 border-t border-white/10 space-y-2 text-center">
+            <p className="text-[11px] text-slate-400">
+              Played before the server update? Recover your old Gold, Diamonds, Outfits, Level &amp;
+              Name:
+            </p>
+            <button
+              type="button"
+              onClick={() => void handleRestoreOld()}
+              disabled={restoring || submitting}
+              className="w-full h-10 px-4 rounded-xl bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/45 text-sky-200 text-xs font-display font-bold uppercase tracking-wider flex items-center justify-center gap-2 cursor-pointer transition-colors disabled:opacity-50"
+            >
+              <History className="w-3.5 h-3.5 shrink-0" />
+              <span>{restoring ? 'Restoring Old Account...' : 'Restore Old Account Data'}</span>
+            </button>
+          </div>
+        )}
       </form>
     </div>
   );

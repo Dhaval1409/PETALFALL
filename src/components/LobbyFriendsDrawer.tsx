@@ -99,8 +99,11 @@ export function LobbyFriendsDrawer({
     }));
 
     return (
-      <aside className="pointer-events-auto fixed right-2 sm:right-3 top-16 z-30 flex flex-col items-end gap-1.5 select-none">
-        <div className="w-[74px] rounded-[4px] bg-[#0a0e1a]/88 border border-white/15 backdrop-blur-sm overflow-hidden shadow-[0_8px_28px_rgba(0,0,0,0.55)]">
+      <aside
+        className="pointer-events-auto fixed top-12 lg:top-16 z-30 flex flex-col items-end gap-1 select-none"
+        style={{ right: 'calc(8px + env(safe-area-inset-right, 0px))' }}
+      >
+        <div className="w-[54px] lg:w-[64px] rounded-xl bg-[#0a0e1a]/82 border border-white/18 backdrop-blur-sm overflow-hidden shadow-[0_6px_20px_rgba(0,0,0,0.48)]">
           {/* Top Friend / Request Quick Trigger */}
           <button
             type="button"
@@ -108,20 +111,20 @@ export function LobbyFriendsDrawer({
               setTab(social.pendingRequestCount > 0 ? 'add' : 'friends');
               onToggleExpanded();
             }}
-            className="w-full py-2 px-1.5 flex items-center justify-center gap-1 bg-white/[0.04] hover:bg-amber-500/20 border-b border-white/10 text-amber-300 transition-colors cursor-pointer relative"
+            className="w-full py-1.5 px-1 flex items-center justify-center gap-1 bg-white/[0.04] hover:bg-amber-500/20 border-b border-white/10 text-amber-300 transition-colors cursor-pointer relative"
             title="Open Friends & Add by Game ID"
           >
-            <Users className="w-4 h-4" />
+            <Users className="w-3.5 h-3.5" />
             <span className="font-mono text-[10px] font-bold">{social.friends.length}</span>
             {social.pendingRequestCount > 0 && (
-              <span className="absolute top-1 right-1 px-1 min-w-[14px] h-[14px] rounded-[2px] bg-rose-500 text-white text-[9px] font-bold flex items-center justify-center">
+              <span className="absolute top-0.5 right-0.5 px-1 min-w-[13px] h-[13px] rounded-full bg-rose-500 text-white text-[8px] font-bold flex items-center justify-center">
                 {social.pendingRequestCount}
               </span>
             )}
           </button>
 
           {/* Mini Player Avatars */}
-          <div className="divide-y divide-white/8 max-h-[250px] overflow-y-auto">
+          <div className="divide-y divide-white/8 max-h-[116px] lg:max-h-[210px] overflow-y-auto">
             {quickList.length === 0 ? (
               <button
                 type="button"
@@ -129,32 +132,32 @@ export function LobbyFriendsDrawer({
                   setTab('add');
                   onToggleExpanded();
                 }}
-                className="w-full py-3 px-1.5 flex flex-col items-center gap-1 text-slate-400 hover:text-amber-300 transition-colors cursor-pointer"
+                className="w-full py-2 px-1 flex flex-col items-center gap-0.5 text-slate-400 hover:text-amber-300 transition-colors cursor-pointer"
                 title="Add Friend via Game ID"
               >
-                <UserPlus className="w-4 h-4" />
-                <span className="text-[9px] font-mono uppercase">Add ID</span>
+                <UserPlus className="w-3.5 h-3.5" />
+                <span className="text-[8px] font-mono uppercase">Add ID</span>
               </button>
             ) : (
               quickList.map((item) => (
                 <div
                   key={item.uid}
-                  className="p-1.5 flex flex-col items-center gap-1 hover:bg-white/[0.06] transition-colors"
+                  className="p-1 flex flex-col items-center gap-0.5 hover:bg-white/[0.06] transition-colors"
                 >
                   <button
                     type="button"
                     onClick={() => onInspectProfile(item.uid)}
-                    className="relative w-9 h-9 rounded-[3px] bg-slate-800 border border-amber-400/40 overflow-hidden flex items-center justify-center cursor-pointer"
+                    className="relative w-7 h-7 lg:w-8 lg:h-8 rounded-md bg-slate-800 border border-amber-400/40 overflow-hidden flex items-center justify-center cursor-pointer"
                     title={`View ${item.name}'s profile`}
                   >
                     {item.photo ? (
                       <img src={item.photo} alt={item.name} referrerPolicy="no-referrer" className="w-full h-full object-cover" />
                     ) : (
-                      <Shield className="w-4 h-4 text-amber-300" />
+                      <Shield className="w-3.5 h-3.5 text-amber-300" />
                     )}
                     <span className="absolute bottom-0 right-0">{renderStatusDot(item.status)}</span>
                   </button>
-                  <span className="text-[9px] font-semibold text-slate-200 truncate w-full text-center leading-tight">
+                  <span className="text-[8px] font-semibold text-slate-200 truncate w-full text-center leading-tight">
                     {item.name}
                   </span>
                 </div>
@@ -166,25 +169,28 @@ export function LobbyFriendsDrawer({
           <button
             type="button"
             onClick={onToggleExpanded}
-            className="w-full py-1.5 bg-[#121728] hover:bg-amber-500 hover:text-slate-950 text-slate-200 border-t border-white/12 flex items-center justify-center transition-colors cursor-pointer"
+            className="w-full py-1 bg-[#121728] hover:bg-amber-500 hover:text-slate-950 text-slate-200 border-t border-white/12 flex items-center justify-center transition-colors cursor-pointer"
             title="Expand Friends Panel"
           >
-            <ChevronLeft className="w-4 h-4" />
+            <ChevronLeft className="w-3.5 h-3.5" />
           </button>
         </div>
       </aside>
     );
   }
 
-  // Expanded Free Fire MAX Friends Drawer
+  // Expanded Friends Drawer
   return (
-    <aside className="pointer-events-auto fixed right-2 sm:right-4 top-16 bottom-[164px] w-[300px] sm:w-[336px] z-30 flex select-none">
+    <aside
+      className="pointer-events-auto fixed top-12 lg:top-16 bottom-[126px] lg:bottom-[154px] w-[272px] sm:w-[300px] lg:w-[324px] z-30 flex select-none"
+      style={{ right: 'calc(8px + env(safe-area-inset-right, 0px))' }}
+    >
       {/* Side Collapse Tab `>` */}
       <button
         type="button"
         onClick={onToggleExpanded}
         aria-label="Collapse Friends Panel"
-        className="self-center -mr-px h-16 w-5 rounded-l-[4px] bg-[#0b101e]/95 border border-r-0 border-amber-400/45 hover:bg-amber-500 hover:text-slate-950 text-amber-300 flex items-center justify-center cursor-pointer transition-colors"
+        className="self-center -mr-px h-14 w-5 rounded-l-[4px] bg-[#0b101e]/95 border border-r-0 border-amber-400/45 hover:bg-amber-500 hover:text-slate-950 text-amber-300 flex items-center justify-center cursor-pointer transition-colors"
       >
         <ChevronRight className="w-4 h-4" />
       </button>

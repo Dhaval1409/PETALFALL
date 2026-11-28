@@ -101,66 +101,58 @@ export function LobbyOverlay({
   return (
     <div className="fixed inset-0 z-20 pointer-events-none select-none">
       {/* Subtle bottom vignette for clean contrast while keeping 3D character center-stage */}
-      <div className="absolute inset-x-0 bottom-0 h-36 bg-gradient-to-t from-black/70 via-black/25 to-transparent" />
+      <div className="absolute inset-x-0 bottom-0 h-28 bg-gradient-to-t from-black/65 via-black/20 to-transparent" />
 
-      {/* Left Vertical Translucent Lobby Menu Rail */}
+      {/* Left Vertical Compact Lobby Menu Rail */}
       <aside
-        className="pointer-events-auto fixed top-16 sm:top-20 flex flex-col gap-2 w-40 sm:w-52"
-        style={{ left: 'calc(10px + env(safe-area-inset-left, 0px))' }}
+        className="pointer-events-auto fixed top-12 lg:top-16 flex flex-col gap-1 lg:gap-1.5 w-[124px] md:w-[146px] lg:w-[170px] max-h-[calc(100dvh-100px)] overflow-y-auto pr-0.5"
+        style={{ left: 'calc(8px + env(safe-area-inset-left, 0px))' }}
       >
         {/* CHARACTER (BOY / GIRL SELECTOR) — Always Unlocked in Beta */}
         <GameButton
           variant="glass"
           onClick={() => onNavigate('character')}
-          className="group flex items-center justify-between px-2.5 sm:px-3 py-2 sm:py-2.5 rounded-2xl text-left border-emerald-300/75 shadow-[0_6px_20px_rgba(16,185,129,0.2)]"
+          title={`Character · ${bodyType === 'girl' ? 'Girl' : 'Boy'} · Player 456`}
+          className="group flex items-center justify-between h-8 lg:h-9 px-2 lg:px-2.5 rounded-xl text-left border-emerald-300/70 shadow-[0_4px_14px_rgba(16,185,129,0.18)] shrink-0"
         >
-          <div className="flex items-center gap-2 sm:gap-2.5 min-w-0">
-            <div className="w-8 h-8 rounded-full bg-emerald-400/25 border border-emerald-300/60 text-emerald-200 flex items-center justify-center shrink-0">
-              <UserRound className="w-4 h-4" />
+          <div className="flex items-center gap-1.5 lg:gap-2 min-w-0">
+            <div className="w-5 h-5 lg:w-6 lg:h-6 rounded-full bg-emerald-400/25 border border-emerald-300/60 text-emerald-200 flex items-center justify-center shrink-0">
+              <UserRound className="w-3 h-3 lg:w-3.5 lg:h-3.5" />
             </div>
-            <div className="min-w-0">
-              <div className="font-display text-xs sm:text-sm font-bold tracking-wide text-white uppercase leading-tight truncate">
-                Character
-              </div>
-              <div className="text-[10px] text-emerald-200/85 font-mono truncate hidden sm:block">
-                {bodyType === 'girl' ? 'Girl · Player 456' : 'Boy · Player 456'}
-              </div>
-            </div>
+            <span className="font-display text-[11px] lg:text-xs font-bold tracking-wide text-white uppercase leading-none truncate">
+              Character
+            </span>
           </div>
-          <ChevronRight className="w-4 h-4 text-white/75 group-hover:translate-x-0.5 transition-transform shrink-0 hidden sm:block" />
+          <ChevronRight className="w-3.5 h-3.5 text-white/70 group-hover:translate-x-0.5 transition-transform shrink-0" />
         </GameButton>
 
         {/* LUCK ROYALE (Admin Active / Beta Coming Soon) */}
         <GameButton
           variant="glass"
           onClick={() => (isAdmin ? onNavigate('royale') : notifyComingSoon('Luck Royale'))}
-          className={`group flex items-center justify-between px-2.5 sm:px-3 py-2 rounded-2xl text-left ${
-            isAdmin ? 'border-amber-300/70' : 'opacity-75 border-white/25'
+          title={isAdmin ? `${ROYALE_BANNERS.length} Events · Pity ${minPity}` : 'Luck Royale · Coming Soon'}
+          className={`group flex items-center justify-between h-8 lg:h-9 px-2 lg:px-2.5 rounded-xl text-left shrink-0 ${
+            isAdmin ? 'border-amber-300/65' : 'opacity-70 border-white/20'
           }`}
         >
-          <div className="flex items-center gap-2 sm:gap-2.5 min-w-0">
+          <div className="flex items-center gap-1.5 lg:gap-2 min-w-0">
             <div
-              className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 ${
+              className={`w-5 h-5 lg:w-6 lg:h-6 rounded-full flex items-center justify-center shrink-0 ${
                 isAdmin
                   ? 'bg-white/85 text-[#191919]'
                   : 'bg-white/10 border border-white/25 text-white/65'
               }`}
             >
-              {isAdmin ? <Sparkles className="w-4 h-4" /> : <Lock className="w-3.5 h-3.5" />}
+              {isAdmin ? <Sparkles className="w-3 h-3 lg:w-3.5 lg:h-3.5" /> : <Lock className="w-2.5 h-2.5 lg:w-3 lg:h-3" />}
             </div>
-            <div className="min-w-0">
-              <div className="font-display text-xs sm:text-sm font-bold tracking-wide text-white uppercase leading-tight truncate">
-                Luck Royale
-              </div>
-              <div className="text-[10px] font-mono truncate hidden sm:block text-amber-300/85">
-                {isAdmin ? `${ROYALE_BANNERS.length} Events · Pity ${minPity}` : 'Coming Soon'}
-              </div>
-            </div>
+            <span className="font-display text-[11px] lg:text-xs font-bold tracking-wide text-white uppercase leading-none truncate">
+              Royale
+            </span>
           </div>
           {isAdmin ? (
-            <ChevronRight className="w-4 h-4 text-white/75 group-hover:translate-x-0.5 transition-transform shrink-0 hidden sm:block" />
+            <ChevronRight className="w-3.5 h-3.5 text-white/65 group-hover:translate-x-0.5 transition-transform shrink-0" />
           ) : (
-            <span className="text-[9px] font-mono font-bold uppercase text-amber-300 sm:hidden">
+            <span className="text-[8px] font-mono font-bold uppercase text-amber-300/90 shrink-0">
               Soon
             </span>
           )}
@@ -170,31 +162,25 @@ export function LobbyOverlay({
         <GameButton
           variant="glass"
           onClick={() => (isAdmin ? onOpenVaultTab('outfits') : notifyComingSoon('Vault'))}
-          className={`group flex items-center justify-between px-2.5 sm:px-3 py-2 rounded-2xl text-left ${
-            isAdmin ? '' : 'opacity-75 border-white/25'
+          title={isAdmin ? `${profile.ownedOutfits.length}/${ALL_UNLOCKABLE_OUTFITS.length} Outfits` : 'Vault · Coming Soon'}
+          className={`group flex items-center justify-between h-8 lg:h-9 px-2 lg:px-2.5 rounded-xl text-left shrink-0 ${
+            isAdmin ? '' : 'opacity-70 border-white/20'
           }`}
         >
-          <div className="flex items-center gap-2 sm:gap-2.5 min-w-0">
-            <div className="w-8 h-8 rounded-full bg-white/15 border border-white/35 text-white/80 flex items-center justify-center shrink-0">
-              {isAdmin ? <Shirt className="w-4 h-4" /> : <Lock className="w-3.5 h-3.5" />}
+          <div className="flex items-center gap-1.5 lg:gap-2 min-w-0">
+            <div className="w-5 h-5 lg:w-6 lg:h-6 rounded-full bg-white/15 border border-white/30 text-white/80 flex items-center justify-center shrink-0">
+              {isAdmin ? <Shirt className="w-3 h-3 lg:w-3.5 lg:h-3.5" /> : <Lock className="w-2.5 h-2.5 lg:w-3 lg:h-3" />}
             </div>
-            <div className="min-w-0">
-              <div className="font-display text-xs sm:text-sm font-bold tracking-wide text-white uppercase leading-tight truncate">
-                Vault
-              </div>
-              <div
-                className={`text-[10px] font-mono truncate hidden sm:block ${
-                  isAdmin ? 'text-white/70' : 'text-amber-300/85'
-                }`}
-              >
-                {isAdmin ? `${profile.ownedOutfits.length}/${ALL_UNLOCKABLE_OUTFITS.length} Outfits` : 'Coming Soon'}
-              </div>
-            </div>
+            <span className="font-display text-[11px] lg:text-xs font-bold tracking-wide text-white uppercase leading-none truncate">
+              Vault
+            </span>
           </div>
           {isAdmin ? (
-            <ChevronRight className="w-4 h-4 text-white/60 group-hover:text-white transition-colors shrink-0 hidden sm:block" />
+            <span className="text-[9px] font-mono text-white/65 shrink-0 hidden lg:inline">
+              {profile.ownedOutfits.length}/{ALL_UNLOCKABLE_OUTFITS.length}
+            </span>
           ) : (
-            <span className="text-[9px] font-mono font-bold uppercase text-amber-300 sm:hidden">
+            <span className="text-[8px] font-mono font-bold uppercase text-amber-300/90 shrink-0">
               Soon
             </span>
           )}
@@ -204,31 +190,23 @@ export function LobbyOverlay({
         <GameButton
           variant="glass"
           onClick={() => (isAdmin ? onNavigate('topup') : notifyComingSoon('Top-Up Store'))}
-          className={`group flex items-center justify-between px-2.5 sm:px-3 py-2 rounded-2xl text-left ${
-            isAdmin ? '' : 'opacity-75 border-white/25'
+          title={isAdmin ? (hasUnlimitedCurrency ? 'Admin ∞ Active' : 'Diamonds & VIP') : 'Top-Up · Coming Soon'}
+          className={`group flex items-center justify-between h-8 lg:h-9 px-2 lg:px-2.5 rounded-xl text-left shrink-0 ${
+            isAdmin ? '' : 'opacity-70 border-white/20'
           }`}
         >
-          <div className="flex items-center gap-2 sm:gap-2.5 min-w-0">
-            <div className="w-8 h-8 rounded-full bg-white/15 border border-white/35 text-sky-300 flex items-center justify-center shrink-0">
-              {isAdmin ? <Diamond className="w-4 h-4" /> : <Lock className="w-3.5 h-3.5 text-white/75" />}
+          <div className="flex items-center gap-1.5 lg:gap-2 min-w-0">
+            <div className="w-5 h-5 lg:w-6 lg:h-6 rounded-full bg-white/15 border border-white/30 text-sky-300 flex items-center justify-center shrink-0">
+              {isAdmin ? <Diamond className="w-3 h-3 lg:w-3.5 lg:h-3.5" /> : <Lock className="w-2.5 h-2.5 lg:w-3 lg:h-3 text-white/75" />}
             </div>
-            <div className="min-w-0">
-              <div className="font-display text-xs sm:text-sm font-bold tracking-wide text-white uppercase leading-tight truncate">
-                Top-Up
-              </div>
-              <div
-                className={`text-[10px] font-mono truncate hidden sm:block ${
-                  isAdmin ? 'text-white/70' : 'text-amber-300/85'
-                }`}
-              >
-                {isAdmin ? (hasUnlimitedCurrency ? 'Admin ∞ Active' : 'Diamonds & VIP') : 'Coming Soon'}
-              </div>
-            </div>
+            <span className="font-display text-[11px] lg:text-xs font-bold tracking-wide text-white uppercase leading-none truncate">
+              Top-Up
+            </span>
           </div>
           {isAdmin ? (
-            <ChevronRight className="w-4 h-4 text-white/60 group-hover:text-white transition-colors shrink-0 hidden sm:block" />
+            <ChevronRight className="w-3.5 h-3.5 text-white/55 group-hover:text-white transition-colors shrink-0" />
           ) : (
-            <span className="text-[9px] font-mono font-bold uppercase text-amber-300 sm:hidden">
+            <span className="text-[8px] font-mono font-bold uppercase text-amber-300/90 shrink-0">
               Soon
             </span>
           )}
@@ -238,97 +216,65 @@ export function LobbyOverlay({
         <GameButton
           variant="glass"
           onClick={() => (isAdmin ? onOpenVaultTab('items') : notifyComingSoon('Weapons Armory'))}
-          className={`group flex items-center justify-between px-2.5 sm:px-3 py-2 rounded-2xl text-left ${
-            isAdmin ? '' : 'opacity-75 border-white/25'
+          title={isAdmin ? 'MED-50 · AMP-10' : 'Weapons · Coming Soon'}
+          className={`group flex items-center justify-between h-8 lg:h-9 px-2 lg:px-2.5 rounded-xl text-left shrink-0 ${
+            isAdmin ? '' : 'opacity-70 border-white/20'
           }`}
         >
-          <div className="flex items-center gap-2 sm:gap-2.5 min-w-0">
-            <div className="w-8 h-8 rounded-full bg-white/15 border border-white/35 text-white/80 flex items-center justify-center shrink-0">
-              {isAdmin ? <Swords className="w-4 h-4" /> : <Lock className="w-3.5 h-3.5" />}
+          <div className="flex items-center gap-1.5 lg:gap-2 min-w-0">
+            <div className="w-5 h-5 lg:w-6 lg:h-6 rounded-full bg-white/15 border border-white/30 text-white/80 flex items-center justify-center shrink-0">
+              {isAdmin ? <Swords className="w-3 h-3 lg:w-3.5 lg:h-3.5" /> : <Lock className="w-2.5 h-2.5 lg:w-3 lg:h-3" />}
             </div>
-            <div className="min-w-0">
-              <div className="font-display text-xs sm:text-sm font-bold tracking-wide text-white uppercase leading-tight truncate">
-                Weapons
-              </div>
-              <div
-                className={`text-[10px] font-mono truncate hidden sm:block ${
-                  isAdmin ? 'text-white/70' : 'text-amber-300/85'
-                }`}
-              >
-                {isAdmin ? 'MED-50 · AMP-10' : 'Coming Soon'}
-              </div>
-            </div>
+            <span className="font-display text-[11px] lg:text-xs font-bold tracking-wide text-white uppercase leading-none truncate">
+              Weapons
+            </span>
           </div>
           {isAdmin ? (
-            <ChevronRight className="w-4 h-4 text-white/60 group-hover:text-white transition-colors shrink-0 hidden sm:block" />
+            <ChevronRight className="w-3.5 h-3.5 text-white/55 group-hover:text-white transition-colors shrink-0" />
           ) : (
-            <span className="text-[9px] font-mono font-bold uppercase text-amber-300 sm:hidden">
+            <span className="text-[8px] font-mono font-bold uppercase text-amber-300/90 shrink-0">
               Soon
             </span>
           )}
         </GameButton>
 
-        {/* QUICK EMOTES (Admin Active / Beta Coming Soon) */}
-        <GameButton
-          variant={isAdmin && emoteWheelOpen ? 'active' : 'glass'}
-          onClick={() => {
-            if (isAdmin) {
-              setEmoteWheelOpen((o) => !o);
-            } else {
-              notifyComingSoon('Emotes');
-            }
-          }}
-          className={`group flex items-center justify-between px-2.5 sm:px-3 py-2 rounded-2xl text-left ${
-            isAdmin ? '' : 'opacity-75 border-white/25'
-          }`}
-        >
-          <div className="flex items-center gap-2 sm:gap-2.5 min-w-0">
-            <div
-              className={`w-8 h-8 rounded-full border flex items-center justify-center shrink-0 ${
-                isAdmin && emoteWheelOpen
-                  ? 'bg-[#191919]/15 border-[#191919]/30 text-[#191919]'
-                  : 'bg-white/15 border-white/35 text-white/80'
-              }`}
-            >
-              {isAdmin ? <Smile className="w-4 h-4" /> : <Lock className="w-3.5 h-3.5" />}
-            </div>
-            <div className="min-w-0">
-              <div className="font-display text-xs sm:text-sm font-bold tracking-wide uppercase leading-tight truncate">
-                Emotes
-              </div>
+        {/* QUICK EMOTES (Admin Only) */}
+        {isAdmin && (
+          <GameButton
+            variant={emoteWheelOpen ? 'active' : 'glass'}
+            onClick={() => setEmoteWheelOpen((o) => !o)}
+            title={`${ownedEmoteList.length} Emotes Unlocked`}
+            className="group flex items-center justify-between h-8 lg:h-9 px-2 lg:px-2.5 rounded-xl text-left shrink-0"
+          >
+            <div className="flex items-center gap-1.5 lg:gap-2 min-w-0">
               <div
-                className={`text-[10px] font-mono truncate hidden sm:block ${
-                  isAdmin
-                    ? emoteWheelOpen
-                      ? 'text-[#191919]/75'
-                      : 'text-white/70'
-                    : 'text-amber-300/85'
+                className={`w-5 h-5 lg:w-6 lg:h-6 rounded-full border flex items-center justify-center shrink-0 ${
+                  emoteWheelOpen
+                    ? 'bg-[#191919]/15 border-[#191919]/30 text-[#191919]'
+                    : 'bg-white/15 border-white/30 text-white/80'
                 }`}
               >
-                {isAdmin ? `${ownedEmoteList.length} Unlocked` : 'Coming Soon'}
+                <Smile className="w-3 h-3 lg:w-3.5 lg:h-3.5" />
               </div>
+              <span className="font-display text-[11px] lg:text-xs font-bold tracking-wide uppercase leading-none truncate">
+                Emotes
+              </span>
             </div>
-          </div>
-          {isAdmin ? (
             <ChevronRight
-              className={`w-4 h-4 transition-transform shrink-0 hidden sm:block ${
+              className={`w-3.5 h-3.5 transition-transform shrink-0 ${
                 emoteWheelOpen ? 'rotate-90' : 'opacity-65'
               }`}
             />
-          ) : (
-            <span className="text-[9px] font-mono font-bold uppercase text-amber-300 sm:hidden">
-              Soon
-            </span>
-          )}
-        </GameButton>
+          </GameButton>
+        )}
 
-        {/* Expandable Emote Pill Tray (Admin Only in Beta) */}
+        {/* Expandable Emote Pill Tray (Admin Only) */}
         {isAdmin && emoteWheelOpen && (
-          <div className="p-2 rounded-2xl bg-black/55 backdrop-blur-md border border-white/40 grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-40 overflow-y-auto shadow-xl">
+          <div className="p-1.5 rounded-xl bg-black/60 backdrop-blur-md border border-white/35 grid grid-cols-1 gap-1 max-h-28 overflow-y-auto shadow-xl">
             <GameButton
               variant={activeAnimation === 'idle' ? 'active' : 'glass'}
               onClick={() => onPlayLobbyEmote('idle')}
-              className="px-2.5 py-1.5 rounded-full text-[11px] font-bold text-left truncate"
+              className="px-2 py-1 rounded-lg text-[10px] font-bold text-left truncate"
             >
               Stand Ready
             </GameButton>
@@ -337,7 +283,7 @@ export function LobbyOverlay({
                 key={em.id}
                 variant={activeAnimation === em.id ? 'active' : 'glass'}
                 onClick={() => onPlayLobbyEmote(em.id as EmoteName)}
-                className="px-2.5 py-1.5 rounded-full text-[11px] font-bold text-left truncate"
+                className="px-2 py-1 rounded-lg text-[10px] font-bold text-left truncate"
               >
                 {em.label}
               </GameButton>
@@ -360,23 +306,23 @@ export function LobbyOverlay({
         onToast={onToast}
       />
 
-      {/* Bottom-Left Stack: [World] Translucent Glass Chat Ticker + Active Loadout Pill */}
+      {/* Bottom-Left Stack: Compact [World] Chat Ticker + Desktop Loadout Strip */}
       <div
-        className="pointer-events-auto fixed flex flex-col gap-2 max-w-[calc(100vw-190px)] sm:max-w-[calc(100vw-300px)]"
+        className="pointer-events-auto fixed flex flex-col gap-1.5 max-w-[calc(100vw-184px)] lg:max-w-[calc(100vw-260px)]"
         style={{
-          left: 'calc(10px + env(safe-area-inset-left, 0px))',
-          bottom: 'calc(12px + env(safe-area-inset-bottom, 0px))',
+          left: 'calc(8px + env(safe-area-inset-left, 0px))',
+          bottom: 'calc(8px + env(safe-area-inset-bottom, 0px))',
         }}
       >
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-1">
           <GameButton
             variant="glass"
             onClick={onOpenWorldChat}
-            className="flex items-center gap-2 px-3 h-10 rounded-full text-left max-w-[230px] sm:max-w-[380px] min-w-0"
+            className="flex items-center gap-1.5 px-2.5 h-7 lg:h-8 rounded-full text-left max-w-[185px] sm:max-w-[235px] lg:max-w-[320px] min-w-0"
           >
-            <Globe className="w-4 h-4 text-white shrink-0" />
-            <span className="text-[11px] font-mono text-amber-300 font-bold shrink-0">[World]</span>
-            <span className="text-xs text-white/95 truncate">
+            <Globe className="w-3.5 h-3.5 text-white shrink-0" />
+            <span className="text-[10px] font-mono text-amber-300 font-bold shrink-0">[World]</span>
+            <span className="text-[11px] text-white/95 truncate">
               {latestWorldMsg
                 ? `${latestWorldMsg.senderName}: ${latestWorldMsg.text}`
                 : 'Tap to open World Chat...'}
@@ -387,101 +333,100 @@ export function LobbyOverlay({
             variant="glass"
             onClick={() => onOpenDirectChat(social.friends[0]?.friendUid ?? '')}
             title="Open Private 1-on-1 Direct Messages"
-            className="h-10 px-3 rounded-full text-xs font-bold uppercase tracking-wider flex items-center gap-1 shrink-0"
+            className="h-7 lg:h-8 px-2 lg:px-2.5 rounded-full text-[10px] lg:text-[11px] font-bold uppercase tracking-wider flex items-center gap-1 shrink-0"
           >
-            <MessageSquare className="w-4 h-4" />
+            <MessageSquare className="w-3.5 h-3.5" />
             <span className="hidden sm:inline">DM</span>
           </GameButton>
         </div>
 
-        {/* Active Loadout Strip (Desktop / Tablet) */}
-        <div className="hidden md:flex items-center gap-3 px-4 py-2 rounded-full bg-black/35 backdrop-blur-[3px] border border-white/40 w-fit">
-          <div className="text-xs leading-tight">
-            <div className="text-[9px] font-mono uppercase tracking-wider text-white/65">
+        {/* Active Loadout Strip (Large Desktop Only so mobile/tablet stay uncluttered) */}
+        <div className="hidden xl:flex items-center gap-2.5 px-3 py-1.5 rounded-full bg-black/35 backdrop-blur-[3px] border border-white/35 w-fit">
+          <div className="text-[11px] leading-tight">
+            <span className="text-[9px] font-mono uppercase tracking-wider text-white/60 mr-1.5">
               Outfit
-            </div>
-            <div className="font-display font-bold text-white">{activeOutfitName}</div>
+            </span>
+            <span className="font-display font-bold text-white">{activeOutfitName}</span>
           </div>
-          <span className="h-5 w-px bg-white/25" aria-hidden="true" />
-          <div className="text-xs leading-tight">
-            <div className="text-[9px] font-mono uppercase tracking-wider text-white/65">
-              Game ID
-            </div>
-            <div className="font-mono tabular-nums font-bold text-amber-300">
+          <span className="h-3.5 w-px bg-white/25" aria-hidden="true" />
+          <div className="text-[11px] leading-tight">
+            <span className="text-[9px] font-mono uppercase tracking-wider text-white/60 mr-1.5">
+              ID
+            </span>
+            <span className="font-mono tabular-nums font-bold text-amber-300">
               {social.myPublicProfile.gameId}
-            </div>
+            </span>
           </div>
           {isAdmin ? (
             <>
-              <span className="h-5 w-px bg-white/25" aria-hidden="true" />
-              <div className="flex items-center gap-1 text-xs font-bold text-amber-300">
-                <Crown className="w-3.5 h-3.5" />
+              <span className="h-3.5 w-px bg-white/25" aria-hidden="true" />
+              <div className="flex items-center gap-1 text-[11px] font-bold text-amber-300">
+                <Crown className="w-3 h-3" />
                 <span>Admin</span>
               </div>
             </>
           ) : (
             <>
-              <span className="h-5 w-px bg-white/25" aria-hidden="true" />
-              <div className="text-xs font-mono font-bold text-emerald-300">BETA</div>
+              <span className="h-3.5 w-px bg-white/25" aria-hidden="true" />
+              <div className="text-[10px] font-mono font-bold text-emerald-300">BETA</div>
             </>
           )}
         </div>
       </div>
 
-      {/* Bottom-Right Live Server Info + START Button */}
+      {/* Bottom-Right Compact Launch Dock: Perspective Toggle + /DEAD TDM + START */}
       <div
-        className="pointer-events-auto fixed flex flex-col items-end gap-2 w-44 sm:w-64"
+        className="pointer-events-auto fixed flex flex-col items-end gap-1.5 w-[158px] md:w-[182px] lg:w-[214px]"
         style={{
-          right: 'calc(10px + env(safe-area-inset-right, 0px))',
-          bottom: 'calc(12px + env(safe-area-inset-bottom, 0px))',
+          right: 'calc(8px + env(safe-area-inset-right, 0px))',
+          bottom: 'calc(8px + env(safe-area-inset-bottom, 0px))',
         }}
       >
-        <div className="w-full p-2 rounded-2xl bg-black/35 backdrop-blur-[3px] border border-white/45 space-y-1.5">
-          <div className="hidden sm:flex items-center justify-between text-xs px-1">
-            <span className="font-display font-bold tracking-wider uppercase text-white">
-              Sakura Live
-            </span>
-            <span className="font-mono text-[10px] text-emerald-300 flex items-center gap-1">
-              <Users className="w-3 h-3" />
-              Max 15 / Area
-            </span>
-          </div>
-
-          <div className="grid grid-cols-1 gap-1.5">
-            <GameButton
-              variant={lobbyPerspective === 'fpp' ? 'active' : 'glass'}
-              onClick={() =>
-                onChangeLobbyPerspective(lobbyPerspective === 'tpp' ? 'fpp' : 'tpp')
-              }
-              className="flex items-center justify-center gap-1.5 h-8 rounded-full text-[11px] font-bold"
-            >
-              {lobbyPerspective === 'fpp' ? (
-                <Crosshair className="w-3.5 h-3.5" />
-              ) : (
-                <Eye className="w-3.5 h-3.5" />
-              )}
-              <span>{lobbyPerspective === 'fpp' ? 'First Person (FPP)' : 'Third Person (TPP)'}</span>
-            </GameButton>
-          </div>
+        <div className="hidden lg:flex items-center justify-between w-full px-1 text-[10px]">
+          <span className="font-display font-bold tracking-wider uppercase text-white/90">
+            Sakura Live
+          </span>
+          <span className="font-mono text-[10px] text-emerald-300 flex items-center gap-1">
+            <Users className="w-3 h-3" />
+            Max 15 / Area
+          </span>
         </div>
+
+        <GameButton
+          variant={lobbyPerspective === 'fpp' ? 'active' : 'glass'}
+          onClick={() =>
+            onChangeLobbyPerspective(lobbyPerspective === 'tpp' ? 'fpp' : 'tpp')
+          }
+          title="Switch between Third Person (TPP) and First Person (FPP)"
+          className="w-full flex items-center justify-center gap-1.5 h-7 lg:h-8 px-2.5 rounded-full text-[10px] lg:text-[11px] font-bold"
+        >
+          {lobbyPerspective === 'fpp' ? (
+            <Crosshair className="w-3 h-3 lg:w-3.5 lg:h-3.5 shrink-0" />
+          ) : (
+            <Eye className="w-3 h-3 lg:w-3.5 lg:h-3.5 shrink-0" />
+          )}
+          <span className="truncate">
+            {lobbyPerspective === 'fpp' ? 'First Person (FPP)' : 'Third Person (TPP)'}
+          </span>
+        </GameButton>
 
         {/* /DEAD Abandoned Broken Hospital 40-Kill Horror TDM Entry */}
         <GameButton
           variant="danger"
           onClick={onStartDeadTdm}
-          className="w-full h-10 sm:h-11 px-4 rounded-full font-display text-xs sm:text-sm font-black tracking-[0.12em] uppercase flex items-center justify-center gap-2 border border-red-400/65 bg-red-950/80 hover:bg-red-900/90 text-red-100 shadow-[0_6px_22px_rgba(220,38,38,0.38)]"
+          className="w-full h-8 lg:h-9 px-3 rounded-full font-display text-[10px] lg:text-xs font-black tracking-[0.1em] uppercase flex items-center justify-center gap-1.5 border border-red-400/65 bg-red-950/80 hover:bg-red-900/90 text-red-100 shadow-[0_4px_16px_rgba(220,38,38,0.34)]"
         >
-          <Skull className="w-4 h-4 text-red-300 shrink-0" />
+          <Skull className="w-3.5 h-3.5 text-red-300 shrink-0" />
           <span className="truncate">/DEAD · 40-KILL TDM</span>
         </GameButton>
 
-        {/* High-Visibility START Pill Button */}
+        {/* Dominant Clean START Pill Button */}
         <GameButton
           variant="active"
           onClick={onStartBattle}
-          className="w-full h-12 sm:h-14 px-5 rounded-full font-display text-lg sm:text-2xl font-black tracking-[0.14em] uppercase flex items-center justify-center gap-2.5 shadow-[0_8px_28px_rgba(255,255,255,0.28)]"
+          className="w-full h-9 lg:h-11 px-4 rounded-full font-display text-sm lg:text-lg font-black tracking-[0.14em] uppercase flex items-center justify-center gap-2 shadow-[0_6px_22px_rgba(255,255,255,0.24)]"
         >
-          <Play className="w-5 h-5 sm:w-6 sm:h-6 fill-current" />
+          <Play className="w-4 h-4 lg:w-5 lg:h-5 fill-current" />
           <span>START</span>
         </GameButton>
       </div>

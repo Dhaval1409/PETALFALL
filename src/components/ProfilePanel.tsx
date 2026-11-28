@@ -44,6 +44,7 @@ interface ProfilePanelProps {
   onOpenDirectChat: (uid: string) => void;
   onOpenSendGift: (gameId: string) => void;
   onToast: (msg: string) => void;
+  onRestoreLegacyAccount?: () => Promise<{ ok: boolean; message: string }>;
 }
 
 export function ProfilePanel({
@@ -57,10 +58,12 @@ export function ProfilePanel({
   onOpenDirectChat,
   onOpenSendGift,
   onToast,
+  onRestoreLegacyAccount,
 }: ProfilePanelProps) {
   const [tab, setTab] = useState<ProfileTab>('gallery');
   const [editing, setEditing] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [restoringLegacy, setRestoringLegacy] = useState(false);
 
   const viewed: PublicPlayerProfile = social.inspectedProfile ?? social.myPublicProfile;
   const isOwnProfile = viewed.uid === social.myPublicProfile.uid;
@@ -203,18 +206,41 @@ export function ProfilePanel({
             </div>
 
             {isOwnProfile ? (
-              <button
-                type="button"
-                onClick={() => setEditing((v) => !v)}
-                className={`px-2.5 py-1 rounded-[3px] text-[11px] font-bold uppercase tracking-wider flex items-center gap-1 cursor-pointer transition-colors ${
-                  editing
-                    ? 'bg-rose-500/25 text-rose-200 border border-rose-400/45'
-                    : 'bg-white/10 hover:bg-amber-400 hover:text-slate-950 text-slate-200'
-                }`}
-              >
-                {editing ? <X className="w-3.5 h-3.5" /> : <Edit3 className="w-3.5 h-3.5" />}
-                <span>{editing ? 'Cancel' : 'Edit'}</span>
-              </button>
+              <div className="flex items-center gap-1.5 shrink-0">
+                {onRestoreLegacyAccount && (
+                  <button
+                    type="button"
+                    disabled={restoringLegacy}
+                    onClick={async () => {
+                      if (restoringLegacy) return;
+                      setRestoringLegacy(true);
+                      try {
+                        const res = await onRestoreLegacyAccount();
+                        onToast(res.message);
+                      } finally {
+                        setRestoringLegacy(false);
+                      }
+                    }}
+                    title="Recover Gold, Diamonds, Outfits, Level & Stats from old database"
+                    className="px-2 py-1 rounded-[3px] bg-sky-500/20 hover:bg-sky-400 hover:text-slate-950 border border-sky-400/45 text-sky-200 text-[10px] font-bold uppercase tracking-wider flex items-center gap-1 cursor-pointer transition-colors disabled:opacity-50"
+                  >
+                    <History className="w-3 h-3 shrink-0" />
+                    <span>{restoringLegacy ? 'Restoring...' : 'Restore Old Data'}</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setEditing((v) => !v)}
+                  className={`px-2.5 py-1 rounded-[3px] text-[11px] font-bold uppercase tracking-wider flex items-center gap-1 cursor-pointer transition-colors ${
+                    editing
+                      ? 'bg-rose-500/25 text-rose-200 border border-rose-400/45'
+                      : 'bg-white/10 hover:bg-amber-400 hover:text-slate-950 text-slate-200'
+                  }`}
+                >
+                  {editing ? <X className="w-3.5 h-3.5" /> : <Edit3 className="w-3.5 h-3.5" />}
+                  <span>{editing ? 'Cancel' : 'Edit'}</span>
+                </button>
+              </div>
             ) : (
               <div className="flex items-center gap-1">
                 {!isAlreadyFriend && !isRequestPending && (

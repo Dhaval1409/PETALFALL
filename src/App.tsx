@@ -49,6 +49,7 @@ import { usePlayerEconomy } from './hooks/usePlayerEconomy';
 import { useSocialPipeline } from './hooks/useSocialPipeline';
 import { useFullscreenGame } from './hooks/useFullscreenGame';
 import { useAreaMultiplayer, type IncomingPvpHit } from './hooks/useAreaMultiplayer';
+import { restoreLegacyAccountForCurrentUser } from './lib/legacyMigration';
 import { Viewport3D } from './components/Viewport3D';
 import { ControlDock, type DockTab } from './components/ControlDock';
 import { BattleArenaViewport } from './components/BattleArenaViewport';
@@ -1334,6 +1335,7 @@ export default function App() {
           onOpenDirectChat={handleOpenDirectChat}
           onOpenSendGift={handleOpenSendGift}
           onToast={economy.showToast}
+          onRestoreLegacyAccount={() => restoreLegacyAccountForCurrentUser(economy.isAdmin)}
         />
       )}
 
@@ -1593,6 +1595,13 @@ export default function App() {
               await social.syncPermanentName(chosenName);
             }
             return ok;
+          }}
+          onRestoreLegacyAccount={async () => {
+            const res = await restoreLegacyAccountForCurrentUser(economy.isAdmin);
+            if (res.ok) {
+              economy.showToast(res.message);
+            }
+            return res;
           }}
         />
       )}
