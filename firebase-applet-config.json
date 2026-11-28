@@ -1,12 +1,12 @@
 {
-  "projectId": "potent-paratext-3q6d2",
-  "appId": "1:1059258810390:web:177495f9aa8f659e77f537",
-  "apiKey": "AIzaSyAKgXfW3BAstxXlJjX7p8blR0gL4-dvG_M",
-  "authDomain": "potent-paratext-3q6d2.firebaseapp.com",
-  "firestoreDatabaseId": "ai-studio-r15studiorobloxc-7850b32b-acc8-4fba-86a2-3fb66431e2c4",
-  "storageBucket": "potent-paratext-3q6d2.firebasestorage.app",
-  "messagingSenderId": "1059258810390",
-  "measurementId": "",
-  "oAuthClientId": "1059258810390-s8scscbvj4n4mu72hiuhinri4uc0l8iu.apps.googleusercontent.com",
+  "projectId": "petalfall-game",
+  "appId": "1:756679127526:web:0efb248127a3c3624aa627",
+  "apiKey": "AIzaSyBkNgNqx9bKWHL9X6Xpan2JmPUZ46-88IQ",
+  "authDomain": "petalfall-game.firebaseapp.com",
+  "firestoreDatabaseId": "(default)",
+  "storageBucket": "petalfall-game.firebasestorage.app",
+  "messagingSenderId": "756679127526",
+  "measurementId": "G-WMW7D5X4EZ",
+  "oAuthClientId": "",
   "recaptchaSiteKey": ""
 }
