@@ -1,4 +1,5 @@
 import { initializeApp } from 'firebase/app';
+import { getAnalytics, isSupported as isAnalyticsSupported, type Analytics } from 'firebase/analytics';
 import { getAuth, GoogleAuthProvider } from 'firebase/auth';
 import {
   doc,
@@ -7,21 +8,39 @@ import {
   initializeFirestore,
   type Firestore,
 } from 'firebase/firestore';
-import firebaseConfig from '../firebase-applet-config.json';
 
-const app = initializeApp(firebaseConfig);
+const firebaseConfig = {
+  apiKey: 'AIzaSyBkNgNqx9bKWHL9X6Xpan2JmPUZ46-88IQ',
+  authDomain: 'petalfall-game.firebaseapp.com',
+  projectId: 'petalfall-game',
+  storageBucket: 'petalfall-game.firebasestorage.app',
+  messagingSenderId: '756679127526',
+  appId: '1:756679127526:web:0efb248127a3c3624aa627',
+  measurementId: 'G-WMW7D5X4EZ',
+};
+
+export const app = initializeApp(firebaseConfig);
+
+export let analytics: Analytics | null = null;
+if (typeof window !== 'undefined') {
+  void isAnalyticsSupported()
+    .then((supported) => {
+      if (supported) {
+        analytics = getAnalytics(app);
+      }
+    })
+    .catch(() => {
+      analytics = null;
+    });
+}
 
 function createFirestoreInstance(): Firestore {
   try {
-    return initializeFirestore(
-      app,
-      {
-        experimentalAutoDetectLongPolling: true,
-      },
-      firebaseConfig.firestoreDatabaseId,
-    );
+    return initializeFirestore(app, {
+      experimentalAutoDetectLongPolling: true,
+    });
   } catch {
-    return getFirestore(app, firebaseConfig.firestoreDatabaseId);
+    return getFirestore(app);
   }
 }
 
