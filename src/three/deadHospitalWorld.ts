@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import type { ArenaWeaponId } from '../types/arena';
 
 /**
  * ============================================================================
@@ -52,11 +53,21 @@ interface FlickerFixture {
   isRedBeacon: boolean;
 }
 
+export interface DeadArmoryTableSlot {
+  id: string;
+  kind: 'weapon' | 'grenade';
+  weapon?: ArenaWeaponId;
+  label: string;
+  pos: THREE.Vector3;
+  accentHex: number;
+}
+
 export interface DeadHospitalWorldHandle {
   group: THREE.Group;
   blueSpawns: THREE.Vector3[];
   redSpawns: THREE.Vector3[];
   patrolNodes: THREE.Vector3[];
+  armoryTableSlots: DeadArmoryTableSlot[];
   getGroundHeightAt: (x: number, z: number, currentY?: number) => number;
   resolveHorizontalCollision: (pos: THREE.Vector3, radius: number, entityHeight?: number) => void;
   raycastWorldDistance: (origin: THREE.Vector3, dir: THREE.Vector3, maxDist: number) => number;
@@ -1108,6 +1119,142 @@ export function buildDeadHospitalWorld(
   addFlickerLight(-14, 7.9, -18, false, false, 121);
   addFlickerLight(14, 7.9, 18, false, false, 137);
 
+  // ============================================================================
+  // 6B. INTERACTIVE ARMORY WEAPON TABLE (NORTH BLUE SPAWN WARD — x=0, z=-39.5)
+  // ============================================================================
+  const tableX = 0;
+  const tableZ = -39.5;
+  const tableW = 8.4;
+  const tableH = 1.04;
+  const tableD = 1.4;
+
+  // Heavy steel armory workbench top + lower shelf + 4 reinforced legs
+  const tableTop = new THREE.Mesh(unitBoxGeo, rustMat);
+  tableTop.position.set(tableX, tableH - 0.06, tableZ);
+  tableTop.scale.set(tableW, 0.12, tableD);
+  group.add(tableTop);
+
+  const tableShelf = new THREE.Mesh(unitBoxGeo, rustMat);
+  tableShelf.position.set(tableX, 0.34, tableZ);
+  tableShelf.scale.set(tableW - 0.35, 0.08, tableD - 0.25);
+  group.add(tableShelf);
+
+  const legOffsets: Array<[number, number]> = [
+    [-tableW / 2 + 0.18, -tableD / 2 + 0.16],
+    [tableW / 2 - 0.18, -tableD / 2 + 0.16],
+    [-tableW / 2 + 0.18, tableD / 2 - 0.16],
+    [tableW / 2 - 0.18, tableD / 2 - 0.16],
+  ];
+  for (const [lx, lz] of legOffsets) {
+    const leg = new THREE.Mesh(unitBoxGeo, rustMat);
+    leg.position.set(tableX + lx, (tableH - 0.1) / 2, tableZ + lz);
+    leg.scale.set(0.14, tableH - 0.1, 0.14);
+    group.add(leg);
+  }
+
+  // Solid collision box so players walk cleanly right up to the table edge
+  solidBoxes.push({
+    minX: tableX - tableW / 2,
+    maxX: tableX + tableW / 2,
+    minY: 0,
+    maxY: tableH,
+    minZ: tableZ - tableD / 2,
+    maxZ: tableZ + tableD / 2,
+  });
+
+  // Backboard stencil sign mounted on two steel posts behind the south edge of the table
+  const postL = new THREE.Mesh(unitBoxGeo, rustMat);
+  postL.position.set(tableX - 2.6, 1.75, tableZ + tableD / 2 - 0.08);
+  postL.scale.set(0.09, 1.5, 0.09);
+  const postR = new THREE.Mesh(unitBoxGeo, rustMat);
+  postR.position.set(tableX + 2.6, 1.75, tableZ + tableD / 2 - 0.08);
+  postR.scale.set(0.09, 1.5, 0.09);
+  group.add(postL, postR);
+
+  const signCanvas = document.createElement('canvas');
+  signCanvas.width = 512;
+  signCanvas.height = 96;
+  const sctx = signCanvas.getContext('2d');
+  if (sctx) {
+    sctx.fillStyle = '#0c1218';
+    sctx.fillRect(0, 0, 512, 96);
+    sctx.strokeStyle = '#38bdf8';
+    sctx.lineWidth = 4;
+    sctx.strokeRect(4, 4, 504, 88);
+    sctx.fillStyle = '#f8fafc';
+    sctx.font = 'bold 34px monospace';
+    sctx.textAlign = 'center';
+    sctx.fillText('WARD 4 ARMORY TABLE', 256, 46);
+    sctx.fillStyle = '#fbbf24';
+    sctx.font = 'bold 20px monospace';
+    sctx.fillText('AR · SMG · SHOTGUN · SNIPER · FRAGS', 256, 78);
+  }
+  const signTex = new THREE.CanvasTexture(signCanvas);
+  ownedTexs.push(signTex);
+  signTex.colorSpace = THREE.SRGBColorSpace;
+  const signMat = trackMat(new THREE.MeshBasicMaterial({ map: signTex, side: THREE.DoubleSide }));
+  const signBoard = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(5.4, 0.92)), signMat);
+  signBoard.position.set(tableX, 2.38, tableZ + tableD / 2 - 0.06);
+  signBoard.rotation.y = Math.PI; // Faces north toward the Blue Spawn players!
+  group.add(signBoard);
+
+  // 5 Glowing Tactical Display Pads across the table surface
+  const armoryTableSlots: DeadArmoryTableSlot[] = [
+    {
+      id: 'table-ar',
+      kind: 'weapon',
+      weapon: 'surgeGun',
+      label: 'MED-50 AR',
+      pos: new THREE.Vector3(tableX - 3.2, tableH + 0.34, tableZ),
+      accentHex: 0x38bdf8,
+    },
+    {
+      id: 'table-smg',
+      kind: 'weapon',
+      weapon: 'surgeSmg',
+      label: 'VX-9 SMG',
+      pos: new THREE.Vector3(tableX - 1.6, tableH + 0.34, tableZ),
+      accentHex: 0xf59e0b,
+    },
+    {
+      id: 'table-shotgun',
+      kind: 'weapon',
+      weapon: 'surgeShotgun',
+      label: 'M12 Shotgun',
+      pos: new THREE.Vector3(tableX, tableH + 0.34, tableZ),
+      accentHex: 0xef4444,
+    },
+    {
+      id: 'table-sniper',
+      kind: 'weapon',
+      weapon: 'surgeBlaster',
+      label: 'AMP-10 Sniper',
+      pos: new THREE.Vector3(tableX + 1.6, tableH + 0.34, tableZ),
+      accentHex: 0x60a5fa,
+    },
+    {
+      id: 'table-frag',
+      kind: 'grenade',
+      label: 'Frag Grenades (+2)',
+      pos: new THREE.Vector3(tableX + 3.2, tableH + 0.3, tableZ),
+      accentHex: 0x84cc16,
+    },
+  ];
+
+  const padGeo = trackGeo(new THREE.BoxGeometry(1.18, 0.04, 0.88));
+  for (const slot of armoryTableSlots) {
+    const padMat = trackMat(
+      new THREE.MeshBasicMaterial({
+        color: slot.accentHex,
+        transparent: true,
+        opacity: 0.28,
+      }),
+    );
+    const pad = new THREE.Mesh(padGeo, padMat);
+    pad.position.set(slot.pos.x, tableH + 0.02, slot.pos.z);
+    group.add(pad);
+  }
+
   scene.add(group);
 
   // ============================================================================
@@ -1301,6 +1448,7 @@ export function buildDeadHospitalWorld(
     blueSpawns,
     redSpawns,
     patrolNodes,
+    armoryTableSlots,
     getGroundHeightAt,
     resolveHorizontalCollision,
     raycastWorldDistance,

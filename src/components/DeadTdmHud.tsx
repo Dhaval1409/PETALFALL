@@ -1,17 +1,20 @@
 import {
   ArrowLeft,
+  Bomb,
   Crosshair,
   Eye,
   Heart,
+  Package,
   RotateCcw,
   Skull,
+  SlidersHorizontal,
   Trophy,
   Volume2,
   VolumeX,
   Zap,
 } from 'lucide-react';
 import type { DeadTdmCommandBridge, DeadTdmHudSnapshot } from '../types/arena';
-import { ARENA_WEAPON_LIST, ARENA_WEAPONS } from '../types/arena';
+import { ARENA_WEAPONS } from '../types/arena';
 import { GameButton } from './GameButton';
 import { useTouchDevice } from './MobileControls';
 
@@ -20,6 +23,7 @@ interface DeadTdmHudProps {
   commands: DeadTdmCommandBridge | null;
   audioMuted: boolean;
   onToggleAudioMuted: () => void;
+  onOpenSettings: () => void;
   onExitToLobby: () => void;
 }
 
@@ -35,6 +39,7 @@ export function DeadTdmHud({
   commands,
   audioMuted,
   onToggleAudioMuted,
+  onOpenSettings,
   onExitToLobby,
 }: DeadTdmHudProps) {
   const isTouch = useTouchDevice();
@@ -228,6 +233,16 @@ export function DeadTdmHud({
 
           <GameButton
             variant="glass"
+            onClick={onOpenSettings}
+            aria-label="Settings, HD Graphics & Custom HUD"
+            title="Settings, HD Graphics & Custom HUD"
+            className={`${isTouch ? 'w-7 h-7' : 'w-8 h-8'} rounded-full flex items-center justify-center`}
+          >
+            <SlidersHorizontal className="w-3.5 h-3.5 text-sky-300" />
+          </GameButton>
+
+          <GameButton
+            variant="glass"
             onClick={onToggleAudioMuted}
             aria-label={audioMuted ? 'Unmute Sound' : 'Mute Sound'}
             className={`${isTouch ? 'w-7 h-7' : 'w-8 h-8'} rounded-full flex items-center justify-center`}
@@ -326,8 +341,45 @@ export function DeadTdmHud({
             onClick={() => commands?.requestPointerLock()}
             className="px-3.5 py-1 rounded-full bg-red-950/85 hover:bg-red-900/90 border border-red-400/50 text-red-100 text-[11px] font-mono font-bold tracking-wider uppercase shadow-lg cursor-pointer transition-colors"
           >
-            Click to lock aim · WASD · LMB Fire · RMB Scope
+            Click to lock aim · WASD · LMB Fire · G Frag · E Pick Up
           </button>
+        </div>
+      )}
+
+      {/* CONTEXTUAL ARMORY TABLE / ENEMY DROP PICKUP PILL (ONLY SHOWN WHEN STANDING NEAR A PICKUP!) */}
+      {hud.nearbyPickup && !hud.isDead && !hud.winner && (
+        <div
+          className="fixed left-1/2 -translate-x-1/2 z-30 pointer-events-auto"
+          style={{
+            bottom: isTouch
+              ? 'calc(44px + env(safe-area-inset-bottom, 0px))'
+              : '126px',
+          }}
+        >
+          <button
+            type="button"
+            onPointerDown={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              commands?.interactPickup();
+            }}
+            className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#090d12]/90 border border-amber-400/75 text-amber-200 text-[10px] sm:text-xs font-mono font-bold tracking-wide shadow-[0_4px_18px_rgba(245,158,11,0.28)] active:scale-95 transition-transform cursor-pointer"
+          >
+            <Package className="w-3 h-3 text-amber-300 shrink-0" />
+            <span>
+              {isTouch ? 'TAP' : '[E]'}{' '}
+              {hud.nearbyPickup.kind === 'grenade' ? 'Grab' : 'Equip'} {hud.nearbyPickup.label}
+            </span>
+          </button>
+        </div>
+      )}
+
+      {/* BRIEF PICKUP / EQUIP TOAST */}
+      {hud.pickupToast && !hud.isDead && !hud.winner && (
+        <div className="fixed top-16 left-1/2 -translate-x-1/2 z-25 pointer-events-none">
+          <div className="px-3 py-0.5 rounded-full bg-emerald-950/85 border border-emerald-400/55 text-emerald-200 text-[10px] font-mono font-bold tracking-wider uppercase">
+            {hud.pickupToast}
+          </div>
         </div>
       )}
 
@@ -400,6 +452,20 @@ export function DeadTdmHud({
 
             <span className="h-7 w-px bg-white/15" />
 
+            {/* Frag Grenades Readout */}
+            <button
+              type="button"
+              onClick={() => commands?.throwGrenade()}
+              className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-xs font-mono font-bold cursor-pointer transition-colors ${
+                hud.grenades > 0
+                  ? 'bg-lime-500/18 border-lime-400/60 text-lime-200 hover:bg-lime-500/28'
+                  : 'bg-white/5 border-white/10 text-white/40'
+              }`}
+            >
+              <Bomb className="w-3.5 h-3.5" />
+              <span>G FRAG ×{hud.grenades}</span>
+            </button>
+
             {/* Surge Nova Cooldown */}
             <button
               type="button"
@@ -415,22 +481,29 @@ export function DeadTdmHud({
             </button>
           </div>
 
-          {/* 1 / 2 / 3 Weapon Slots */}
+          {/* Dynamic 1 / 2 / 3 Equipped Loadout Slots */}
           <div className="flex items-center gap-1.5">
-            {ARENA_WEAPON_LIST.map((w) => {
-              const active = hud.weapon === w.id;
+            {(
+              [
+                { slot: 1, id: hud.primarySlotWeapon },
+                { slot: 2, id: hud.secondarySlotWeapon },
+                { slot: 3, id: 'scissors' as const },
+              ]
+            ).map(({ slot, id }) => {
+              const w = ARENA_WEAPONS[id];
+              const active = hud.weapon === id;
               return (
                 <button
-                  key={w.id}
+                  key={`${slot}-${id}`}
                   type="button"
-                  onClick={() => commands?.selectWeapon(w.id)}
+                  onClick={() => commands?.selectWeapon(id)}
                   className={`px-3 py-1 rounded-full text-[11px] font-mono font-bold border transition-colors cursor-pointer ${
                     active
                       ? 'bg-red-600/85 border-red-300/80 text-white shadow-[0_0_16px_rgba(239,68,68,0.4)]'
                       : 'bg-black/65 border-white/15 text-white/70 hover:text-white'
                   }`}
                 >
-                  [{w.slot}] {w.shortName}
+                  [{slot}] {w.shortName}
                 </button>
               );
             })}

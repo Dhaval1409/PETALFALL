@@ -19,6 +19,7 @@ import type {
 import { createZeroPose } from '../types/rig';
 import { evaluateAnimationFrame } from '../three/animations';
 import { RobloxCharacterRig } from '../three/robloxRig';
+import { StagePropsManager } from '../three/stageProps';
 import { buildSakuraWorld } from '../three/sakuraWorld';
 import { FAST_TRAVEL_SPOTS } from '../three/sakuraTextures';
 import {
@@ -409,17 +410,29 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
     scene.add(playerRig.root);
     playerRigRef.current = playerRig;
 
-    // Mount all 3 TPP Arena Weapons onto right hand (strictly hidden outside Hospital PVP!)
+    // Live 3D Stage Props (Thrones, Floating Meditation Aura, Clouds, Campfire, Royal Crest) attached to player avatar!
+    const playerStageProps = new StagePropsManager();
+    playerRig.root.add(playerStageProps.group);
+
+    // Mount TPP Arena Weapons onto right hand (strictly hidden outside Hospital PVP!)
     const tppWeapons: Record<ArenaWeaponId, ArenaWeaponModelHandle> = {
       surgeGun: createArenaWeaponModel('surgeGun'),
       surgeBlaster: createArenaWeaponModel('surgeBlaster'),
+      surgeSmg: createArenaWeaponModel('surgeSmg'),
+      surgeShotgun: createArenaWeaponModel('surgeShotgun'),
       scissors: createArenaWeaponModel('scissors'),
     };
-    tppWeapons.surgeGun.group.visible = false;
-    tppWeapons.surgeBlaster.group.visible = false;
-    tppWeapons.scissors.group.visible = false;
+    Object.values(tppWeapons).forEach((w) => {
+      w.group.visible = false;
+    });
     const handMount = playerRig.getHandMount('right');
-    handMount.add(tppWeapons.surgeGun.group, tppWeapons.surgeBlaster.group, tppWeapons.scissors.group);
+    handMount.add(
+      tppWeapons.surgeGun.group,
+      tppWeapons.surgeBlaster.group,
+      tppWeapons.surgeSmg.group,
+      tppWeapons.surgeShotgun.group,
+      tppWeapons.scissors.group,
+    );
 
     // Dedicated FPP Weapon Viewmodel Rig mounted onto Camera (hidden outside Hospital PVP!)
     const fppRig = new FirstPersonWeaponRig();
@@ -488,6 +501,8 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
     const ammoByWeapon: Record<ArenaWeaponId, number> = {
       surgeGun: ARENA_WEAPONS.surgeGun.magSize,
       surgeBlaster: ARENA_WEAPONS.surgeBlaster.magSize,
+      surgeSmg: ARENA_WEAPONS.surgeSmg.magSize,
+      surgeShotgun: ARENA_WEAPONS.surgeShotgun.magSize,
       scissors: 0,
     };
     let isReloading = false;
@@ -584,21 +599,16 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
       const remoteWeapons: Record<ArenaWeaponId, ArenaWeaponModelHandle> = {
         surgeGun: createArenaWeaponModel('surgeGun'),
         surgeBlaster: createArenaWeaponModel('surgeBlaster'),
+        surgeSmg: createArenaWeaponModel('surgeSmg'),
+        surgeShotgun: createArenaWeaponModel('surgeShotgun'),
         scissors: createArenaWeaponModel('scissors'),
       };
-      disableShadowsOnSubtree(remoteWeapons.surgeGun.group);
-      disableShadowsOnSubtree(remoteWeapons.surgeBlaster.group);
-      disableShadowsOnSubtree(remoteWeapons.scissors.group);
-      remoteWeapons.surgeGun.group.visible = false;
-      remoteWeapons.surgeBlaster.group.visible = false;
-      remoteWeapons.scissors.group.visible = false;
-      vis.rig
-        .getHandMount('right')
-        .add(
-          remoteWeapons.surgeGun.group,
-          remoteWeapons.surgeBlaster.group,
-          remoteWeapons.scissors.group,
-        );
+      const rHand = vis.rig.getHandMount('right');
+      Object.values(remoteWeapons).forEach((w) => {
+        disableShadowsOnSubtree(w.group);
+        w.group.visible = false;
+        rHand.add(w.group);
+      });
       vis.weapons = remoteWeapons;
       return remoteWeapons;
     };
@@ -606,12 +616,10 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
     const disposeRemoteVisual = (vis: RemotePlayerVisual) => {
       remotePlayersGroup.remove(vis.root);
       if (vis.weapons) {
-        vis.weapons.surgeGun.group.parent?.remove(vis.weapons.surgeGun.group);
-        vis.weapons.surgeBlaster.group.parent?.remove(vis.weapons.surgeBlaster.group);
-        vis.weapons.scissors.group.parent?.remove(vis.weapons.scissors.group);
-        vis.weapons.surgeGun.dispose();
-        vis.weapons.surgeBlaster.dispose();
-        vis.weapons.scissors.dispose();
+        Object.values(vis.weapons).forEach((w) => {
+          w.group.parent?.remove(w.group);
+          w.dispose();
+        });
       }
       vis.rig.dispose();
       const mat = vis.nameplate.sprite.material as THREE.SpriteMaterial;
@@ -2486,10 +2494,12 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
           directRootRotation: frame.directRootRotation,
         });
         playerRig.updateAccessories(showcaseEmote, showcaseTime, true, dt);
+        playerStageProps.update(showcaseEmote, showcaseTime, true, dt);
         tppWeapons.surgeGun.group.visible = false;
         tppWeapons.surgeBlaster.group.visible = false;
         tppWeapons.scissors.group.visible = false;
       } else if (!inPvpZone || isRidingMetro) {
+        playerStageProps.update('idle', elapsedTime, false, dt);
         // SAFE ZONE / SAKURA METRO: 100% UNARMED EXPLORATION (no weapons shown anywhere!)
         const safeAnim: AnimationName = isSeatedInMetro
           ? 'campfireSit'
@@ -2513,6 +2523,7 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
         tppWeapons.surgeBlaster.group.visible = false;
         tppWeapons.scissors.group.visible = false;
       } else {
+        playerStageProps.update('idle', elapsedTime, false, dt);
         // SAKURA HOSPITAL PVP ZONE: Full armed R15 combat animations + 2-hand IK!
         const toAimX = _crosshairWorldPt.x - playerPos.x;
         const toAimZ = _crosshairWorldPt.z - playerPos.z;
@@ -3280,13 +3291,12 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
       }
       remoteVisuals.clear();
 
-      tppWeapons.surgeGun.dispose();
-      tppWeapons.surgeBlaster.dispose();
-      tppWeapons.scissors.dispose();
+      Object.values(tppWeapons).forEach((w) => w.dispose());
       fppRig.dispose();
       botManager.dispose();
       vfx.dispose();
       world.dispose();
+      playerStageProps.dispose();
       playerRig.dispose();
       audio.dispose();
       renderer.dispose();

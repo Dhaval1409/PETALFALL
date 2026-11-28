@@ -494,7 +494,7 @@ export class CombatAudioEngine {
    * and directionally locatable across Sakura Hospital!
    */
   public playRemoteWeaponShot(
-    weapon: 'surgeGun' | 'surgeBlaster' | 'scissors',
+    weapon: 'surgeGun' | 'surgeBlaster' | 'surgeSmg' | 'surgeShotgun' | 'scissors',
     distance: number,
     pan = 0,
     isSpectated = false,
@@ -502,7 +502,16 @@ export class CombatAudioEngine {
     const ctx = this.ensureContext();
     if (!ctx || !this.compressor) return;
 
-    const maxDist = weapon === 'surgeBlaster' ? 145 : weapon === 'surgeGun' ? 95 : 18;
+    const maxDist =
+      weapon === 'surgeBlaster'
+        ? 145
+        : weapon === 'surgeShotgun'
+          ? 110
+          : weapon === 'surgeGun'
+            ? 95
+            : weapon === 'surgeSmg'
+              ? 80
+              : 18;
     if (!isSpectated && distance > maxDist) return;
 
     const norm = isSpectated ? 0 : Math.min(1, Math.max(0, distance / maxDist));
@@ -541,18 +550,27 @@ export class CombatAudioEngine {
       return;
     }
 
-    const isSniper = weapon === 'surgeBlaster';
-    const pool = isSniper ? this.sniperShotBuffers : this.arShotBuffers;
+    const isHeavy = weapon === 'surgeBlaster' || weapon === 'surgeShotgun';
+    const isSmg = weapon === 'surgeSmg';
+    const pool = isHeavy ? this.sniperShotBuffers : this.arShotBuffers;
     if (pool.length === 0) return;
 
     const idx = Math.floor(Math.random() * pool.length);
     const now = ctx.currentTime;
     const src = ctx.createBufferSource();
     src.buffer = pool[idx];
-    // Slightly different pitch signature so enemy rifles sound distinct from your own gun
+    // Distinct pitch signature per weapon class (SMG snappy high pop, Shotgun deep punch, Sniper heavy crack)
+    const basePitch =
+      weapon === 'surgeSmg'
+        ? 1.28
+        : weapon === 'surgeShotgun'
+          ? 0.78
+          : weapon === 'surgeBlaster'
+            ? 0.94
+            : 0.92;
     src.playbackRate.value = isSpectated
-      ? 0.97 + Math.random() * 0.06
-      : (isSniper ? 0.94 : 0.92) + Math.random() * 0.09;
+      ? basePitch + 0.03 + Math.random() * 0.05
+      : basePitch + Math.random() * 0.08;
 
     // Air absorption: distant gunshots naturally lose harsh high treble over distance
     const lp = ctx.createBiquadFilter();
@@ -561,12 +579,13 @@ export class CombatAudioEngine {
       ? 14000
       : 11500 * Math.pow(1 - norm, 1.35) + 1250;
 
-    // Natural inverse distance rolloff (sniper carries much farther & louder across hospital)
     const dryVol = isSpectated
-      ? isSniper
-        ? 0.88
-        : 0.68
-      : Math.pow(1 - norm, 1.45) * (isSniper ? 0.88 : 0.64);
+      ? isHeavy
+        ? 0.86
+        : isSmg
+          ? 0.56
+          : 0.68
+      : Math.pow(1 - norm, 1.45) * (isHeavy ? 0.85 : isSmg ? 0.52 : 0.64);
     if (dryVol < 0.012) return;
 
     const dryGain = ctx.createGain();
@@ -588,7 +607,7 @@ export class CombatAudioEngine {
     // Distant gunshots have a stronger relative room/courtyard echo tail
     if (this.reverbNode) {
       const wetGain = ctx.createGain();
-      const baseWet = isSniper ? 0.72 : 0.38;
+      const baseWet = isHeavy ? 0.68 : isSmg ? 0.28 : 0.38;
       wetGain.gain.value = isSpectated
         ? baseWet
         : Math.pow(1 - norm, 1.05) * baseWet * (1.0 + norm * 0.55);
@@ -957,6 +976,237 @@ export class CombatAudioEngine {
     src.connect(g);
     g.connect(this.compressor);
     src.start(now);
+  }
+
+  /** Crisp, snappy high-RPM 9mm SMG rapid tactical pop */
+  public playSmgShot() {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.compressor || this.arShotBuffers.length === 0) return;
+    const now = ctx.currentTime;
+    const idx = Math.floor(Math.random() * this.arShotBuffers.length);
+
+    const src = ctx.createBufferSource();
+    src.buffer = this.arShotBuffers[idx];
+    src.playbackRate.value = 1.32 + Math.random() * 0.08;
+
+    const hp = ctx.createBiquadFilter();
+    hp.type = 'highpass';
+    hp.frequency.value = 210;
+
+    const dryGain = ctx.createGain();
+    dryGain.gain.value = 0.64;
+
+    src.connect(hp);
+    hp.connect(dryGain);
+    dryGain.connect(this.compressor);
+
+    if (this.reverbNode) {
+      const wetGain = ctx.createGain();
+      wetGain.gain.value = 0.26;
+      hp.connect(wetGain);
+      wetGain.connect(this.reverbNode);
+    }
+    src.start(now);
+  }
+
+  /** Thunderous 12-gauge pump-action shotgun boom + metallic CHK-CHK forend rack */
+  public playShotgunShot() {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.compressor || this.sniperShotBuffers.length === 0) return;
+    const now = ctx.currentTime;
+    const idx = Math.floor(Math.random() * this.sniperShotBuffers.length);
+
+    // 1. Deep 12-gauge blast
+    const src = ctx.createBufferSource();
+    src.buffer = this.sniperShotBuffers[idx];
+    src.playbackRate.value = 0.74 + Math.random() * 0.05;
+
+    const lowShelf = ctx.createBiquadFilter();
+    lowShelf.type = 'lowshelf';
+    lowShelf.frequency.value = 260;
+    lowShelf.gain.value = 6.5;
+
+    const dryGain = ctx.createGain();
+    dryGain.gain.value = 0.98;
+    src.connect(lowShelf);
+    lowShelf.connect(dryGain);
+    dryGain.connect(this.compressor);
+
+    if (this.reverbNode) {
+      const wetGain = ctx.createGain();
+      wetGain.gain.value = 0.66;
+      lowShelf.connect(wetGain);
+      wetGain.connect(this.reverbNode);
+    }
+    src.start(now);
+
+    // 2. Crisp mechanical pump-action slide rack (CHK-CHK at +0.26s and +0.43s)
+    if (this.noiseBuffer) {
+      const playPumpClick = (offset: number, freq: number) => {
+        const n = ctx.createBufferSource();
+        n.buffer = this.noiseBuffer;
+        const bp = ctx.createBiquadFilter();
+        bp.type = 'bandpass';
+        bp.frequency.setValueAtTime(freq, now + offset);
+        bp.Q.value = 3.2;
+        const g = ctx.createGain();
+        g.gain.setValueAtTime(0.001, now + offset);
+        g.gain.linearRampToValueAtTime(0.2, now + offset + 0.012);
+        g.gain.exponentialRampToValueAtTime(0.001, now + offset + 0.09);
+        n.connect(bp);
+        bp.connect(g);
+        g.connect(this.compressor!);
+        n.start(now + offset);
+        n.stop(now + offset + 0.1);
+      };
+      playPumpClick(0.26, 2100);
+      playPumpClick(0.43, 2850);
+    }
+  }
+
+  /** Metallic grenade pin pull + brisk overhand throw whoosh */
+  public playGrenadeThrow() {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.compressor || !this.noiseBuffer) return;
+    const now = ctx.currentTime;
+
+    // Metallic safety pin ping
+    const ping = ctx.createOscillator();
+    const pingG = ctx.createGain();
+    ping.type = 'sine';
+    ping.frequency.setValueAtTime(3400, now);
+    ping.frequency.exponentialRampToValueAtTime(2200, now + 0.075);
+    pingG.gain.setValueAtTime(0.14, now);
+    pingG.gain.exponentialRampToValueAtTime(0.001, now + 0.085);
+    ping.connect(pingG);
+    pingG.connect(this.compressor);
+    ping.start(now);
+    ping.stop(now + 0.09);
+
+    // Arm throw whoosh
+    const n = ctx.createBufferSource();
+    n.buffer = this.noiseBuffer;
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(420, now + 0.04);
+    bp.frequency.exponentialRampToValueAtTime(1450, now + 0.14);
+    bp.frequency.exponentialRampToValueAtTime(360, now + 0.25);
+    bp.Q.value = 1.6;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.001, now + 0.04);
+    g.gain.linearRampToValueAtTime(0.24, now + 0.11);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.26);
+    n.connect(bp);
+    bp.connect(g);
+    g.connect(this.compressor);
+    n.start(now + 0.04);
+    n.stop(now + 0.28);
+  }
+
+  /** Cast-iron frag grenade clink on concrete hospital floor/wall */
+  public playGrenadeBounce(strength = 1) {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.compressor) return;
+    const now = ctx.currentTime;
+    const vol = Math.min(0.22, Math.max(0.03, strength * 0.18));
+
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(1350 + Math.random() * 260, now);
+    osc.frequency.exponentialRampToValueAtTime(480, now + 0.055);
+    g.gain.setValueAtTime(vol, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.065);
+    osc.connect(g);
+    g.connect(this.compressor);
+    osc.start(now);
+    osc.stop(now + 0.07);
+  }
+
+  /** Massive spatialized frag grenade BOOM + sub-bass shockwave + shrapnel debris roar */
+  public playGrenadeExplosion(distance = 4, pan = 0) {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.compressor) return;
+    const now = ctx.currentTime;
+
+    const maxDist = 75;
+    const norm = Math.min(1, Math.max(0, distance / maxDist));
+    const atten = Math.pow(1 - norm, 1.2);
+    if (atten < 0.03) return;
+
+    // Synthesize a dedicated 1.35s explosive blast buffer (sub-bass thump + supersonic crack + debris roar)
+    const dur = 1.35;
+    const len = Math.floor(ctx.sampleRate * dur);
+    const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+    const data = buf.getChannelData(0);
+    let lp1 = 0;
+    let lp2 = 0;
+    for (let i = 0; i < len; i++) {
+      const t = i / ctx.sampleRate;
+      const white = Math.random() * 2 - 1;
+      // Sharp detonation shockfront
+      const crack = t < 0.045 ? white * Math.exp(-t * 58) * 1.4 : 0;
+      // Chest-thumping sub-bass shockwave drop (95Hz -> 24Hz)
+      const subFreq = 24 + 72 * Math.exp(-t * 14);
+      const sub = Math.sin(2 * Math.PI * subFreq * t) * Math.exp(-t * 4.4) * 1.15;
+      // Heavy broadband fireball roar
+      lp1 += 0.14 * (white - lp1);
+      lp2 += 0.035 * (white - lp2);
+      const roar = (lp1 * 0.9 + lp2 * 1.65) * Math.exp(-t * 2.2) * (1 - Math.exp(-t * 85));
+      data[i] = Math.tanh((crack + sub + roar) * 1.45);
+    }
+
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.value = 12000 * (1 - norm * 0.72) + 850;
+
+    const gain = ctx.createGain();
+    gain.gain.value = 1.15 * atten;
+
+    src.connect(filter);
+    let outNode: AudioNode = filter;
+    if (typeof ctx.createStereoPanner === 'function') {
+      const panner = ctx.createStereoPanner();
+      panner.pan.value = Math.max(-0.9, Math.min(0.9, pan));
+      filter.connect(panner);
+      outNode = panner;
+    }
+    outNode.connect(gain);
+    gain.connect(this.compressor);
+
+    if (this.reverbNode) {
+      const wet = ctx.createGain();
+      wet.gain.value = 0.85 * atten;
+      outNode.connect(wet);
+      wet.connect(this.reverbNode);
+    }
+    src.start(now);
+  }
+
+  /** Crisp tactical gun equip / grenade pickup click */
+  public playPickup() {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.compressor) return;
+    const now = ctx.currentTime;
+
+    const playNote = (freq: number, offset: number, dur: number, vol: number) => {
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, now + offset);
+      osc.frequency.exponentialRampToValueAtTime(freq * 1.18, now + offset + dur);
+      g.gain.setValueAtTime(vol, now + offset);
+      g.gain.exponentialRampToValueAtTime(0.001, now + offset + dur);
+      osc.connect(g);
+      g.connect(this.compressor!);
+      osc.start(now + offset);
+      osc.stop(now + offset + dur + 0.01);
+    };
+    playNote(520, 0, 0.06, 0.16);
+    playNote(780, 0.055, 0.08, 0.18);
   }
 
   public dispose() {

@@ -13,6 +13,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowUp,
+  Bomb,
   Crosshair,
   Eye,
   Flame,
@@ -21,6 +22,7 @@ import {
   RotateCw,
   Scissors,
   Settings,
+  SlidersHorizontal,
   Smile,
   Wind,
   Zap,
@@ -49,12 +51,16 @@ export interface MobileControlsProps {
   onSlide?: () => void;
   onSurgeAbility?: () => void;
   onSelectWeapon?: (weapon: ArenaWeaponId) => void;
+  weaponSlots?: Array<{ id: ArenaWeaponId; label: string }>;
+  grenades?: number;
+  onThrowGrenade?: () => void;
   onOpenChat?: () => void;
   chatOpen?: boolean;
   chatUnread?: number;
   allowEmotes?: boolean;
   minimalMode?: boolean;
   showLayoutEditor?: boolean;
+  onOpenGraphicsSettings?: () => void;
   forceShow?: boolean;
 }
 
@@ -119,6 +125,7 @@ type HudId =
   | 'fire'
   | 'scope'
   | 'reload'
+  | 'grenade'
   | 'slide'
   | 'ability'
   | 'weapons';
@@ -208,6 +215,14 @@ const HUD_ITEMS: Record<HudId, { label: string; style: React.CSSProperties; orig
       bottom: 'calc(76px + env(safe-area-inset-bottom, 0px))',
     },
   },
+  grenade: {
+    label: 'Frag Grenade',
+    origin: 'right bottom',
+    style: {
+      right: 'calc(110px + env(safe-area-inset-right, 0px))',
+      bottom: 'calc(54px + env(safe-area-inset-bottom, 0px))',
+    },
+  },
   slide: {
     label: 'Slide',
     origin: 'right bottom',
@@ -291,6 +306,13 @@ const COMPACT_HUD_STYLES: Partial<Record<HudId, { style: React.CSSProperties; or
     style: {
       right: 'calc(64px + env(safe-area-inset-right, 0px))',
       bottom: 'calc(68px + env(safe-area-inset-bottom, 0px))',
+    },
+  },
+  grenade: {
+    origin: 'right bottom',
+    style: {
+      right: 'calc(104px + env(safe-area-inset-right, 0px))',
+      bottom: 'calc(46px + env(safe-area-inset-bottom, 0px))',
     },
   },
   slide: {
@@ -674,12 +696,16 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
   onSlide,
   onSurgeAbility,
   onSelectWeapon,
+  weaponSlots,
+  grenades = 0,
+  onThrowGrenade,
   onOpenChat,
   chatOpen = false,
   chatUnread = 0,
   allowEmotes = true,
   minimalMode = true,
   showLayoutEditor = true,
+  onOpenGraphicsSettings,
   forceShow,
 }) => {
   const isTouch = useTouchDevice();
@@ -751,7 +777,7 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
   }, [inPvpZone, fireHeld, onFireHoldChange]);
 
   // ---- editor actions ----
-  const startEdit = () => {
+  const startEdit = useCallback(() => {
     if (document.pointerLockElement) {
       document.exitPointerLock?.();
     }
@@ -759,7 +785,14 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
     setSelected(null);
     setEmoteOpen(false);
     setEditing(true);
-  };
+  }, [layout]);
+
+  // Allow Settings modal (or external buttons) to open Custom HUD Layout Editor directly
+  useEffect(() => {
+    const onOpenCustomHud = () => startEdit();
+    window.addEventListener('openCustomHudEditor', onOpenCustomHud);
+    return () => window.removeEventListener('openCustomHudEditor', onOpenCustomHud);
+  }, [startEdit]);
   const saveEdit = () => {
     setLayout(draft);
     saveLayout(layoutKey, draft);
@@ -806,25 +839,30 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
         />
       )}
 
-      {/* Minimap drag/resize handle (only in edit mode; live radar drawn by ArenaHud.tsx) */}
-      {editing && (
+      {/* Minimap drag/resize handle (only in edit mode when minimap exists in Arena) */}
+      {editing && Boolean(onOpenChat) && (
         <HudItem {...common('map')}>
           <div className="w-[56px] h-[56px] sm:w-[76px] sm:h-[76px] rounded-full" />
         </HudItem>
       )}
 
-      {/* Micro HUD layout gear — tucked cleanly left of Chat only when layout editor is enabled */}
+      {/* Micro Custom HUD gear — left of Chat in Arena, or clean top-left under Lobby in /dead TDM */}
       {!editing && showLayoutEditor && (
         <div
-          className="absolute pointer-events-auto opacity-75 hover:opacity-100 transition-opacity"
-          style={{
-            right: onOpenChat
-              ? 'calc(44px + env(safe-area-inset-right, 0px))'
-              : 'calc(10px + env(safe-area-inset-right, 0px))',
-            top: 'calc(44px + env(safe-area-inset-top, 0px))',
-          }}
+          className="absolute pointer-events-auto opacity-80 hover:opacity-100 transition-opacity"
+          style={
+            onOpenChat
+              ? {
+                  right: 'calc(44px + env(safe-area-inset-right, 0px))',
+                  top: 'calc(44px + env(safe-area-inset-top, 0px))',
+                }
+              : {
+                  left: 'calc(10px + env(safe-area-inset-left, 0px))',
+                  top: 'calc(42px + env(safe-area-inset-top, 0px))',
+                }
+          }
         >
-          <RoundBtn size={28} label="HUD Layout Settings" onPress={startEdit}>
+          <RoundBtn size={28} label="Customize HUD Layout" onPress={startEdit}>
             <Settings className="w-3.5 h-3.5" />
           </RoundBtn>
         </div>
@@ -1035,6 +1073,28 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
             </RoundBtn>
           </HudItem>
 
+          {/* Compact Frag Grenade Button (30px, shown only in TDM when onThrowGrenade is provided) */}
+          {Boolean(onThrowGrenade) && (
+            <HudItem {...common('grenade')}>
+              <RoundBtn
+                size={30}
+                label="Throw Frag Grenade"
+                active={false}
+                onPress={() => {
+                  if (grenades > 0) {
+                    buzz(12);
+                    onThrowGrenade?.();
+                  }
+                }}
+              >
+                <div className={`flex flex-col items-center leading-none ${grenades <= 0 ? 'opacity-40' : 'text-lime-300'}`}>
+                  <Bomb className="w-2.5 h-2.5" />
+                  <span className="text-[7.5px] font-mono font-black mt-0.5">{grenades}</span>
+                </div>
+              </RoundBtn>
+            </HudItem>
+          )}
+
           {/* Slide & Surge Nova hidden in minimalMode live combat to eliminate mobile clutter (visible in Edit Mode) */}
           {(!minimalMode || editing) && (
             <HudItem {...common('slide')}>
@@ -1071,17 +1131,18 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
             </HudItem>
           )}
 
-          {/* Ultra-Slim Bottom-Center Weapon Strip (Zero Blur) */}
+          {/* Ultra-Slim Bottom-Center Weapon Strip (Zero Blur, dynamically shows equipped AR/SMG/SHT/SNP + MEL) */}
           <HudItem {...common('weapons')}>
             <div className="flex items-center gap-0.5 rounded-full bg-black/38 border border-white/30 p-0.5">
               {(
-                [
-                  { id: 'surgeGun', label: 'AR', Icon: Zap },
-                  { id: 'surgeBlaster', label: 'SNP', Icon: Crosshair },
-                  { id: 'scissors', label: 'MEL', Icon: Scissors },
-                ] as Array<{ id: ArenaWeaponId; label: string; Icon: typeof Zap }>
-              ).map(({ id, label, Icon }) => {
+                weaponSlots ?? [
+                  { id: 'surgeGun', label: 'AR' },
+                  { id: 'surgeBlaster', label: 'SNP' },
+                  { id: 'scissors', label: 'MEL' },
+                ]
+              ).map(({ id, label }) => {
                 const isAct = activeWeapon === id;
+                const Icon = id === 'scissors' ? Scissors : id === 'surgeBlaster' ? Crosshair : Zap;
                 return (
                   <GameButton
                     key={id}
@@ -1144,6 +1205,19 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
             </button>
           )}
 
+          {onOpenGraphicsSettings && (
+            <button
+              type="button"
+              onClick={() => {
+                saveEdit();
+                onOpenGraphicsSettings();
+              }}
+              className="flex items-center gap-1 px-3 h-8 rounded-full text-xs font-bold bg-sky-500/25 border border-sky-400/50 text-sky-200 hover:bg-sky-500/35 active:scale-95 transition cursor-pointer"
+            >
+              <SlidersHorizontal className="w-3 h-3" />
+              <span>HD / FPS</span>
+            </button>
+          )}
           <button
             type="button"
             disabled={!selected}

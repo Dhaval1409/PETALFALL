@@ -186,6 +186,7 @@ const RARITY_STYLES: Record<
 
 function getOutfitRarity(outfit: OutfitRecord): Exclude<RarityTier, 'all'> {
   if (
+    outfit.id === 'crimson-arcane-overlord' ||
     outfit.id === 'snowy-bow-street' ||
     outfit.id === 'kitty-bow-y2k' ||
     outfit.id === 'sky-star-aesthetic' ||
@@ -195,7 +196,14 @@ function getOutfitRarity(outfit: OutfitRecord): Exclude<RarityTier, 'all'> {
   ) {
     return 'mythic';
   }
-  if (outfit.id === 'dark-blue-flame' || outfit.id === 'ce914c-crimson') {
+  if (
+    outfit.id === 'money-heist-robber' ||
+    outfit.id === 'akatsuki-rogue' ||
+    outfit.id === 'hogwarts-wizard' ||
+    outfit.id === 'squid-game-pink-guard' ||
+    outfit.id === 'dark-blue-flame' ||
+    outfit.id === 'ce914c-crimson'
+  ) {
     return 'legendary';
   }
   if (outfit.category === 'Custom') return 'epic';
@@ -204,6 +212,7 @@ function getOutfitRarity(outfit: OutfitRecord): Exclude<RarityTier, 'all'> {
 
 const WING_OPTIONS: Array<{ id: WingStyle; label: string; rarity: Exclude<RarityTier, 'all'>; tint: string }> = [
   { id: 'none', label: 'None', rarity: 'classic', tint: '#475569' },
+  { id: 'crimsonArcaneSword', label: 'Crimson Greatsword', rarity: 'mythic', tint: '#ef4444' },
   { id: 'giantSyringe', label: 'Giant Blue Syringe', rarity: 'mythic', tint: '#0ea5e9' },
   { id: 'obsidianGreatsword', label: 'Rune Greatsword', rarity: 'mythic', tint: '#60a5fa' },
   { id: 'phantomSpirit', label: 'Phantom Spirit', rarity: 'mythic', tint: '#f8fafc' },
@@ -218,6 +227,13 @@ const WING_OPTIONS: Array<{ id: WingStyle; label: string; rarity: Exclude<Rarity
 
 const HEADPIECE_OPTIONS: Array<{ id: HeadpieceStyle; label: string; rarity: Exclude<RarityTier, 'all'>; tint: string }> = [
   { id: 'none', label: 'None', rarity: 'classic', tint: '#475569' },
+  { id: 'crimsonArcaneCrown', label: 'Crimson Hood + Crown', rarity: 'mythic', tint: '#ef4444' },
+  { id: 'daliMaskHood', label: 'Dalí Mask + Red Hood', rarity: 'legendary', tint: '#dc2626' },
+  { id: 'akatsukiStrawHat', label: 'Akatsuki Straw Hat', rarity: 'legendary', tint: '#d6b475' },
+  { id: 'wizardGlasses', label: 'Wizard Round Glasses', rarity: 'epic', tint: '#cbd5e1' },
+  { id: 'squidGuardSquare', label: 'Pink Guard: Square', rarity: 'legendary', tint: '#e11d74' },
+  { id: 'squidGuardTriangle', label: 'Pink Guard: Triangle', rarity: 'legendary', tint: '#e11d74' },
+  { id: 'squidGuardCircle', label: 'Pink Guard: Circle', rarity: 'legendary', tint: '#e11d74' },
   { id: 'doctorAngerVein', label: 'Doctor Mirror + 💢', rarity: 'mythic', tint: '#ef4444' },
   { id: 'backwardsCap', label: 'Backwards Cap', rarity: 'mythic', tint: '#94a3b8' },
   { id: 'catBowHeadphones', label: 'Cat Bow Phones', rarity: 'mythic', tint: '#f8fafc' },
@@ -233,6 +249,9 @@ const HEADPIECE_OPTIONS: Array<{ id: HeadpieceStyle; label: string; rarity: Excl
 
 const SHOULDER_OPTIONS: Array<{ id: ShoulderStyle; label: string; rarity: Exclude<RarityTier, 'all'>; tint: string }> = [
   { id: 'none', label: 'None', rarity: 'classic', tint: '#475569' },
+  { id: 'crimsonArcanePauldrons', label: 'Crimson Pauldrons', rarity: 'mythic', tint: '#ef4444' },
+  { id: 'akatsukiCollar', label: 'Akatsuki High Collar', rarity: 'legendary', tint: '#dc2626' },
+  { id: 'gryffindorScarf', label: 'Gryffindor Scarf + Bag', rarity: 'legendary', tint: '#eab308' },
   { id: 'doctorStethoscope', label: 'Doctor Stethoscope', rarity: 'mythic', tint: '#38bdf8' },
   { id: 'kittyPurse', label: 'Heart Purse + Chain', rarity: 'mythic', tint: '#f8fafc' },
   { id: 'skyStarPurse', label: 'Sky Star Bag', rarity: 'mythic', tint: '#93c5fd' },
@@ -247,6 +266,7 @@ const SHOULDER_OPTIONS: Array<{ id: ShoulderStyle; label: string; rarity: Exclud
 
 const AURA_OPTIONS: Array<{ id: AuraStyle; label: string; rarity: Exclude<RarityTier, 'all'>; tint: string }> = [
   { id: 'none', label: 'None', rarity: 'classic', tint: '#475569' },
+  { id: 'crimsonSoulWisps', label: 'Crimson Soul Wisps', rarity: 'mythic', tint: '#ef4444' },
   { id: 'phantomMist', label: 'Phantom Stardust', rarity: 'mythic', tint: '#f8fafc' },
   { id: 'cobaltCrystal', label: 'Cobalt Crystal Arm', rarity: 'mythic', tint: '#2563eb' },
   { id: 'blueFlameAura', label: 'Blue Flame Aura', rarity: 'legendary', tint: '#38bdf8' },
@@ -307,6 +327,7 @@ const ALL_FACES: Array<{
   rarity: Exclude<RarityTier, 'all'>;
   eyeColor: string;
 }> = [
+  { id: 'crimsonArcane', label: 'Crimson Arcane', gender: 'boy', rarity: 'mythic', eyeColor: '#ff2a3c' },
   { id: 'girlDoll', label: 'Cute Doll Eyes', gender: 'girl', rarity: 'mythic', eyeColor: '#475569' },
   { id: 'girlHappyLaugh', label: 'Happy Laugh', gender: 'girl', rarity: 'mythic', eyeColor: '#f47292' },
   { id: 'crimsonDrowsy', label: 'Crimson Drowsy', gender: 'boy', rarity: 'mythic', eyeColor: '#f43f5e' },
@@ -379,6 +400,7 @@ const EQUIP_ITEMS: Array<{
   tint: string;
 }> = [
   { id: 'none', label: 'Unarmed', detail: 'Empty Hand', group: 'classic', rarity: 'classic', tint: '#64748b' },
+  { id: 'magicWand', label: 'Hogwarts Wand', detail: 'Lumos Magic Tip', group: 'classic', rarity: 'legendary', tint: '#facc15' },
   { id: 'giantSyringe', label: 'Giant Blue Syringe', detail: 'Doctor Chase Prop', group: 'surge', rarity: 'mythic', tint: '#0ea5e9' },
   { id: 'surgeGun', label: 'MED-50 Surge AR', detail: 'Syringe Assault', group: 'surge', rarity: 'mythic', tint: '#38bdf8' },
   { id: 'surgeBlaster', label: 'AMP-10 Sniper', detail: '1-Shot Syringe', group: 'surge', rarity: 'mythic', tint: '#f43f5e' },
@@ -1407,13 +1429,14 @@ export function ControlDock(props: ControlDockProps) {
               <div className="grid grid-cols-3 gap-2">
                 {filteredEmotes.map((em) => {
                   const rarity: Exclude<RarityTier, 'all'> =
-                    em.category === 'viral'
+                    em.rarity ??
+                    (em.category === 'viral'
                       ? 'mythic'
                       : em.category === 'victory'
                         ? 'legendary'
                         : em.category === 'roblox'
                           ? 'epic'
-                          : 'classic';
+                          : 'classic');
                   return (
                     <VaultItemCard
                       key={em.id}

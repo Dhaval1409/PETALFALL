@@ -140,10 +140,17 @@ const INITIAL_DEAD_TDM_HUD: DeadTdmHudSnapshot = {
   streak: 0,
   bestStreak: 0,
   weapon: 'surgeGun',
+  primarySlotWeapon: 'surgeGun',
+  secondarySlotWeapon: 'surgeBlaster',
   ammo: ARENA_WEAPONS.surgeGun.magSize,
   maxAmmo: ARENA_WEAPONS.surgeGun.magSize,
   isReloading: false,
   reloadProgress: 0,
+  grenades: 2,
+  maxGrenades: 3,
+  grenadeCooldown: 0,
+  nearbyPickup: null,
+  pickupToast: null,
   perspective: 'tpp',
   isAiming: false,
   scopeBlend: 0,
@@ -600,7 +607,16 @@ export default function App() {
         setEquippedItem('surgeGun');
       } else if (nextAnim === 'eat' && equippedItem !== 'burger') {
         setEquippedItem('burger');
-      } else if ((nextAnim === 'bikeRide' || nextAnim === 'campfireSit') && equippedItem !== 'none') {
+      } else if (
+        (nextAnim === 'bikeRide' ||
+          nextAnim === 'campfireSit' ||
+          nextAnim === 'darkKingThrone' ||
+          nextAnim === 'floatingMeditation' ||
+          nextAnim === 'swordThrone' ||
+          nextAnim === 'skyEmperor' ||
+          nextAnim === 'royalKneel') &&
+        equippedItem !== 'none'
+      ) {
         setEquippedItem('none');
       }
     },
@@ -940,7 +956,8 @@ export default function App() {
               chatOpen={chatModalOpen}
               allowEmotes={economy.isAdmin}
               minimalMode={true}
-              showLayoutEditor={false}
+              showLayoutEditor={true}
+              onOpenGraphicsSettings={() => setGraphicsModalOpen(true)}
             />
           )}
         </>
@@ -970,6 +987,12 @@ export default function App() {
             commands={deadCommandRef.current}
             audioMuted={arenaAudioMuted}
             onToggleAudioMuted={() => setArenaAudioMuted((m) => !m)}
+            onOpenSettings={() => {
+              if (document.pointerLockElement) {
+                document.exitPointerLock?.();
+              }
+              setGraphicsModalOpen(true);
+            }}
             onExitToLobby={() => handleNavigate('lobby')}
           />
           {!deadHud.isDead && !deadHud.winner && (
@@ -993,10 +1016,18 @@ export default function App() {
               onSlide={() => deadCommandRef.current?.triggerSlide()}
               onSurgeAbility={() => deadCommandRef.current?.triggerSurgeAbility()}
               onSelectWeapon={(w) => deadCommandRef.current?.selectWeapon(w)}
+              weaponSlots={[
+                { id: deadHud.primarySlotWeapon, label: ARENA_WEAPONS[deadHud.primarySlotWeapon].mobileBadge },
+                { id: deadHud.secondarySlotWeapon, label: ARENA_WEAPONS[deadHud.secondarySlotWeapon].mobileBadge },
+                { id: 'scissors', label: 'MEL' },
+              ]}
+              grenades={deadHud.grenades}
+              onThrowGrenade={() => deadCommandRef.current?.throwGrenade()}
               chatOpen={false}
               allowEmotes={false}
               minimalMode={true}
-              showLayoutEditor={false}
+              showLayoutEditor={true}
+              onOpenGraphicsSettings={() => setGraphicsModalOpen(true)}
             />
           )}
         </>
@@ -1520,11 +1551,19 @@ export default function App() {
         </>
       )}
 
-      {/* Global Live Graphics & FPS Settings Modal (works in Lobby & mid-match Arena) */}
+      {/* Global Live Graphics, FPS & Custom HUD Settings Modal (works in Lobby, Arena & /dead TDM) */}
       <GraphicsSettingsModal
         open={graphicsModalOpen}
         settings={graphicsSettings}
         onChange={handleUpdateGraphics}
+        onOpenCustomHud={
+          appMode === 'arena' || appMode === 'dead'
+            ? () => {
+                setGraphicsModalOpen(false);
+                window.dispatchEvent(new CustomEvent('openCustomHudEditor'));
+              }
+            : undefined
+        }
         onClose={() => setGraphicsModalOpen(false)}
       />
 

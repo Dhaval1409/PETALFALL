@@ -6,6 +6,7 @@ import type {
   DeadTdmCommandBridge,
   DeadTdmHudSnapshot,
   DeadTdmKillEntry,
+  DeadTdmNearbyPickup,
   DeadTdmTeam,
 } from '../types/arena';
 import { ARENA_WEAPONS } from '../types/arena';
@@ -18,8 +19,10 @@ import type {
 import { RobloxCharacterRig } from '../three/robloxRig';
 import {
   createArenaWeaponModel,
+  createFragGrenadeModel,
   FirstPersonWeaponRig,
   type ArenaWeaponModelHandle,
+  type FragGrenadeModelHandle,
 } from '../three/arenaWeapons';
 import { composeCombatPose } from '../three/arenaCombatPose';
 import { ArenaVfxManager } from '../three/arenaVfxAndBots';
@@ -125,11 +128,13 @@ function createTdmNameplate(name: string, team: DeadTdmTeam): TdmNameplate {
   return plate;
 }
 
+type BotFirearmId = 'surgeGun' | 'surgeBlaster' | 'surgeSmg' | 'surgeShotgun';
+
 interface TdmBotUnit {
   id: string;
   name: string;
   team: DeadTdmTeam;
-  weapon: 'surgeGun' | 'surgeBlaster';
+  weapon: BotFirearmId;
   root: THREE.Group;
   rig: RobloxCharacterRig;
   weaponModel: ArenaWeaponModelHandle;
@@ -155,7 +160,7 @@ interface BotRosterSpec {
   id: string;
   name: string;
   team: DeadTdmTeam;
-  weapon: 'surgeGun' | 'surgeBlaster';
+  weapon: BotFirearmId;
   hair: HairStyle;
   hairColor: string;
   skin: string;
@@ -166,13 +171,52 @@ const BOT_ROSTER: BotRosterSpec[] = [
   // 3 Blue Phantom AI Teammates (with Local Player = 4v4!)
   { id: 'blue-1', name: 'Warden-07', team: 'blue', weapon: 'surgeGun', hair: 'messyAnime', hairColor: '#0ea5e9', skin: '#f2d3bc', outfitIdx: 0 },
   { id: 'blue-2', name: 'Ghost-Med', team: 'blue', weapon: 'surgeBlaster', hair: 'longWavy', hairColor: '#e2e8f0', skin: '#e8c4ab', outfitIdx: 2 },
-  { id: 'blue-3', name: 'Valkyrie-X', team: 'blue', weapon: 'surgeGun', hair: 'twinTails', hairColor: '#38bdf8', skin: '#d7a98a', outfitIdx: 1 },
-  // 4 Red Crimson AI Enemies
-  { id: 'red-1', name: 'Reaper-404', team: 'red', weapon: 'surgeGun', hair: 'spiky', hairColor: '#991b1b', skin: '#e2c5b5', outfitIdx: 3 },
-  { id: 'red-2', name: 'Butcher-09', team: 'red', weapon: 'surgeBlaster', hair: 'spiky', hairColor: '#1f2937', skin: '#cfa68d', outfitIdx: 4 },
-  { id: 'red-3', name: 'Hollow-66', team: 'red', weapon: 'surgeGun', hair: 'messyAnime', hairColor: '#dc2626', skin: '#e7d2c4', outfitIdx: 5 },
+  { id: 'blue-3', name: 'Valkyrie-X', team: 'blue', weapon: 'surgeSmg', hair: 'twinTails', hairColor: '#38bdf8', skin: '#d7a98a', outfitIdx: 1 },
+  // 4 Red Crimson AI Enemies (diverse arsenal -> drop SMG, Shotgun, Sniper, AR on death!)
+  { id: 'red-1', name: 'Reaper-404', team: 'red', weapon: 'surgeSmg', hair: 'spiky', hairColor: '#991b1b', skin: '#e2c5b5', outfitIdx: 3 },
+  { id: 'red-2', name: 'Butcher-09', team: 'red', weapon: 'surgeShotgun', hair: 'spiky', hairColor: '#1f2937', skin: '#cfa68d', outfitIdx: 4 },
+  { id: 'red-3', name: 'Hollow-66', team: 'red', weapon: 'surgeBlaster', hair: 'messyAnime', hairColor: '#dc2626', skin: '#e7d2c4', outfitIdx: 5 },
   { id: 'red-4', name: 'Morgue-13', team: 'red', weapon: 'surgeGun', hair: 'longWavy', hairColor: '#450a0a', skin: '#d8b4a0', outfitIdx: 6 },
 ];
+
+const MAX_GRENADES = 3;
+const GRENADE_FUSE_SEC = 1.55;
+const GRENADE_BLAST_RADIUS = 8.0;
+const MAX_LOOT_DROPS = 12;
+const LOOT_DROP_LIFETIME = 24;
+
+interface ActiveFragGrenade {
+  model: FragGrenadeModelHandle;
+  pos: THREE.Vector3;
+  vel: THREE.Vector3;
+  age: number;
+  fuseLeft: number;
+  bounceCooldown: number;
+}
+
+interface ActiveExplosionFx {
+  group: THREE.Group;
+  outerMesh: THREE.Mesh;
+  coreMesh: THREE.Mesh;
+  outerMat: THREE.MeshBasicMaterial;
+  coreMat: THREE.MeshBasicMaterial;
+  light: THREE.PointLight | null;
+  age: number;
+  duration: number;
+}
+
+interface WorldLootDrop {
+  id: string;
+  kind: 'weapon' | 'grenade';
+  weapon?: ArenaWeaponId;
+  label: string;
+  pos: THREE.Vector3;
+  group: THREE.Group;
+  spinTarget: THREE.Object3D;
+  ringMat: THREE.MeshBasicMaterial;
+  age: number;
+  disposeModel: () => void;
+}
 
 // Reusable scratch vectors (zero per-frame GC churn)
 const _camFwd = new THREE.Vector3();
@@ -293,6 +337,8 @@ export function DeadTdmViewport(props: DeadTdmViewportProps) {
     const tppWeapons: Record<ArenaWeaponId, ArenaWeaponModelHandle> = {
       surgeGun: createArenaWeaponModel('surgeGun'),
       surgeBlaster: createArenaWeaponModel('surgeBlaster'),
+      surgeSmg: createArenaWeaponModel('surgeSmg'),
+      surgeShotgun: createArenaWeaponModel('surgeShotgun'),
       scissors: createArenaWeaponModel('scissors'),
     };
     const rightHandGrip = playerRig.getHandMount('right');
@@ -303,6 +349,64 @@ export function DeadTdmViewport(props: DeadTdmViewportProps) {
 
     const fppRig = new FirstPersonWeaponRig();
     camera.add(fppRig.root);
+
+    // =========================================================================
+    // ARMORY TABLE 3D WEAPON & GRENADE DISPLAYS (NORTH BLUE SPAWN WARD)
+    // =========================================================================
+    const armoryDisplayGroup = new THREE.Group();
+    scene.add(armoryDisplayGroup);
+    const armoryDisplays: Array<{
+      holder: THREE.Group;
+      baseY: number;
+      phase: number;
+      dispose: () => void;
+    }> = [];
+
+    world.armoryTableSlots.forEach((slot, idx) => {
+      const holder = new THREE.Group();
+      holder.position.copy(slot.pos);
+      if (slot.kind === 'weapon' && slot.weapon) {
+        const wm = createArenaWeaponModel(slot.weapon);
+        const s = slot.weapon === 'surgeBlaster' ? 0.44 : slot.weapon === 'surgeShotgun' ? 0.48 : 0.56;
+        wm.group.scale.setScalar(s);
+        wm.group.rotation.set(0.12, Math.PI * 0.5, 0.08);
+        holder.add(wm.group);
+        armoryDisplays.push({
+          holder,
+          baseY: slot.pos.y,
+          phase: idx * 1.15,
+          dispose: () => wm.dispose(),
+        });
+      } else {
+        const g1 = createFragGrenadeModel();
+        const g2 = createFragGrenadeModel();
+        g1.group.scale.setScalar(1.45);
+        g2.group.scale.setScalar(1.45);
+        g1.group.position.set(-0.22, 0, 0.06);
+        g2.group.position.set(0.22, -0.02, -0.06);
+        g2.group.rotation.z = 0.25;
+        holder.add(g1.group, g2.group);
+        armoryDisplays.push({
+          holder,
+          baseY: slot.pos.y,
+          phase: idx * 1.15,
+          dispose: () => {
+            g1.dispose();
+            g2.dispose();
+          },
+        });
+      }
+      armoryDisplayGroup.add(holder);
+    });
+
+    // Shared geometries for explosions & enemy loot drops (zero runtime geometry allocations!)
+    const sharedExplosionGeo = new THREE.SphereGeometry(1, 14, 10);
+    const sharedDropRingGeo = new THREE.RingGeometry(0.45, 0.64, 20);
+    sharedDropRingGeo.rotateX(-Math.PI / 2);
+    const activeGrenades: ActiveFragGrenade[] = [];
+    const activeExplosions: ActiveExplosionFx[] = [];
+    const lootDrops: WorldLootDrop[] = [];
+    let lootSeq = 1;
 
     // =========================================================================
     // 4v4 AI TEAMMATES & ENEMIES (3 BLUE PHANTOM + 4 RED CRIMSON)
@@ -413,12 +517,22 @@ export function DeadTdmViewport(props: DeadTdmViewportProps) {
     let killerWeapon: string | null = null;
     let killerWasHeadshot = false;
 
+    let primarySlotWeapon: ArenaWeaponId = 'surgeGun';
+    let secondarySlotWeapon: ArenaWeaponId = 'surgeBlaster';
     let activeWeapon: ArenaWeaponId = 'surgeGun';
     const ammoByWeapon: Record<ArenaWeaponId, number> = {
       surgeGun: ARENA_WEAPONS.surgeGun.magSize,
       surgeBlaster: ARENA_WEAPONS.surgeBlaster.magSize,
+      surgeSmg: ARENA_WEAPONS.surgeSmg.magSize,
+      surgeShotgun: ARENA_WEAPONS.surgeShotgun.magSize,
       scissors: 0,
     };
+    let grenades = 2;
+    let grenadeCooldown = 0;
+    let explosionShake = 0;
+    let nearbyPickup: DeadTdmNearbyPickup | null = null;
+    let pickupToast: string | null = null;
+    let pickupToastTimer = 0;
     let isReloading = false;
     let reloadTimer = 0;
     let reloadDuration = 1.45;
@@ -500,6 +614,85 @@ export function DeadTdmViewport(props: DeadTdmViewportProps) {
       }
     };
 
+    const setToast = (msg: string) => {
+      pickupToast = msg;
+      pickupToastTimer = 1.9;
+      hudDirty = true;
+    };
+
+    const removeLootDropAt = (idx: number) => {
+      const drop = lootDrops[idx];
+      if (!drop) return;
+      scene.remove(drop.group);
+      drop.disposeModel();
+      drop.ringMat.dispose();
+      lootDrops.splice(idx, 1);
+    };
+
+    const spawnLootDrop = (origin: THREE.Vector3, kind: 'weapon' | 'grenade', weapon?: ArenaWeaponId) => {
+      while (lootDrops.length >= MAX_LOOT_DROPS) {
+        removeLootDropAt(0);
+      }
+      const dropGroup = new THREE.Group();
+      const pos = new THREE.Vector3(origin.x, world.getGroundHeightAt(origin.x, origin.z, origin.y), origin.z);
+      dropGroup.position.copy(pos);
+
+      const accentColor =
+        kind === 'grenade'
+          ? 0x84cc16
+          : weapon === 'surgeSmg'
+            ? 0xf59e0b
+            : weapon === 'surgeShotgun'
+              ? 0xef4444
+              : weapon === 'surgeBlaster'
+                ? 0x60a5fa
+                : 0x38bdf8;
+      const ringMat = new THREE.MeshBasicMaterial({
+        color: accentColor,
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 0.8,
+      });
+      const ring = new THREE.Mesh(sharedDropRingGeo, ringMat);
+      ring.position.y = 0.05;
+      dropGroup.add(ring);
+
+      const spinTarget = new THREE.Group();
+      spinTarget.position.y = 0.58;
+      let disposeModel = () => {};
+      let label = 'Frag Grenade (+1)';
+
+      if (kind === 'weapon' && weapon) {
+        const wm = createArenaWeaponModel(weapon);
+        const sc = weapon === 'surgeBlaster' ? 0.44 : weapon === 'surgeShotgun' ? 0.48 : 0.54;
+        wm.group.scale.setScalar(sc);
+        wm.group.rotation.set(0.18, 0, 0.14);
+        spinTarget.add(wm.group);
+        disposeModel = () => wm.dispose();
+        label = ARENA_WEAPONS[weapon].shortName;
+      } else {
+        const gm = createFragGrenadeModel();
+        gm.group.scale.setScalar(1.65);
+        spinTarget.add(gm.group);
+        disposeModel = () => gm.dispose();
+      }
+      dropGroup.add(spinTarget);
+      scene.add(dropGroup);
+
+      lootDrops.push({
+        id: `drop-${lootSeq++}`,
+        kind,
+        weapon,
+        label,
+        pos,
+        group: dropGroup,
+        spinTarget,
+        ringMat,
+        age: 0,
+        disposeModel,
+      });
+    };
+
     const respawnPlayer = () => {
       const sp = world.blueSpawns[Math.floor(Math.random() * world.blueSpawns.length)];
       playerPos.copy(sp);
@@ -518,8 +711,11 @@ export function DeadTdmViewport(props: DeadTdmViewportProps) {
       killerWeapon = null;
       killerWasHeadshot = false;
       isReloading = false;
+      grenades = Math.max(grenades, 2);
       ammoByWeapon.surgeGun = ARENA_WEAPONS.surgeGun.magSize;
       ammoByWeapon.surgeBlaster = ARENA_WEAPONS.surgeBlaster.magSize;
+      ammoByWeapon.surgeSmg = ARENA_WEAPONS.surgeSmg.magSize;
+      ammoByWeapon.surgeShotgun = ARENA_WEAPONS.surgeShotgun.magSize;
     };
 
     const resetMatch = () => {
@@ -533,6 +729,16 @@ export function DeadTdmViewport(props: DeadTdmViewportProps) {
       streak = 0;
       bestStreak = 0;
       killFeed = [];
+      grenades = 2;
+      primarySlotWeapon = 'surgeGun';
+      secondarySlotWeapon = 'surgeBlaster';
+      activeWeapon = 'surgeGun';
+      while (lootDrops.length > 0) removeLootDropAt(0);
+      while (activeGrenades.length > 0) {
+        const g = activeGrenades.pop()!;
+        scene.remove(g.model.group);
+        g.model.dispose();
+      }
       respawnPlayer();
 
       bots.forEach((b, idx) => {
@@ -555,6 +761,184 @@ export function DeadTdmViewport(props: DeadTdmViewportProps) {
       isReloading = false;
       if (next === 'scissors') isAiming = false;
       audio.playWeaponSwitch(next === 'scissors');
+      hudDirty = true;
+    };
+
+    const equipWeaponFromPickup = (weaponId: ArenaWeaponId) => {
+      if (weaponId === 'scissors') return;
+      ammoByWeapon[weaponId] = ARENA_WEAPONS[weaponId].magSize;
+      if (primarySlotWeapon === weaponId || secondarySlotWeapon === weaponId) {
+        activeWeapon = weaponId;
+        isReloading = false;
+        audio.playPickup();
+        setToast(`Refilled ${ARENA_WEAPONS[weaponId].shortName}`);
+        return;
+      }
+      if (activeWeapon === secondarySlotWeapon) {
+        secondarySlotWeapon = weaponId;
+      } else {
+        primarySlotWeapon = weaponId;
+      }
+      activeWeapon = weaponId;
+      isReloading = false;
+      isAiming = false;
+      audio.playPickup();
+      setToast(`Equipped ${ARENA_WEAPONS[weaponId].shortName}`);
+    };
+
+    const interactPickup = () => {
+      if (isDead || winner || !nearbyPickup) return;
+      ensureHorrorAudioStarted();
+      if (nearbyPickup.kind === 'table') {
+        const slot = world.armoryTableSlots.find((s) => s.id === nearbyPickup!.id);
+        if (!slot) return;
+        if (slot.kind === 'grenade') {
+          if (grenades >= MAX_GRENADES) {
+            setToast('Frag Grenades Full (3/3)');
+          } else {
+            grenades = MAX_GRENADES;
+            audio.playPickup();
+            setToast('Restocked Frag Grenades (3/3)');
+          }
+        } else if (slot.weapon) {
+          equipWeaponFromPickup(slot.weapon);
+        }
+        return;
+      }
+
+      const dropIdx = lootDrops.findIndex((d) => d.id === nearbyPickup!.id);
+      if (dropIdx === -1) return;
+      const drop = lootDrops[dropIdx];
+      if (drop.kind === 'grenade') {
+        if (grenades < MAX_GRENADES) {
+          grenades = Math.min(MAX_GRENADES, grenades + 1);
+          audio.playPickup();
+          setToast(`+1 Frag Grenade (${grenades}/${MAX_GRENADES})`);
+          removeLootDropAt(dropIdx);
+        } else {
+          setToast('Frag Grenades Full (3/3)');
+        }
+      } else if (drop.weapon) {
+        equipWeaponFromPickup(drop.weapon);
+        removeLootDropAt(dropIdx);
+      }
+    };
+
+    const detonateGrenade = (pos: THREE.Vector3) => {
+      const { dist, pan } = computeSpatialShot(pos);
+      audio.playGrenadeExplosion(dist, pan);
+
+      // Massive fiery 3D explosion fireball + shockwave + sparks + camera shake
+      const fxGroup = new THREE.Group();
+      fxGroup.position.copy(pos);
+      const outerMat = new THREE.MeshBasicMaterial({
+        color: 0xff5514,
+        transparent: true,
+        opacity: 0.92,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      });
+      const coreMat = new THREE.MeshBasicMaterial({
+        color: 0xfff3b0,
+        transparent: true,
+        opacity: 1.0,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      });
+      const outerMesh = new THREE.Mesh(sharedExplosionGeo, outerMat);
+      const coreMesh = new THREE.Mesh(sharedExplosionGeo, coreMat);
+      outerMesh.scale.setScalar(0.7);
+      coreMesh.scale.setScalar(0.35);
+      fxGroup.add(outerMesh, coreMesh);
+
+      let light: THREE.PointLight | null = null;
+      if (!isMobileOrLow) {
+        light = new THREE.PointLight(0xff7b29, 75, 22, 1.5);
+        fxGroup.add(light);
+      }
+      scene.add(fxGroup);
+      activeExplosions.push({
+        group: fxGroup,
+        outerMesh,
+        coreMesh,
+        outerMat,
+        coreMat,
+        light,
+        age: 0,
+        duration: 0.52,
+      });
+
+      _shockOrigin.set(pos.x, pos.y + 0.25, pos.z);
+      vfx.spawnShockwave(_shockOrigin, 0xff6b2b, GRENADE_BLAST_RADIUS, 0.45);
+      vfx.spawnSparks(_shockOrigin, isMobileOrLow ? 14 : 22, 'gold', 15);
+      vfx.spawnSparks(_shockOrigin, isMobileOrLow ? 8 : 14, 'crimson', 11);
+
+      if (dist < 18) {
+        explosionShake = Math.max(explosionShake, (1 - dist / 18) * 0.55);
+      }
+
+      // Blast damage to all Red enemies within 8.0m radius (multi-kills count toward 40-kill TDM!)
+      for (const b of bots) {
+        if (!b.alive || b.team !== 'red') continue;
+        const d = b.pos.distanceTo(pos);
+        if (d <= GRENADE_BLAST_RADIUS) {
+          const falloff = 1 - d / GRENADE_BLAST_RADIUS;
+          const dmg = Math.round(35 + 120 * Math.pow(falloff, 0.72));
+          applyDamageToBot(
+            b,
+            dmg,
+            false,
+            propsRef.current.playerName || 'You',
+            'blue',
+            'FRAG',
+            true,
+          );
+        }
+      }
+
+      // Gentle self-shockwave if player is standing right on top of their own grenade
+      const selfDist = playerPos.distanceTo(pos);
+      if (!isDead && !winner && selfDist < 3.0) {
+        const selfDmg = Math.round((1 - selfDist / 3.0) * 22);
+        if (selfDmg > 0) {
+          playerHp = Math.max(8, playerHp - selfDmg);
+          damageFlash = Math.min(1, damageFlash + 0.42);
+        }
+      }
+      hudDirty = true;
+    };
+
+    const throwGrenade = () => {
+      if (isDead || winner || grenades <= 0 || grenadeCooldown > 0) return;
+      ensureHorrorAudioStarted();
+      grenades -= 1;
+      grenadeCooldown = 0.65;
+      audio.playGrenadeThrow();
+
+      camera.getWorldPosition(_rayOrigin);
+      camera.getWorldDirection(_camFwd).normalize();
+
+      const model = createFragGrenadeModel();
+      model.group.scale.setScalar(1.35);
+      const startPos = _rayOrigin.clone().addScaledVector(_camFwd, 0.78);
+      startPos.y = Math.max(0.4, startPos.y - 0.1);
+      model.group.position.copy(startPos);
+      scene.add(model.group);
+
+      const throwVel = _camFwd.clone().multiplyScalar(19.5);
+      throwVel.y += 5.4;
+      throwVel.x += playerVel.x * 0.35;
+      throwVel.z += playerVel.z * 0.35;
+
+      activeGrenades.push({
+        model,
+        pos: startPos,
+        vel: throwVel,
+        age: 0,
+        fuseLeft: GRENADE_FUSE_SEC,
+        bounceCooldown: 0,
+      });
+      hudDirty = true;
     };
 
     const startReload = () => {
@@ -623,6 +1007,14 @@ export function DeadTdmViewport(props: DeadTdmViewportProps) {
         bot.root.visible = false;
         _sparkPos.set(bot.pos.x, bot.pos.y + 1.2, bot.pos.z);
         vfx.spawnSparks(_sparkPos, 14, bot.team === 'red' ? 'crimson' : 'cyan', 9);
+        // Enemies drop their gun (+ 50% chance for a Frag Grenade!) right where they fell!
+        if (bot.team === 'red') {
+          spawnLootDrop(bot.pos, 'weapon', bot.weapon);
+          if (Math.random() < 0.5) {
+            _sparkPos.set(bot.pos.x + 0.95, bot.pos.y, bot.pos.z + 0.45);
+            spawnLootDrop(_sparkPos, 'grenade');
+          }
+        }
         awardTeamKill(attackerTeam);
         pushKillFeed(attackerName, attackerTeam, bot.name, bot.team, weaponLabel, isHeadshot);
 
@@ -725,78 +1117,120 @@ export function DeadTdmViewport(props: DeadTdmViewportProps) {
 
       ammoByWeapon[activeWeapon] -= 1;
       fireCooldown = spec.fireInterval;
-      recoil = activeWeapon === 'surgeBlaster' ? 1.0 : 0.45;
+      recoil =
+        activeWeapon === 'surgeBlaster'
+          ? 1.0
+          : activeWeapon === 'surgeShotgun'
+            ? 0.92
+            : activeWeapon === 'surgeSmg'
+              ? 0.34
+              : 0.45;
       flash = 1.0;
 
       if (activeWeapon === 'surgeBlaster') {
         audio.playSurgeBlasterShot();
+      } else if (activeWeapon === 'surgeShotgun') {
+        audio.playShotgunShot();
+      } else if (activeWeapon === 'surgeSmg') {
+        audio.playSmgShot();
       } else {
         audio.playSurgeGunShot();
       }
 
-      // Camera raycast from screen center
+      // Camera raycast from screen center (supports multi-pellet shotgun spread!)
       camera.getWorldPosition(_rayOrigin);
       camera.getWorldDirection(_rayDir).normalize();
-      const spreadRad = isAiming ? 0.002 : activeWeapon === 'surgeBlaster' ? 0.018 : 0.014;
-      _shotDir.copy(_rayDir);
-      _shotDir.x += (Math.random() - 0.5) * spreadRad;
-      _shotDir.y += (Math.random() - 0.5) * spreadRad;
-      _shotDir.z += (Math.random() - 0.5) * spreadRad;
-      _shotDir.normalize();
-
-      const worldHitDist = world.raycastWorldDistance(_rayOrigin, _shotDir, spec.range);
-      let bestDist = worldHitDist;
-      let hitBot: TdmBotUnit | null = null;
-      let isHeadshot = false;
-
-      for (const b of bots) {
-        if (!b.alive || b.team !== 'red') continue;
-        // Head hitbox sphere
-        _targetEye.set(b.pos.x, b.pos.y + 1.66, b.pos.z);
-        const tHead = rayIntersectsSphere(_rayOrigin, _shotDir, _targetEye, 0.34);
-        if (tHead !== null && tHead < bestDist) {
-          bestDist = tHead;
-          hitBot = b;
-          isHeadshot = true;
-        }
-        // Torso hitbox sphere
-        _targetEye.set(b.pos.x, b.pos.y + 1.02, b.pos.z);
-        const tBody = rayIntersectsSphere(_rayOrigin, _shotDir, _targetEye, 0.52);
-        if (tBody !== null && tBody < bestDist) {
-          bestDist = tBody;
-          hitBot = b;
-          isHeadshot = false;
-        }
-      }
-
-      _beamEnd.copy(_rayOrigin).addScaledVector(_shotDir, bestDist);
       if (perspective === 'fpp') {
         fppRig.getActiveMuzzleWorldPos(activeWeapon, _muzzlePos);
       } else {
         tppWeapons[activeWeapon].muzzleAnchor.getWorldPosition(_muzzlePos);
       }
-      vfx.spawnBeam(
-        _muzzlePos,
-        _beamEnd,
-        activeWeapon === 'surgeBlaster' ? 0xfacc15 : 0x38bdf8,
-        activeWeapon === 'surgeBlaster' ? 0.048 : 0.024,
-        activeWeapon === 'surgeBlaster' ? 0.14 : 0.075,
-      );
-      vfx.spawnSparks(_beamEnd, hitBot ? 8 : 4, hitBot ? 'crimson' : 'gold', 7);
-      hudDirty = true;
 
-      if (hitBot) {
-        const dmg = Math.round(spec.damage * (isHeadshot ? spec.headMultiplier : 1));
+      const pellets = spec.pellets ?? 1;
+      const baseSpread =
+        spec.spreadRad !== undefined
+          ? isAiming
+            ? spec.spreadRad * 0.62
+            : spec.spreadRad
+          : isAiming
+            ? 0.002
+            : activeWeapon === 'surgeBlaster'
+              ? 0.018
+              : 0.014;
+      const beamColor =
+        activeWeapon === 'surgeBlaster'
+          ? 0xfacc15
+          : activeWeapon === 'surgeShotgun'
+            ? 0xfb923c
+            : activeWeapon === 'surgeSmg'
+              ? 0xfbbf24
+              : 0x38bdf8;
+      const beamRadius = activeWeapon === 'surgeBlaster' ? 0.048 : activeWeapon === 'surgeShotgun' ? 0.02 : 0.024;
+      const beamDur = activeWeapon === 'surgeBlaster' ? 0.14 : 0.075;
+
+      const pelletDamageByBot = new Map<TdmBotUnit, { dmg: number; head: boolean }>();
+
+      for (let p = 0; p < pellets; p++) {
+        _shotDir.copy(_rayDir);
+        const spreadMult = p === 0 && pellets > 1 ? 0.32 : 1.0;
+        _shotDir.x += (Math.random() - 0.5) * baseSpread * spreadMult;
+        _shotDir.y += (Math.random() - 0.5) * baseSpread * spreadMult;
+        _shotDir.z += (Math.random() - 0.5) * baseSpread * spreadMult;
+        _shotDir.normalize();
+
+        const worldHitDist = world.raycastWorldDistance(_rayOrigin, _shotDir, spec.range);
+        let bestDist = worldHitDist;
+        let hitBot: TdmBotUnit | null = null;
+        let isHeadshot = false;
+
+        for (const b of bots) {
+          if (!b.alive || b.team !== 'red') continue;
+          _targetEye.set(b.pos.x, b.pos.y + 1.66, b.pos.z);
+          const tHead = rayIntersectsSphere(_rayOrigin, _shotDir, _targetEye, 0.34);
+          if (tHead !== null && tHead < bestDist) {
+            bestDist = tHead;
+            hitBot = b;
+            isHeadshot = true;
+          }
+          _targetEye.set(b.pos.x, b.pos.y + 1.02, b.pos.z);
+          const tBody = rayIntersectsSphere(_rayOrigin, _shotDir, _targetEye, 0.52);
+          if (tBody !== null && tBody < bestDist) {
+            bestDist = tBody;
+            hitBot = b;
+            isHeadshot = false;
+          }
+        }
+
+        _beamEnd.copy(_rayOrigin).addScaledVector(_shotDir, bestDist);
+        vfx.spawnBeam(_muzzlePos, _beamEnd, beamColor, beamRadius, beamDur);
+        if (p < 3) {
+          vfx.spawnSparks(_beamEnd, hitBot ? 6 : 3, hitBot ? 'crimson' : 'gold', 7);
+        }
+
+        if (hitBot) {
+          const pelletDmg = Math.round(spec.damage * (isHeadshot ? spec.headMultiplier : 1));
+          const prev = pelletDamageByBot.get(hitBot);
+          if (prev) {
+            prev.dmg += pelletDmg;
+            if (isHeadshot) prev.head = true;
+          } else {
+            pelletDamageByBot.set(hitBot, { dmg: pelletDmg, head: isHeadshot });
+          }
+        }
+      }
+
+      pelletDamageByBot.forEach((info, bot) => {
         applyDamageToBot(
-          hitBot,
-          dmg,
-          isHeadshot,
+          bot,
+          info.dmg,
+          info.head,
           propsRef.current.playerName || 'You',
           'blue',
           spec.shortName,
           true,
         );
-      }
+      });
+      hudDirty = true;
 
       if (ammoByWeapon[activeWeapon] === 0) {
         startReload();
@@ -858,7 +1292,7 @@ export function DeadTdmViewport(props: DeadTdmViewportProps) {
         scopeZoomIndex = e.deltaY < 0 ? 1 : 0;
         return;
       }
-      const order: ArenaWeaponId[] = ['surgeGun', 'surgeBlaster', 'scissors'];
+      const order: ArenaWeaponId[] = [primarySlotWeapon, secondarySlotWeapon, 'scissors'];
       const cur = order.indexOf(activeWeapon);
       const next = order[(cur + (e.deltaY > 0 ? 1 : order.length - 1)) % order.length];
       selectWeapon(next);
@@ -912,11 +1346,15 @@ export function DeadTdmViewport(props: DeadTdmViewportProps) {
         e.preventDefault();
         triggerJump();
       } else if (code === 'Digit1') {
-        selectWeapon('surgeGun');
+        selectWeapon(primarySlotWeapon);
       } else if (code === 'Digit2') {
-        selectWeapon('surgeBlaster');
+        selectWeapon(secondarySlotWeapon);
       } else if (code === 'Digit3') {
         selectWeapon('scissors');
+      } else if (code === 'KeyG') {
+        throwGrenade();
+      } else if (code === 'KeyE' || code === 'KeyF') {
+        interactPickup();
       } else if (code === 'KeyR') {
         startReload();
       } else if (code === 'KeyC') {
@@ -963,7 +1401,7 @@ export function DeadTdmViewport(props: DeadTdmViewportProps) {
     propsRef.current.commandRef.current = {
       selectWeapon,
       cycleWeapon: () => {
-        const order: ArenaWeaponId[] = ['surgeGun', 'surgeBlaster', 'scissors'];
+        const order: ArenaWeaponId[] = [primarySlotWeapon, secondarySlotWeapon, 'scissors'];
         selectWeapon(order[(order.indexOf(activeWeapon) + 1) % order.length]);
       },
       togglePerspective: () => {
@@ -981,6 +1419,8 @@ export function DeadTdmViewport(props: DeadTdmViewportProps) {
       triggerSlide,
       triggerReload: startReload,
       triggerSurgeAbility,
+      throwGrenade,
+      interactPickup,
       resetMatch,
       requestPointerLock,
     };
@@ -1010,6 +1450,15 @@ export function DeadTdmViewport(props: DeadTdmViewportProps) {
 
       // Timers & cooldowns
       if (fireCooldown > 0) fireCooldown = Math.max(0, fireCooldown - dt);
+      if (grenadeCooldown > 0) grenadeCooldown = Math.max(0, grenadeCooldown - dt);
+      if (explosionShake > 0) explosionShake = Math.max(0, explosionShake - dt * 1.45);
+      if (pickupToastTimer > 0) {
+        pickupToastTimer -= dt;
+        if (pickupToastTimer <= 0) {
+          pickupToast = null;
+          hudDirty = true;
+        }
+      }
       if (abilityCooldown > 0) abilityCooldown = Math.max(0, abilityCooldown - dt);
       if (abilityBurst > 0) abilityBurst = Math.max(0, abilityBurst - dt * 2.4);
       if (recoil > 0) recoil = Math.max(0, recoil - dt * 6.5);
@@ -1264,13 +1713,20 @@ export function DeadTdmViewport(props: DeadTdmViewportProps) {
             bot.strafeTimer = 0.8 + Math.random() * 1.4;
           }
 
-          const idealRange = bot.weapon === 'surgeBlaster' ? 22 : 13;
+          const idealRange =
+            bot.weapon === 'surgeBlaster'
+              ? 22
+              : bot.weapon === 'surgeShotgun'
+                ? 7.5
+                : bot.weapon === 'surgeSmg'
+                  ? 10.5
+                  : 13.5;
           const pushSign = bestDist > idealRange + 4 ? 1 : bestDist < idealRange - 4 ? -0.75 : 0;
           const strafeX = -Math.cos(bot.yaw) * bot.strafeDir;
           const strafeZ = Math.sin(bot.yaw) * bot.strafeDir;
           const fwdX = Math.sin(bot.yaw) * pushSign;
           const fwdZ = Math.cos(bot.yaw) * pushSign;
-          const spd = 5.4;
+          const spd = bot.weapon === 'surgeSmg' ? 6.1 : 5.4;
 
           bot.pos.x += (strafeX * 0.78 + fwdX * 0.65) * spd * dt;
           bot.pos.z += (strafeZ * 0.78 + fwdZ * 0.65) * spd * dt;
@@ -1282,19 +1738,31 @@ export function DeadTdmViewport(props: DeadTdmViewportProps) {
           bot.fireCooldown -= dt;
           if (bot.fireCooldown <= 0 && Math.abs(diff) < 0.34) {
             const isSniper = bot.weapon === 'surgeBlaster';
+            const isShotgun = bot.weapon === 'surgeShotgun';
+            const isSmg = bot.weapon === 'surgeSmg';
             bot.fireCooldown = isSniper
               ? 1.55 + Math.random() * 0.65
-              : 0.24 + Math.random() * 0.16;
-            bot.recoil = isSniper ? 0.9 : 0.42;
+              : isShotgun
+                ? 1.05 + Math.random() * 0.35
+                : isSmg
+                  ? 0.14 + Math.random() * 0.09
+                  : 0.24 + Math.random() * 0.16;
+            bot.recoil = isSniper || isShotgun ? 0.9 : 0.42;
             bot.flash = 1.0;
 
             bot.weaponModel.muzzleAnchor.getWorldPosition(_muzzlePos);
             _targetEye.set(bestTargetPos.x, bestTargetPos.y + 1.25, bestTargetPos.z);
-            const missJitter = isSniper ? 0.45 : 0.65;
+            const missJitter = isSniper ? 0.45 : isShotgun ? 0.85 : 0.65;
             const hitChance = bestTargetIsPlayer
               ? isSniper
-                ? 0.26
-                : 0.31
+                ? 0.25
+                : isShotgun
+                  ? bestDist < 14
+                    ? 0.36
+                    : 0.14
+                  : isSmg
+                    ? 0.26
+                    : 0.31
               : isSniper
                 ? 0.4
                 : 0.42;
@@ -1305,13 +1773,22 @@ export function DeadTdmViewport(props: DeadTdmViewportProps) {
               _beamEnd.y += (Math.random() - 0.5) * 1.1;
               _beamEnd.z += (Math.random() - 0.5) * missJitter * 2.5;
             }
-            vfx.spawnBeam(
-              _muzzlePos,
-              _beamEnd,
-              bot.team === 'red' ? 0xf87171 : 0x38bdf8,
-              isSniper ? 0.042 : 0.022,
-              isSniper ? 0.13 : 0.07,
-            );
+            const beamCount = isShotgun ? 3 : 1;
+            for (let bp = 0; bp < beamCount; bp++) {
+              _sparkPos.copy(_beamEnd);
+              if (bp > 0) {
+                _sparkPos.x += (Math.random() - 0.5) * 1.2;
+                _sparkPos.y += (Math.random() - 0.5) * 0.8;
+                _sparkPos.z += (Math.random() - 0.5) * 1.2;
+              }
+              vfx.spawnBeam(
+                _muzzlePos,
+                _sparkPos,
+                bot.team === 'red' ? 0xf87171 : 0x38bdf8,
+                isSniper ? 0.042 : 0.022,
+                isSniper ? 0.13 : 0.07,
+              );
+            }
 
             // Realistic 3D spatialized enemy/teammate gun sound!
             const { dist, pan } = computeSpatialShot(bot.pos);
@@ -1320,7 +1797,23 @@ export function DeadTdmViewport(props: DeadTdmViewportProps) {
 
             if (didHit) {
               const isHead = Math.random() < 0.18;
-              const dmg = isSniper ? (isHead ? 72 : 46) : isHead ? 22 : 13;
+              const dmg = isSniper
+                ? isHead
+                  ? 72
+                  : 46
+                : isShotgun
+                  ? bestDist < 12
+                    ? isHead
+                      ? 44
+                      : 30
+                    : 14
+                  : isSmg
+                    ? isHead
+                      ? 16
+                      : 9
+                    : isHead
+                      ? 22
+                      : 13;
               vfx.spawnSparks(_beamEnd, 5, bot.team === 'red' ? 'crimson' : 'cyan', 6);
               if (bestTargetIsPlayer) {
                 damageLocalPlayer(dmg, bot, isHead);
@@ -1515,6 +2008,201 @@ export function DeadTdmViewport(props: DeadTdmViewportProps) {
         camera.lookAt(_lookPt);
       }
 
+      // -----------------------------------------------------------------------
+      // ARMORY TABLE ANIMATION, ENEMY LOOT DROPS & THROWN FRAG GRENADES
+      // -----------------------------------------------------------------------
+      for (let i = 0; i < armoryDisplays.length; i++) {
+        const d = armoryDisplays[i];
+        d.holder.position.y = d.baseY + Math.sin(elapsed * 2.2 + d.phase) * 0.065;
+        d.holder.rotation.y = elapsed * 0.85 + d.phase;
+      }
+
+      // Animate & detect nearest Armory Table Slot or Enemy Drop Pickup
+      let closestPickup: DeadTdmNearbyPickup | null = null;
+      let closestDist = 2.75;
+
+      if (!isDead && !winner) {
+        for (let i = 0; i < world.armoryTableSlots.length; i++) {
+          const slot = world.armoryTableSlots[i];
+          const dx = playerPos.x - slot.pos.x;
+          const dz = playerPos.z - slot.pos.z;
+          const d = Math.hypot(dx, dz);
+          if (d < closestDist) {
+            closestDist = d;
+            closestPickup = {
+              id: slot.id,
+              label: slot.label,
+              kind: 'table',
+              weapon: slot.weapon,
+            };
+          }
+        }
+      }
+
+      for (let i = lootDrops.length - 1; i >= 0; i--) {
+        const drop = lootDrops[i];
+        drop.age += dt;
+        if (drop.age >= LOOT_DROP_LIFETIME) {
+          removeLootDropAt(i);
+          continue;
+        }
+        drop.spinTarget.rotation.y += dt * 1.9;
+        drop.spinTarget.position.y = 0.56 + Math.sin(elapsed * 3.0 + i) * 0.1;
+        drop.ringMat.opacity =
+          drop.age > LOOT_DROP_LIFETIME - 3
+            ? 0.25 + 0.5 * Math.abs(Math.sin(elapsed * 10))
+            : 0.62 + 0.22 * Math.sin(elapsed * 4 + i);
+
+        if (!isDead && !winner) {
+          const d = Math.hypot(playerPos.x - drop.pos.x, playerPos.z - drop.pos.z);
+          // Auto-collect grenade drops on walk-over!
+          if (drop.kind === 'grenade' && d < 2.15 && grenades < MAX_GRENADES) {
+            grenades = Math.min(MAX_GRENADES, grenades + 1);
+            audio.playPickup();
+            setToast(`+1 Frag Grenade (${grenades}/${MAX_GRENADES})`);
+            removeLootDropAt(i);
+            continue;
+          }
+          // Auto-refill ammo if walking over a dropped gun you already hold & need ammo for
+          if (
+            drop.kind === 'weapon' &&
+            drop.weapon &&
+            d < 2.0 &&
+            (drop.weapon === primarySlotWeapon || drop.weapon === secondarySlotWeapon) &&
+            ammoByWeapon[drop.weapon] < ARENA_WEAPONS[drop.weapon].magSize
+          ) {
+            ammoByWeapon[drop.weapon] = ARENA_WEAPONS[drop.weapon].magSize;
+            audio.playPickup();
+            setToast(`Ammo Refilled (${ARENA_WEAPONS[drop.weapon].shortName})`);
+            removeLootDropAt(i);
+            continue;
+          }
+          if (d < closestDist) {
+            closestDist = d;
+            closestPickup = {
+              id: drop.id,
+              label: drop.label,
+              kind: drop.kind === 'grenade' ? 'grenade' : 'drop',
+              weapon: drop.weapon,
+            };
+          }
+        }
+      }
+      if (nearbyPickup?.id !== closestPickup?.id) {
+        nearbyPickup = closestPickup;
+        hudDirty = true;
+      }
+
+      // Thrown Frag Grenade ballistic physics, wall/floor bounces & BOOM detonation!
+      for (let i = activeGrenades.length - 1; i >= 0; i--) {
+        const g = activeGrenades[i];
+        g.age += dt;
+        g.fuseLeft -= dt;
+        if (g.bounceCooldown > 0) g.bounceCooldown -= dt;
+
+        // Gravity & integration
+        g.vel.y -= 21.5 * dt;
+        const prevX = g.pos.x;
+        const prevZ = g.pos.z;
+        g.pos.x += g.vel.x * dt;
+        g.pos.y += g.vel.y * dt;
+        g.pos.z += g.vel.z * dt;
+
+        // Wall collision bounce
+        const beforeX = g.pos.x;
+        const beforeZ = g.pos.z;
+        world.resolveHorizontalCollision(g.pos, 0.2, 0.4);
+        const pushX = g.pos.x - beforeX;
+        const pushZ = g.pos.z - beforeZ;
+        if (Math.abs(pushX) > 0.004 || Math.abs(pushZ) > 0.004) {
+          if (Math.abs(pushX) > 0.004) g.vel.x = -g.vel.x * 0.5;
+          if (Math.abs(pushZ) > 0.004) g.vel.z = -g.vel.z * 0.5;
+          if (g.bounceCooldown <= 0) {
+            audio.playGrenadeBounce(Math.min(1, g.vel.length() / 12));
+            g.bounceCooldown = 0.14;
+          }
+        }
+
+        // Floor bounce
+        const groundY = world.getGroundHeightAt(g.pos.x, g.pos.z, g.pos.y) + 0.16;
+        if (g.pos.y <= groundY) {
+          g.pos.y = groundY;
+          if (Math.abs(g.vel.y) > 1.4) {
+            if (g.bounceCooldown <= 0) {
+              audio.playGrenadeBounce(Math.min(1, Math.abs(g.vel.y) / 10));
+              g.bounceCooldown = 0.14;
+            }
+            g.vel.y = -g.vel.y * 0.42;
+            g.vel.x *= 0.72;
+            g.vel.z *= 0.72;
+          } else {
+            g.vel.y = 0;
+            g.vel.x *= 0.85;
+            g.vel.z *= 0.85;
+          }
+        }
+
+        // Tumble spin & blinking red fuse LED (accelerates right before BOOM!)
+        const horizSpd = Math.hypot(g.pos.x - prevX, g.pos.z - prevZ) / Math.max(dt, 0.001);
+        g.model.group.position.copy(g.pos);
+        g.model.group.rotation.x += (horizSpd * 0.9 + 2.5) * dt;
+        g.model.group.rotation.z += 3.2 * dt;
+        const blinkFreq = g.fuseLeft < 0.5 ? 28 : 11;
+        const blinkOn = Math.sin(g.age * blinkFreq) > 0;
+        g.model.blinkMat.color.setHex(blinkOn ? 0xff2222 : 0x450a0a);
+
+        // Proximity impact detonation if it hits right near a live enemy after 0.25s!
+        let proximityHit = false;
+        if (g.age > 0.25) {
+          for (const b of bots) {
+            if (!b.alive || b.team !== 'red') continue;
+            const dx = b.pos.x - g.pos.x;
+            const dy = b.pos.y + 0.9 - g.pos.y;
+            const dz = b.pos.z - g.pos.z;
+            if (dx * dx + dy * dy + dz * dz < 1.35 * 1.35) {
+              proximityHit = true;
+              break;
+            }
+          }
+        }
+
+        if (g.fuseLeft <= 0 || proximityHit) {
+          const boomPos = g.pos.clone();
+          scene.remove(g.model.group);
+          g.model.dispose();
+          activeGrenades.splice(i, 1);
+          detonateGrenade(boomPos);
+        }
+      }
+
+      // Animate active fiery 3D explosions
+      for (let i = activeExplosions.length - 1; i >= 0; i--) {
+        const fx = activeExplosions[i];
+        fx.age += dt;
+        const t = Math.min(1, fx.age / fx.duration);
+        if (t >= 1) {
+          scene.remove(fx.group);
+          fx.outerMat.dispose();
+          fx.coreMat.dispose();
+          activeExplosions.splice(i, 1);
+          continue;
+        }
+        const easeOut = 1 - Math.pow(1 - t, 3);
+        fx.outerMesh.scale.setScalar(0.8 + easeOut * 5.2);
+        fx.coreMesh.scale.setScalar(0.45 + easeOut * 3.1);
+        fx.outerMat.opacity = (1 - t) * 0.88;
+        fx.coreMat.opacity = Math.max(0, 1 - t * 1.55);
+        if (fx.light) {
+          fx.light.intensity = (1 - t) * (1 - t) * 75;
+        }
+      }
+
+      // Apply brief camera blast shake from nearby explosions
+      if (explosionShake > 0.005) {
+        camera.position.x += (Math.random() - 0.5) * explosionShake * 0.45;
+        camera.position.y += (Math.random() - 0.5) * explosionShake * 0.45;
+      }
+
       vfx.update(dt);
       renderer.render(scene, camera);
 
@@ -1543,10 +2231,17 @@ export function DeadTdmViewport(props: DeadTdmViewportProps) {
           streak,
           bestStreak,
           weapon: activeWeapon,
+          primarySlotWeapon,
+          secondarySlotWeapon,
           ammo: ammoByWeapon[activeWeapon],
           maxAmmo: ARENA_WEAPONS[activeWeapon].magSize,
           isReloading,
           reloadProgress: isReloading ? Math.min(1, reloadTimer / reloadDuration) : 0,
+          grenades,
+          maxGrenades: MAX_GRENADES,
+          grenadeCooldown,
+          nearbyPickup,
+          pickupToast,
           perspective,
           isAiming,
           scopeBlend,
@@ -1596,6 +2291,21 @@ export function DeadTdmViewport(props: DeadTdmViewportProps) {
       world.dispose();
       fppRig.dispose();
       Object.values(tppWeapons).forEach((w) => w.dispose());
+      armoryDisplays.forEach((d) => d.dispose());
+      while (lootDrops.length > 0) removeLootDropAt(0);
+      while (activeGrenades.length > 0) {
+        const g = activeGrenades.pop()!;
+        scene.remove(g.model.group);
+        g.model.dispose();
+      }
+      while (activeExplosions.length > 0) {
+        const fx = activeExplosions.pop()!;
+        scene.remove(fx.group);
+        fx.outerMat.dispose();
+        fx.coreMat.dispose();
+      }
+      sharedExplosionGeo.dispose();
+      sharedDropRingGeo.dispose();
       playerRig.dispose();
       ringGeo.dispose();
       blueRingMat.dispose();

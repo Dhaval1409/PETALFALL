@@ -177,9 +177,14 @@ export function composeCombatPose(input: CombatPoseInput): CombatPoseResult {
     return { pose, rootOffsetY: rootOffsetY + b * 0.45, rootPitchX, rootYawY };
   }
 
-  if (input.weapon === 'surgeGun' || input.weapon === 'surgeBlaster') {
-    const isSniper = input.weapon === 'surgeBlaster';
-    const recoilKick = input.recoil * (isSniper ? 19 : 9.0);
+  if (
+    input.weapon === 'surgeGun' ||
+    input.weapon === 'surgeBlaster' ||
+    input.weapon === 'surgeSmg' ||
+    input.weapon === 'surgeShotgun'
+  ) {
+    const isSniper = input.weapon === 'surgeBlaster' || input.weapon === 'surgeShotgun';
+    const recoilKick = input.recoil * (input.weapon === 'surgeBlaster' ? 19 : input.weapon === 'surgeShotgun' ? 15 : 9.0);
     const adsTight = input.isAiming ? 1 : 0;
 
     // Two-handed tactical sprint carry factor (0 = aiming/firing/idle, 1 = full athletic run holding gun with BOTH hands!)

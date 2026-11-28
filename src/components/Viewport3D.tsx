@@ -651,7 +651,14 @@ export function Viewport3D(props: Viewport3DProps) {
       stageProps.update(cur.animation, animTime, cur.isPlaying, rawDelta);
 
       // Modulate contact shadow subtly during jumps, flips, and stage props
-      const isStageScene = cur.animation === 'bikeRide' || cur.animation === 'campfireSit';
+      const isStageScene =
+        cur.animation === 'bikeRide' ||
+        cur.animation === 'campfireSit' ||
+        cur.animation === 'darkKingThrone' ||
+        cur.animation === 'floatingMeditation' ||
+        cur.animation === 'swordThrone' ||
+        cur.animation === 'skyEmperor' ||
+        cur.animation === 'royalKneel';
       const shadowScale = isStageScene
         ? 1.25
         : THREE.MathUtils.clamp(1 - Math.max(0, frame.rootOffsetY) * 0.22, 0.45, 1.08);

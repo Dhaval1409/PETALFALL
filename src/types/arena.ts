@@ -11,7 +11,7 @@ export type AppMode =
   | 'profile'
   | 'about';
 
-export type ArenaWeaponId = 'surgeGun' | 'surgeBlaster' | 'scissors';
+export type ArenaWeaponId = 'surgeGun' | 'surgeBlaster' | 'surgeSmg' | 'surgeShotgun' | 'scissors';
 
 export type CameraPerspective = 'tpp' | 'fpp';
 
@@ -22,6 +22,7 @@ export interface ArenaWeaponSpec {
   slot: 1 | 2 | 3;
   name: string;
   shortName: string;
+  mobileBadge: string;
   role: string;
   magSize: number;
   fireInterval: number; // seconds between shots/swings
@@ -33,6 +34,8 @@ export interface ArenaWeaponSpec {
   secondaryScopeFov?: number;
   hasScope: boolean;
   isMelee: boolean;
+  pellets?: number;
+  spreadRad?: number;
   accentHex: string;
 }
 
@@ -42,7 +45,8 @@ export const ARENA_WEAPONS: Record<ArenaWeaponId, ArenaWeaponSpec> = {
     slot: 1,
     name: 'MED-50 Surge AR',
     shortName: 'MED-50 AR',
-    role: 'Syringe AR',
+    mobileBadge: 'AR',
+    role: 'Assault Rifle',
     magSize: 32,
     fireInterval: 0.105,
     damage: 22,
@@ -59,6 +63,7 @@ export const ARENA_WEAPONS: Record<ArenaWeaponId, ArenaWeaponSpec> = {
     slot: 2,
     name: 'AMP-10 Surge Sniper',
     shortName: 'AMP-10 Sniper',
+    mobileBadge: 'SNP',
     role: '1-Shot Sniper',
     magSize: 6,
     fireInterval: 0.92,
@@ -72,11 +77,51 @@ export const ARENA_WEAPONS: Record<ArenaWeaponId, ArenaWeaponSpec> = {
     isMelee: false,
     accentHex: '#60a5fa',
   },
+  surgeSmg: {
+    id: 'surgeSmg',
+    slot: 1,
+    name: 'VX-9 Rapid SMG',
+    shortName: 'VX-9 SMG',
+    mobileBadge: 'SMG',
+    role: 'Rapid CQB SMG',
+    magSize: 40,
+    fireInterval: 0.062,
+    damage: 15,
+    headMultiplier: 1.55,
+    reloadTime: 1.15,
+    range: 110,
+    adsFov: 52,
+    hasScope: true,
+    isMelee: false,
+    spreadRad: 0.02,
+    accentHex: '#f59e0b',
+  },
+  surgeShotgun: {
+    id: 'surgeShotgun',
+    slot: 2,
+    name: 'M12 Trench Shotgun',
+    shortName: 'M12 Shotgun',
+    mobileBadge: 'SHT',
+    role: 'Pump Shotgun',
+    magSize: 8,
+    fireInterval: 0.78,
+    damage: 20, // x7 pellets = 140 max point-blank!
+    headMultiplier: 1.35,
+    reloadTime: 1.75,
+    range: 46,
+    adsFov: 56,
+    hasScope: true,
+    isMelee: false,
+    pellets: 7,
+    spreadRad: 0.068,
+    accentHex: '#ef4444',
+  },
   scissors: {
     id: 'scissors',
     slot: 3,
     name: 'Surge Scissors',
     shortName: 'Scissors',
+    mobileBadge: 'MEL',
     role: '1-Shot Melee',
     magSize: 0,
     fireInterval: 0.34,
@@ -205,6 +250,13 @@ export interface DeadTdmKillEntry {
   timestamp: number;
 }
 
+export interface DeadTdmNearbyPickup {
+  id: string;
+  label: string;
+  kind: 'table' | 'drop' | 'grenade';
+  weapon?: ArenaWeaponId;
+}
+
 export interface DeadTdmHudSnapshot {
   blueScore: number;
   redScore: number;
@@ -220,10 +272,17 @@ export interface DeadTdmHudSnapshot {
   streak: number;
   bestStreak: number;
   weapon: ArenaWeaponId;
+  primarySlotWeapon: ArenaWeaponId;
+  secondarySlotWeapon: ArenaWeaponId;
   ammo: number;
   maxAmmo: number;
   isReloading: boolean;
   reloadProgress: number;
+  grenades: number;
+  maxGrenades: number;
+  grenadeCooldown: number;
+  nearbyPickup: DeadTdmNearbyPickup | null;
+  pickupToast: string | null;
   perspective: CameraPerspective;
   isAiming: boolean;
   scopeBlend: number;
@@ -254,6 +313,8 @@ export interface DeadTdmCommandBridge {
   triggerSlide: () => void;
   triggerReload: () => void;
   triggerSurgeAbility: () => void;
+  throwGrenade: () => void;
+  interactPickup: () => void;
   resetMatch: () => void;
   requestPointerLock: () => void;
 }

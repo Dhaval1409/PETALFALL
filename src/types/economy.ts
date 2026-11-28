@@ -150,15 +150,45 @@ export const DEFAULT_BETA_OUTFIT_ID = 'squid-game-green';
 
 export const STARTER_OWNED_OUTFITS: string[] = [
   'squid-game-green',
+  'crimson-arcane-overlord',
+  'money-heist-robber',
+  'akatsuki-rogue',
+  'hogwarts-wizard',
+  'squid-game-pink-guard',
 ];
 
-export const STARTER_OWNED_WINGS: WingStyle[] = ['none'];
-export const STARTER_OWNED_HEADPIECES: HeadpieceStyle[] = ['none'];
-export const STARTER_OWNED_SHOULDERS: ShoulderStyle[] = ['none'];
-export const STARTER_OWNED_AURAS: AuraStyle[] = ['none'];
-export const STARTER_OWNED_EMOTES: EmoteName[] = [];
+export const STARTER_OWNED_WINGS: WingStyle[] = ['none', 'crimsonArcaneSword'];
+export const STARTER_OWNED_HEADPIECES: HeadpieceStyle[] = [
+  'none',
+  'crimsonArcaneCrown',
+  'daliMaskHood',
+  'akatsukiStrawHat',
+  'wizardGlasses',
+  'squidGuardSquare',
+  'squidGuardTriangle',
+  'squidGuardCircle',
+];
+export const STARTER_OWNED_SHOULDERS: ShoulderStyle[] = [
+  'none',
+  'crimsonArcanePauldrons',
+  'akatsukiCollar',
+  'gryffindorScarf',
+];
+export const STARTER_OWNED_AURAS: AuraStyle[] = ['none', 'crimsonSoulWisps'];
+export const STARTER_OWNED_EMOTES: EmoteName[] = [
+  'darkKingThrone',
+  'floatingMeditation',
+  'swordThrone',
+  'skyEmperor',
+  'royalKneel',
+];
 
 export const ALL_UNLOCKABLE_OUTFITS: string[] = [
+  'crimson-arcane-overlord',
+  'money-heist-robber',
+  'akatsuki-rogue',
+  'hogwarts-wizard',
+  'squid-game-pink-guard',
   'squid-game-green',
   'psycho-doctor',
   'pink-gingham-ribbon',
@@ -179,6 +209,7 @@ export const ALL_UNLOCKABLE_OUTFITS: string[] = [
 
 export const ALL_UNLOCKABLE_WINGS: WingStyle[] = [
   'none',
+  'crimsonArcaneSword',
   'giantSyringe',
   'obsidianGreatsword',
   'phantomSpirit',
@@ -193,6 +224,13 @@ export const ALL_UNLOCKABLE_WINGS: WingStyle[] = [
 
 export const ALL_UNLOCKABLE_HEADPIECES: HeadpieceStyle[] = [
   'none',
+  'crimsonArcaneCrown',
+  'daliMaskHood',
+  'akatsukiStrawHat',
+  'wizardGlasses',
+  'squidGuardSquare',
+  'squidGuardTriangle',
+  'squidGuardCircle',
   'doctorAngerVein',
   'backwardsCap',
   'catBowHeadphones',
@@ -208,6 +246,9 @@ export const ALL_UNLOCKABLE_HEADPIECES: HeadpieceStyle[] = [
 
 export const ALL_UNLOCKABLE_SHOULDERS: ShoulderStyle[] = [
   'none',
+  'crimsonArcanePauldrons',
+  'akatsukiCollar',
+  'gryffindorScarf',
   'doctorStethoscope',
   'kittyPurse',
   'skyStarPurse',
@@ -222,6 +263,7 @@ export const ALL_UNLOCKABLE_SHOULDERS: ShoulderStyle[] = [
 
 export const ALL_UNLOCKABLE_AURAS: AuraStyle[] = [
   'none',
+  'crimsonSoulWisps',
   'phantomMist',
   'cobaltCrystal',
   'blueFlameAura',
@@ -233,6 +275,11 @@ export const ALL_UNLOCKABLE_AURAS: AuraStyle[] = [
 ];
 
 export const ALL_UNLOCKABLE_EMOTES: EmoteName[] = [
+  'swordThrone',
+  'skyEmperor',
+  'darkKingThrone',
+  'floatingMeditation',
+  'royalKneel',
   'griddy',
   'floss',
   'defaultDance',

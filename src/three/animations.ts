@@ -1634,5 +1634,250 @@ export function evaluateAnimationFrame(
     return { pose: p, rootOffsetX, rootOffsetY, rootOffsetZ, rootPitchX, rootYawY };
   }
 
+  if (animation === 'darkKingThrone') {
+    // Legendary: Imperial crossed-leg pose on a royal black-and-gold throne, elbow propped & chin resting regally
+    const breath = Math.sin(time * 1.65);
+    const gaze = Math.sin(time * 0.55);
+
+    rootOffsetY = -0.78;
+    rootOffsetZ = -0.45;
+
+    // Imperious relaxed recline against the tall gothic backrest
+    p.pelvis.x = -6;
+    p.waist.x = -8 + breath * 1.4;
+    p.waist.y = -6 + gaze * 3;
+    p.waist.z = 5;
+
+    // Slight regal head tilt leaning toward propped right hand
+    p.neck.x = 4 + breath * 1.1;
+    p.neck.y = 6 + gaze * 7;
+    p.head.x = 6 + Math.sin(time * 1.1) * 1.5;
+    p.head.y = 8 + gaze * 10;
+    p.head.z = -9;
+    p.hair.x = -3 - breath * 1.2;
+
+    // Right arm propped on golden armrest with hand supporting cheek/chin (Lelouch sovereign pose)
+    p.rightShoulder.x = -42 + breath * 1.2;
+    p.rightShoulder.y = 22;
+    p.rightShoulder.z = -24;
+    p.rightElbow.x = -96;
+    p.rightWrist.x = 18;
+    p.rightWrist.z = 16;
+
+    // Left arm draped casually across the left throne armrest
+    p.leftShoulder.x = -32 + breath * 1.4;
+    p.leftShoulder.y = -12;
+    p.leftShoulder.z = 26;
+    p.leftElbow.x = -56;
+    p.leftWrist.x = 16 + Math.sin(time * 2.1) * 3;
+
+    // Left leg firmly planted on dais; right leg casually crossed over left knee!
+    p.leftHip.x = -86;
+    p.leftHip.z = 10;
+    p.leftKnee.x = 86;
+    p.leftAnkle.x = -4;
+
+    p.rightHip.x = -98;
+    p.rightHip.y = 22;
+    p.rightHip.z = 24;
+    p.rightKnee.x = 96 + Math.sin(time * 1.3) * 3;
+    p.rightAnkle.x = 14 + Math.sin(time * 1.3) * 4;
+
+    return { pose: p, rootOffsetY, rootOffsetZ };
+  }
+
+  if (animation === 'floatingMeditation') {
+    // Legendary: Levitating mid-air in serene crossed-leg lotus meditation pose with glowing energy aura!
+    const hover = Math.sin(time * 1.85);
+    const breath = Math.sin(time * 1.25);
+
+    rootOffsetY = 1.28 + hover * 0.16;
+    rootOffsetZ = 0;
+
+    // Perfectly centered upright meditative posture
+    p.pelvis.x = -2;
+    p.waist.x = -2 + breath * 1.6;
+    p.waist.z = Math.sin(time * 0.75) * 1.4;
+
+    p.neck.x = 4 + breath * 1.2;
+    p.head.x = 6 + breath * 1.5;
+    p.head.y = Math.sin(time * 0.5) * 3.5;
+    p.hair.x = -8 - hover * 3.2;
+
+    // Both hands resting calmly on crossed knees with upward open palms
+    p.leftShoulder.x = -24 + breath * 1.8;
+    p.leftShoulder.y = -16;
+    p.leftShoulder.z = 30;
+    p.leftElbow.x = -48;
+    p.leftWrist.x = -18;
+    p.leftWrist.y = 24;
+
+    p.rightShoulder.x = -24 + breath * 1.8;
+    p.rightShoulder.y = 16;
+    p.rightShoulder.z = -30;
+    p.rightElbow.x = -48;
+    p.rightWrist.x = -18;
+    p.rightWrist.y = -24;
+
+    // Full symmetric lotus crossed legs hovering off the ground
+    p.leftHip.x = -76;
+    p.leftHip.y = 42;
+    p.leftHip.z = 48;
+    p.leftKnee.x = 122;
+    p.leftAnkle.x = 24;
+
+    p.rightHip.x = -76;
+    p.rightHip.y = -42;
+    p.rightHip.z = -48;
+    p.rightKnee.x = 122;
+    p.rightAnkle.x = 24;
+
+    return { pose: p, rootOffsetY, rootOffsetZ };
+  }
+
+  if (animation === 'swordThrone') {
+    // Mythic: Commanding seated conqueror posture atop a massive forged sword throne!
+    const breath = Math.sin(time * 1.8);
+    const scan = Math.sin(time * 0.62);
+
+    rootOffsetY = -0.68;
+    rootOffsetZ = -0.44;
+
+    // Heavy dominant forward-leaning warlord silhouette
+    p.pelvis.x = -2;
+    p.waist.x = 11 + breath * 1.8;
+    p.waist.y = scan * 4;
+
+    // Chin slightly lowered with piercing upward glare
+    p.neck.x = 4;
+    p.neck.y = scan * 6;
+    p.head.x = -7 + breath * 1.2;
+    p.head.y = scan * 11;
+    p.head.z = Math.sin(time * 0.55) * 3;
+    p.hair.x = -5 - breath * 1.5;
+
+    // Both forearms braced powerfully along the forged iron sword armrests
+    p.leftShoulder.x = -38 + breath * 1.5;
+    p.leftShoulder.y = -14;
+    p.leftShoulder.z = 26;
+    p.leftElbow.x = -54;
+    p.leftWrist.x = 12;
+
+    p.rightShoulder.x = -38 + breath * 1.5;
+    p.rightShoulder.y = 14;
+    p.rightShoulder.z = -26;
+    p.rightElbow.x = -54;
+    p.rightWrist.x = 12;
+
+    // Wide commanding stance with boots grounded squarely on the obsidian dais
+    p.leftHip.x = -84;
+    p.leftHip.z = 16;
+    p.leftKnee.x = 88;
+    p.leftAnkle.x = -4;
+
+    p.rightHip.x = -84;
+    p.rightHip.z = -16;
+    p.rightKnee.x = 88;
+    p.rightAnkle.x = -4;
+
+    return { pose: p, rootOffsetY, rootOffsetZ };
+  }
+
+  if (animation === 'skyEmperor') {
+    // Mythic: Sovereign seated pose atop a golden floating celestial throne cradled by drifting clouds!
+    const hover = Math.sin(time * 1.55) * 0.22;
+    const breath = Math.sin(time * 1.6);
+    const sovereignWave = Math.sin(time * 1.2);
+
+    rootOffsetY = 0.06 + hover;
+    rootOffsetZ = -0.42;
+
+    p.pelvis.x = -4;
+    p.waist.x = -4 + breath * 1.5;
+    p.waist.y = sovereignWave * 4;
+
+    // Proud elevated sovereign head surveying the realm below
+    p.neck.x = -4;
+    p.head.x = -6 + breath * 1.4;
+    p.head.y = sovereignWave * 9;
+    p.head.z = sovereignWave * 3;
+    p.hair.x = -9 - Math.sin(time * 2.4) * 2.5;
+
+    // Right arm resting on golden celestial armrest; left hand raised in commanding imperial gesture
+    p.rightShoulder.x = -34 + breath * 1.2;
+    p.rightShoulder.y = 12;
+    p.rightShoulder.z = -25;
+    p.rightElbow.x = -58;
+    p.rightWrist.x = 14;
+
+    p.leftShoulder.x = -52 + sovereignWave * 5;
+    p.leftShoulder.y = -18;
+    p.leftShoulder.z = 34 + breath * 3;
+    p.leftElbow.x = -42 - sovereignWave * 4;
+    p.leftWrist.x = -16 + sovereignWave * 6;
+    p.leftWrist.z = 12;
+
+    // Regal asymmetrical throne stance above the clouds
+    p.leftHip.x = -84;
+    p.leftHip.z = 12;
+    p.leftKnee.x = 86;
+    p.leftAnkle.x = 8;
+
+    p.rightHip.x = -74;
+    p.rightHip.z = -15;
+    p.rightKnee.x = 76;
+    p.rightAnkle.x = 16;
+
+    return { pose: p, rootOffsetY, rootOffsetZ };
+  }
+
+  if (animation === 'royalKneel') {
+    // Epic: Chivalric one-knee royal salute/vow — head lowered solemnly, right hand pressed over chest!
+    const breath = Math.sin(time * 1.55);
+
+    rootOffsetY = -1.16;
+    rootOffsetZ = 0.06;
+
+    // Solemn forward bow from waist while kneeling on right knee
+    p.pelvis.x = 4;
+    p.waist.x = 18 + breath * 1.5;
+    p.waist.y = -4;
+
+    // Head respectfully lowered in chivalric oath
+    p.neck.x = 15 + breath * 1.1;
+    p.head.x = 22 + breath * 1.4;
+    p.head.y = 2;
+    p.hair.x = 10 + breath * 1.2;
+
+    // Right arm folded across torso with right fist/palm resting firmly over heart!
+    p.rightShoulder.x = -56 + breath * 1.4;
+    p.rightShoulder.y = 46;
+    p.rightShoulder.z = -14;
+    p.rightElbow.x = -96;
+    p.rightWrist.x = 14;
+    p.rightWrist.y = -20;
+
+    // Left forearm resting steadily atop the raised left knee
+    p.leftShoulder.x = -38 + breath * 1.2;
+    p.leftShoulder.y = -12;
+    p.leftShoulder.z = 14;
+    p.leftElbow.x = -46;
+    p.leftWrist.x = 18;
+
+    // Left foot planted forward at 90 degrees; right knee grounded behind!
+    p.leftHip.x = -88;
+    p.leftHip.z = 10;
+    p.leftKnee.x = 92;
+    p.leftAnkle.x = -4;
+
+    p.rightHip.x = 12;
+    p.rightHip.z = -8;
+    p.rightKnee.x = 104;
+    p.rightAnkle.x = 38;
+    p.rightToe.x = -24;
+
+    return { pose: p, rootOffsetY, rootOffsetZ };
+  }
+
   return { pose: p, rootOffsetY, rootOffsetZ };
 }

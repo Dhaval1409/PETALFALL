@@ -964,12 +964,94 @@ function createGiantSyringeProp(): PropHandle {
   };
 }
 
+function createMagicWandProp(): PropHandle {
+  const group = new THREE.Group();
+  group.name = 'Prop_MagicWand';
+
+  const geos: THREE.BufferGeometry[] = [];
+  const mats: THREE.Material[] = [];
+  const trackGeo = <T extends THREE.BufferGeometry>(g: T): T => {
+    geos.push(g);
+    return g;
+  };
+  const trackMat = <T extends THREE.Material>(m: T): T => {
+    mats.push(m);
+    return m;
+  };
+
+  const darkWoodMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x3b2112, roughness: 0.58, metalness: 0.06 }));
+  const handleWoodMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x26140a, roughness: 0.65, metalness: 0.08 }));
+  const bronzeMat = trackMat(new THREE.MeshStandardMaterial({ color: 0xd97706, roughness: 0.28, metalness: 0.86 }));
+  const spellGlowMat = trackMat(
+    new THREE.MeshBasicMaterial({
+      color: 0xfef08a,
+      transparent: true,
+      opacity: 0.9,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    }),
+  );
+
+  const holder = new THREE.Group();
+  holder.rotation.x = Math.PI * 0.42;
+  holder.position.set(0, -0.02, 0.2);
+  group.add(holder);
+
+  // Carved walnut wand handle with ergonomic grip ridges
+  const handle = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.048, 0.058, 0.44, 12)), handleWoodMat);
+  handle.position.y = -0.14;
+  holder.add(handle);
+
+  for (const ry of [-0.28, -0.14, 0.0]) {
+    const ridge = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.054, 0.012, 8, 16)), bronzeMat);
+    ridge.rotation.x = Math.PI / 2;
+    ridge.position.y = ry;
+    holder.add(ridge);
+  }
+
+  // Tapered wooden wand shaft
+  const shaft = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.018, 0.044, 1.38, 12)), darkWoodMat);
+  shaft.position.y = 0.76;
+  holder.add(shaft);
+
+  // Glowing Lumos golden magic tip orb + orbiting mini sparkles
+  const tipOrb = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.068, 12, 10)), spellGlowMat);
+  tipOrb.position.y = 1.48;
+  holder.add(tipOrb);
+
+  const sparkGeo = trackGeo(new THREE.OctahedronGeometry(0.032, 0));
+  const sparks: THREE.Mesh[] = [];
+  for (let i = 0; i < 3; i++) {
+    const sp = new THREE.Mesh(sparkGeo, spellGlowMat);
+    holder.add(sp);
+    sparks.push(sp);
+  }
+
+  return {
+    group,
+    updateEffects(_animation, animTime) {
+      const pulse = 0.85 + Math.sin(animTime * 6.5) * 0.25;
+      tipOrb.scale.setScalar(pulse);
+      for (let i = 0; i < sparks.length; i++) {
+        const a = animTime * 3.4 + (i / sparks.length) * Math.PI * 2;
+        sparks[i].position.set(Math.cos(a) * 0.14, 1.48 + Math.sin(animTime * 4.5 + i) * 0.08, Math.sin(a) * 0.14);
+        sparks[i].rotation.y = animTime * 4;
+      }
+    },
+    dispose() {
+      geos.forEach((g) => g.dispose());
+      mats.forEach((m) => m.dispose());
+    },
+  };
+}
+
 export function createEquippedProp(item: EquippedItem): PropHandle | null {
   if (item === 'bat') return createBaseballBatProp();
   if (item === 'pistol') return createPistolProp();
   if (item === 'rifle') return createRifleProp();
   if (item === 'burger') return createBurgerProp();
   if (item === 'giantSyringe') return createGiantSyringeProp();
+  if (item === 'magicWand') return createMagicWandProp();
   if (item === 'surgeGun' || item === 'surgeBlaster' || item === 'scissors') {
     return createArenaWeaponPropAdapter(item);
   }

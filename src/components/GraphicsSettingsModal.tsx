@@ -1,4 +1,4 @@
-import { Gauge, RotateCcw, SlidersHorizontal, Sparkles, Swords, X, Zap } from 'lucide-react';
+import { Gauge, Move, RotateCcw, SlidersHorizontal, Sparkles, Swords, X, Zap } from 'lucide-react';
 import {
   detectRecommendedGraphics,
   GRAPHICS_PRESET_CONFIGS,
@@ -13,6 +13,7 @@ interface GraphicsSettingsModalProps {
   open: boolean;
   settings: GraphicsSettings;
   onChange: (next: GraphicsSettings) => void;
+  onOpenCustomHud?: () => void;
   onClose: () => void;
 }
 
@@ -44,6 +45,7 @@ export function GraphicsSettingsModal({
   open,
   settings,
   onChange,
+  onOpenCustomHud,
   onClose,
 }: GraphicsSettingsModalProps) {
   if (!open) return null;
@@ -76,10 +78,12 @@ export function GraphicsSettingsModal({
             </div>
             <div>
               <h2 className="font-display text-sm sm:text-base font-bold tracking-wider uppercase">
-                Graphics &amp; FPS Settings
+                {onOpenCustomHud ? 'Game Settings · HD & Custom HUD' : 'Graphics & FPS Settings'}
               </h2>
               <p className="text-[11px] text-white/65">
-                Changes apply live without restarting your match
+                {onOpenCustomHud
+                  ? 'Customize button positions, HD resolution & FPS live'
+                  : 'Changes apply live without restarting your match'}
               </p>
             </div>
           </div>
@@ -95,6 +99,32 @@ export function GraphicsSettingsModal({
         </div>
 
         <div className="mt-4 space-y-4">
+          {/* 0. In-Game Custom HUD Button Position & Size Editor */}
+          {onOpenCustomHud && (
+            <button
+              type="button"
+              onClick={onOpenCustomHud}
+              className="w-full flex items-center justify-between gap-3 px-3.5 py-3 rounded-xl bg-gradient-to-r from-sky-500/20 via-indigo-500/18 to-violet-500/20 hover:from-sky-500/30 hover:to-violet-500/30 border border-sky-300/40 text-left transition-all cursor-pointer active:scale-[0.99]"
+            >
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-lg bg-sky-400/20 border border-sky-300/45 flex items-center justify-center shrink-0">
+                  <Move className="w-4 h-4 text-sky-200" />
+                </div>
+                <div>
+                  <div className="font-display text-xs sm:text-sm font-bold tracking-wide text-white uppercase">
+                    Custom HUD Layout
+                  </div>
+                  <div className="text-[10.5px] text-sky-100/80">
+                    Drag &amp; resize Fire, ADS, Reload, Grenade, Jump &amp; Joystick
+                  </div>
+                </div>
+              </div>
+              <span className="px-2.5 py-1 rounded-full bg-white text-[#141722] text-[10px] font-black uppercase tracking-wider shrink-0">
+                Edit HUD
+              </span>
+            </button>
+          )}
+
           {/* 1. Graphics Quality Presets */}
           <div>
             <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-white/80 mb-2">

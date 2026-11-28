@@ -2063,6 +2063,466 @@ export function buildHeadpiece(style: Exclude<HeadpieceStyle, 'none'>): Animated
       innerGlow.position.z = 0.022;
       angerNode.add(innerGlow);
     }
+  } else if (style === 'crimsonArcaneCrown') {
+    // Crimson Arcane Overlord: Dark Spiked Hooded Cowl + Floating Jagged Spiked Molten-Crimson Halo Crown!
+    const hoodMat = trackMat(
+      new THREE.MeshStandardMaterial({ color: 0x0c0a0f, roughness: 0.78, metalness: 0.14, side: THREE.DoubleSide }),
+    );
+    const darkIronMat = trackMat(
+      new THREE.MeshStandardMaterial({ color: 0x16141a, roughness: 0.34, metalness: 0.85 }),
+    );
+    const moltenCrimsonMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0xff2a3c,
+        emissive: 0xdc2626,
+        emissiveIntensity: 1.75,
+        roughness: 0.2,
+        metalness: 0.2,
+      }),
+    );
+
+    // Sculpted arched dark hood wrapping back, top, and sides of head while framing glowing eyes
+    const hoodShell = new THREE.Mesh(
+      trackGeo(new THREE.SphereGeometry(0.79, 22, 18, -Math.PI * 0.18, Math.PI * 1.36, 0.06, Math.PI * 0.78)),
+      hoodMat,
+    );
+    hoodShell.position.set(0, 0.62, -0.02);
+    hoodShell.rotation.y = Math.PI;
+    hoodShell.scale.set(1.04, 1.08, 1.12);
+    group.add(hoodShell);
+
+    // Forward pointed hood cowl arch framing the face
+    const cowlRim = new THREE.Mesh(
+      trackGeo(new THREE.TorusGeometry(0.68, 0.11, 12, 24, Math.PI * 1.24)),
+      hoodMat,
+    );
+    cowlRim.position.set(0, 0.62, 0.44);
+    cowlRim.rotation.z = -Math.PI * 0.12;
+    group.add(cowlRim);
+
+    // Subtle dark spikes studding the hood crest
+    const hoodSpikeGeo = trackGeo(new THREE.ConeGeometry(0.045, 0.17, 5));
+    for (let i = 0; i < 6; i++) {
+      const a = -0.75 + i * 0.3;
+      const sp = new THREE.Mesh(hoodSpikeGeo, darkIronMat);
+      sp.position.set(Math.sin(a) * 0.76, 1.16 + Math.cos(a) * 0.24, 0.32 - Math.abs(a) * 0.2);
+      sp.rotation.z = -a * 0.75;
+      sp.rotation.x = 0.22;
+      group.add(sp);
+    }
+
+    // Floating Jagged Spiked Crimson Arcane Halo Crown hovering above hood!
+    haloPivot = new THREE.Group();
+    haloPivot.position.set(0, 1.64, -0.02);
+    group.add(haloPivot);
+
+    const outerHalo = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.64, 0.052, 10, 28)), darkIronMat);
+    outerHalo.rotation.x = Math.PI / 2;
+    haloPivot.add(outerHalo);
+
+    const innerMoltenHalo = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.635, 0.024, 8, 28)), moltenCrimsonMat);
+    innerMoltenHalo.rotation.x = Math.PI / 2;
+    haloPivot.add(innerMoltenHalo);
+
+    const crownSpikeGeo = trackGeo(new THREE.ConeGeometry(0.058, 0.29, 5));
+    const coreShardGeo = trackGeo(new THREE.OctahedronGeometry(0.05, 0));
+    for (let i = 0; i < 12; i++) {
+      const ang = (i / 12) * Math.PI * 2;
+      const isMajor = i % 2 === 0;
+      const spike = new THREE.Mesh(crownSpikeGeo, darkIronMat);
+      spike.position.set(Math.cos(ang) * 0.65, isMajor ? 0.12 : 0.05, Math.sin(ang) * 0.65);
+      spike.scale.setScalar(isMajor ? 1.15 : 0.75);
+      spike.rotation.z = -Math.cos(ang) * 0.32;
+      spike.rotation.x = Math.sin(ang) * 0.32;
+      haloPivot.add(spike);
+
+      // Glowing crimson crystal shard at each crown spike base
+      const shard = new THREE.Mesh(coreShardGeo, moltenCrimsonMat);
+      shard.position.set(Math.cos(ang) * 0.68, 0.02, Math.sin(ang) * 0.68);
+      shard.scale.set(0.7, isMajor ? 1.5 : 1.0, 0.7);
+      haloPivot.add(shard);
+    }
+  } else if (style === 'daliMaskHood') {
+    // Money Heist Robber: Full Bright Crimson-Red Hood + Iconic Sculpted White Salvador Dalí Mask w/ Curled Moustache!
+    const hoodRedMat = trackMat(
+      new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.72, metalness: 0.04, side: THREE.DoubleSide }),
+    );
+    const hoodShadowMat = trackMat(
+      new THREE.MeshStandardMaterial({ color: 0x7f1d1d, roughness: 0.85, metalness: 0.02 }),
+    );
+
+    // Full red hood covering top, back, sides, and neck seamlessly
+    const hoodDome = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.74, 24, 18)), hoodRedMat);
+    hoodDome.position.set(0, 0.62, -0.02);
+    hoodDome.scale.set(1.02, 1.06, 1.05);
+    group.add(hoodDome);
+
+    const hoodNeck = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.68, 0.72, 0.56, 20)), hoodRedMat);
+    hoodNeck.position.set(0, 0.25, -0.04);
+    group.add(hoodNeck);
+
+    const hoodTrim = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.58, 0.085, 10, 24)), hoodRedMat);
+    hoodTrim.position.set(0, 0.62, 0.52);
+    group.add(hoodTrim);
+
+    const innerShadow = new THREE.Mesh(trackGeo(new THREE.CircleGeometry(0.55, 22)), hoodShadowMat);
+    innerShadow.position.set(0, 0.62, 0.56);
+    group.add(innerShadow);
+
+    // High-res procedural Salvador Dalí mask canvas texture
+    const mc = document.createElement('canvas');
+    mc.width = 512;
+    mc.height = 512;
+    const mctx = mc.getContext('2d')!;
+    // Sculpted ivory-white mask base with subtle cheek/jaw shading
+    const bgGrad = mctx.createRadialGradient(256, 240, 40, 256, 256, 260);
+    bgGrad.addColorStop(0, '#fffaf5');
+    bgGrad.addColorStop(0.72, '#f5ebe0');
+    bgGrad.addColorStop(1, '#d6c7b8');
+    mctx.fillStyle = bgGrad;
+    mctx.fillRect(0, 0, 512, 512);
+
+    // Subtle rosy Dalí cheek blush & nose bridge contour
+    for (const bx of [146, 366]) {
+      const blush = mctx.createRadialGradient(bx, 286, 6, bx, 286, 56);
+      blush.addColorStop(0, 'rgba(235, 140, 125, 0.34)');
+      blush.addColorStop(1, 'rgba(235, 140, 125, 0)');
+      mctx.fillStyle = blush;
+      mctx.beginPath();
+      mctx.arc(bx, 286, 56, 0, Math.PI * 2);
+      mctx.fill();
+    }
+    mctx.strokeStyle = 'rgba(140, 110, 95, 0.38)';
+    mctx.lineWidth = 8;
+    mctx.lineCap = 'round';
+    mctx.beginPath();
+    mctx.moveTo(240, 195);
+    mctx.lineTo(234, 276);
+    mctx.quadraticCurveTo(256, 294, 278, 276);
+    mctx.lineTo(272, 195);
+    mctx.stroke();
+
+    // Expressive dark arched Dalí eyebrows & dark almond eye cutouts
+    for (const s of [-1, 1]) {
+      const cx = s === -1 ? 182 : 330;
+      mctx.strokeStyle = '#111116';
+      mctx.lineWidth = 14;
+      mctx.lineCap = 'round';
+      mctx.beginPath();
+      mctx.moveTo(cx - s * 50, 184);
+      mctx.quadraticCurveTo(cx - s * 4, 134, cx + s * 54, 178);
+      mctx.stroke();
+
+      mctx.fillStyle = '#0c0c10';
+      mctx.beginPath();
+      mctx.ellipse(cx, 224, 34, 18, s * 0.08, 0, Math.PI * 2);
+      mctx.fill();
+    }
+
+    // Iconic dramatic upturned curled Salvador Dalí black moustache!
+    mctx.strokeStyle = '#0e0e13';
+    mctx.lineWidth = 14;
+    mctx.lineCap = 'round';
+    for (const s of [-1, 1]) {
+      mctx.beginPath();
+      mctx.moveTo(256, 326);
+      mctx.bezierCurveTo(256 + s * 42, 314, 256 + s * 102, 336, 256 + s * 134, 266);
+      mctx.quadraticCurveTo(256 + s * 144, 240, 256 + s * 124, 232);
+      mctx.stroke();
+    }
+
+    // Sculpted small closed smirk & classic Dalí chin goatee
+    mctx.strokeStyle = '#9c5d55';
+    mctx.lineWidth = 9;
+    mctx.beginPath();
+    mctx.moveTo(222, 362);
+    mctx.quadraticCurveTo(256, 374, 290, 362);
+    mctx.stroke();
+
+    mctx.fillStyle = '#111116';
+    mctx.beginPath();
+    mctx.moveTo(240, 396);
+    mctx.lineTo(272, 396);
+    mctx.lineTo(256, 424);
+    mctx.closePath();
+    mctx.fill();
+
+    const maskTex = new THREE.CanvasTexture(mc);
+    maskTex.colorSpace = THREE.SRGBColorSpace;
+    maskTex.needsUpdate = true;
+    texs.push(maskTex);
+
+    const maskMat = trackMat(
+      new THREE.MeshPhysicalMaterial({ map: maskTex, roughness: 0.32, metalness: 0.05, clearcoat: 0.35 }),
+    );
+    const maskShield = new THREE.Mesh(
+      trackGeo(new THREE.SphereGeometry(0.62, 24, 20, -Math.PI * 0.34, Math.PI * 0.68, Math.PI * 0.16, Math.PI * 0.68)),
+      maskMat,
+    );
+    maskShield.position.set(0, 0.6, 0.1);
+    maskShield.rotation.y = Math.PI / 2;
+    maskShield.scale.set(0.95, 1.06, 1.04);
+    group.add(maskShield);
+
+    // 3D Sculpted nose & curled moustache tips protruding cleanly from the mask!
+    const maskWhiteMat = trackMat(new THREE.MeshStandardMaterial({ color: 0xf7eee3, roughness: 0.34 }));
+    const nose = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(0.07, 0.18, 8)), maskWhiteMat);
+    nose.position.set(0, 0.59, 0.72);
+    nose.rotation.x = Math.PI * 0.38;
+    group.add(nose);
+
+    const stacheMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x0d0d12, roughness: 0.45 }));
+    for (const s of [-1, 1]) {
+      const curve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(0, 0.44, 0.69),
+        new THREE.Vector3(s * 0.16, 0.43, 0.68),
+        new THREE.Vector3(s * 0.3, 0.54, 0.62),
+        new THREE.Vector3(s * 0.33, 0.65, 0.58),
+      ]);
+      const stacheTip = new THREE.Mesh(trackGeo(new THREE.TubeGeometry(curve, 12, 0.022, 6, false)), stacheMat);
+      group.add(stacheTip);
+    }
+  } else if (style === 'akatsukiStrawHat') {
+    // Akatsuki Naruto: Scratched Metal Forehead Protector + Wide Traditional Conical Bamboo Straw Hat w/ Hanging White Cloth Strips!
+    const headbandClothMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x111218, roughness: 0.85 }));
+    const headbandBand = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.655, 0.655, 0.18, 24, 1, true)), headbandClothMat);
+    headbandBand.position.set(0, 0.9, 0);
+    group.add(headbandBand);
+
+    // Brushed steel forehead plate with scratched-out Konoha leaf symbol!
+    const pc = document.createElement('canvas');
+    pc.width = 256;
+    pc.height = 128;
+    const pctx = pc.getContext('2d')!;
+    const pGrad = pctx.createLinearGradient(0, 0, 256, 128);
+    pGrad.addColorStop(0, '#cbd5e1');
+    pGrad.addColorStop(0.5, '#94a3b8');
+    pGrad.addColorStop(1, '#64748b');
+    pctx.fillStyle = pGrad;
+    pctx.fillRect(0, 0, 256, 128);
+    // 6 metal rivets along sides
+    pctx.fillStyle = '#334155';
+    for (const rx of [22, 234]) {
+      for (const ry of [28, 64, 100]) {
+        pctx.beginPath();
+        pctx.arc(rx, ry, 7, 0, Math.PI * 2);
+        pctx.fill();
+      }
+    }
+    // Spiral village emblem
+    pctx.strokeStyle = '#1e293b';
+    pctx.lineWidth = 7;
+    pctx.beginPath();
+    pctx.arc(128, 66, 26, 0, Math.PI * 1.65);
+    pctx.stroke();
+    pctx.beginPath();
+    pctx.arc(128, 66, 12, 0, Math.PI * 1.5);
+    pctx.stroke();
+    // Deep Akatsuki rogue horizontal slash across the symbol!
+    pctx.strokeStyle = '#09090d';
+    pctx.lineWidth = 9;
+    pctx.beginPath();
+    pctx.moveTo(64, 66);
+    pctx.lineTo(192, 62);
+    pctx.stroke();
+    const plateTex = new THREE.CanvasTexture(pc);
+    plateTex.colorSpace = THREE.SRGBColorSpace;
+    plateTex.needsUpdate = true;
+    texs.push(plateTex);
+
+    const plateMat = trackMat(new THREE.MeshStandardMaterial({ map: plateTex, metalness: 0.82, roughness: 0.28 }));
+    const plateMesh = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.54, 0.21, 0.08)), plateMat);
+    plateMesh.position.set(0, 0.9, 0.65);
+    group.add(plateMesh);
+
+    // Traditional Wide Conical Woven Bamboo Straw Hat (Kasa)
+    const sc = document.createElement('canvas');
+    sc.width = 256;
+    sc.height = 256;
+    const sctx = sc.getContext('2d')!;
+    sctx.fillStyle = '#d6b475';
+    sctx.fillRect(0, 0, 256, 256);
+    sctx.strokeStyle = '#9a763c';
+    sctx.lineWidth = 3;
+    for (let y = 0; y < 256; y += 10) {
+      sctx.beginPath();
+      sctx.moveTo(0, y);
+      sctx.lineTo(256, y);
+      sctx.stroke();
+    }
+    sctx.strokeStyle = 'rgba(110, 78, 32, 0.35)';
+    for (let x = 0; x < 256; x += 14) {
+      sctx.beginPath();
+      sctx.moveTo(x, 0);
+      sctx.lineTo(x, 256);
+      sctx.stroke();
+    }
+    const strawTex = new THREE.CanvasTexture(sc);
+    strawTex.colorSpace = THREE.SRGBColorSpace;
+    strawTex.wrapS = THREE.RepeatWrapping;
+    strawTex.wrapT = THREE.RepeatWrapping;
+    strawTex.repeat.set(4, 2);
+    strawTex.needsUpdate = true;
+    texs.push(strawTex);
+
+    const strawMat = trackMat(new THREE.MeshStandardMaterial({ map: strawTex, roughness: 0.88, side: THREE.DoubleSide }));
+    const hatCone = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(1.48, 0.62, 28, 1, true)), strawMat);
+    hatCone.position.set(0, 1.38, -0.02);
+    group.add(hatCone);
+
+    const hatRim = new THREE.Mesh(
+      trackGeo(new THREE.TorusGeometry(1.46, 0.045, 8, 32)),
+      trackMat(new THREE.MeshStandardMaterial({ color: 0x7c5b28, roughness: 0.85 })),
+    );
+    hatRim.rotation.x = Math.PI / 2;
+    hatRim.position.set(0, 1.07, -0.02);
+    group.add(hatRim);
+
+    // Crimson Akatsuki cord wrapped near the top peak of the straw hat
+    const hatCord = new THREE.Mesh(
+      trackGeo(new THREE.TorusGeometry(0.42, 0.036, 8, 22)),
+      trackMat(new THREE.MeshStandardMaterial({ color: 0x991b1b, roughness: 0.65 })),
+    );
+    hatCord.rotation.x = Math.PI / 2;
+    hatCord.position.set(0, 1.52, -0.02);
+    group.add(hatCord);
+
+    // 10 Iconic Hanging White Fabric Strips / Paper Talismans around the straw hat brim (gently swaying!)
+    const stripMat = trackMat(new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.72, side: THREE.DoubleSide }));
+    const stripGeo = trackGeo(new THREE.BoxGeometry(0.11, 0.44, 0.015));
+    for (let i = 0; i < 10; i++) {
+      const ang = (i / 10) * Math.PI * 2;
+      const stripPivot = new THREE.Group();
+      stripPivot.position.set(Math.cos(ang) * 1.42, 1.06, Math.sin(ang) * 1.42 - 0.02);
+      stripPivot.rotation.y = -ang + Math.PI / 2;
+      const stripMesh = new THREE.Mesh(stripGeo, stripMat);
+      stripMesh.position.y = -0.22;
+      stripPivot.add(stripMesh);
+      group.add(stripPivot);
+      orbitingStars.push(stripPivot);
+    }
+  } else if (style === 'wizardGlasses') {
+    // Harry Potter Hogwarts: Classic Round Silver-Framed Wizard Glasses!
+    const silverMat = trackMat(
+      new THREE.MeshStandardMaterial({ color: 0xd4d8e0, metalness: 0.92, roughness: 0.18 }),
+    );
+    const lensMat = trackMat(
+      new THREE.MeshPhysicalMaterial({
+        color: 0xe0f2fe,
+        roughness: 0.08,
+        metalness: 0.05,
+        transparent: true,
+        opacity: 0.28,
+        clearcoat: 1,
+      }),
+    );
+
+    const frameGeo = trackGeo(new THREE.TorusGeometry(0.18, 0.018, 10, 26));
+    const lensGeo = trackGeo(new THREE.CircleGeometry(0.175, 22));
+    for (const s of [-1, 1]) {
+      const rim = new THREE.Mesh(frameGeo, silverMat);
+      rim.position.set(s * 0.23, 0.67, 0.675);
+      group.add(rim);
+
+      const lens = new THREE.Mesh(lensGeo, lensMat);
+      lens.position.set(s * 0.23, 0.67, 0.672);
+      group.add(lens);
+
+      // Thin metallic temple arms resting along sides of head
+      const arm = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.022, 0.022, 0.72)), silverMat);
+      arm.position.set(s * 0.43, 0.69, 0.34);
+      arm.rotation.y = -s * 0.24;
+      group.add(arm);
+    }
+    // Curved nose bridge bar connecting both round frames
+    const bridge = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.065, 0.015, 8, 14, Math.PI)), silverMat);
+    bridge.position.set(0, 0.67, 0.675);
+    group.add(bridge);
+  } else if (style === 'squidGuardSquare' || style === 'squidGuardTriangle' || style === 'squidGuardCircle') {
+    // Squid Game — Full Hot-Pink/Magenta Head-Covering Hood + Smooth Matte-Black Geometric Face Mask (Square / Triangle / Circle)!
+    const pinkHoodMat = trackMat(
+      new THREE.MeshStandardMaterial({ color: 0xe11d74, roughness: 0.7, metalness: 0.04, side: THREE.DoubleSide }),
+    );
+    const blackMaskBaseMat = trackMat(
+      new THREE.MeshStandardMaterial({ color: 0x111216, roughness: 0.48, metalness: 0.22 }),
+    );
+
+    // Complete pink hood covering entire head & neck with zero exposed skin or hair
+    const hoodDome = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.745, 24, 18)), pinkHoodMat);
+    hoodDome.position.set(0, 0.62, -0.02);
+    hoodDome.scale.set(1.03, 1.07, 1.06);
+    group.add(hoodDome);
+
+    const hoodNeck = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.68, 0.72, 0.56, 20)), pinkHoodMat);
+    hoodNeck.position.set(0, 0.25, -0.04);
+    group.add(hoodNeck);
+
+    const hoodRim = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.585, 0.09, 10, 24)), pinkHoodMat);
+    hoodRim.position.set(0, 0.62, 0.5);
+    group.add(hoodRim);
+
+    // Crisp matte-black ventilated mesh face mask texture + high-contrast white Square / Triangle / Circle symbol!
+    const sc = document.createElement('canvas');
+    sc.width = 512;
+    sc.height = 512;
+    const sctx = sc.getContext('2d')!;
+    sctx.fillStyle = '#111216';
+    sctx.fillRect(0, 0, 512, 512);
+    // Fine dark fencing-mask micro-perforation dots
+    sctx.fillStyle = '#1d1f26';
+    for (let y = 16; y < 500; y += 16) {
+      for (let x = 16; x < 500; x += 16) {
+        sctx.fillRect(x, y, 4, 4);
+      }
+    }
+    // Signature horizontal seam line across middle of Squid Game guard mask
+    sctx.strokeStyle = '#050508';
+    sctx.lineWidth = 8;
+    sctx.beginPath();
+    sctx.moveTo(0, 290);
+    sctx.lineTo(512, 290);
+    sctx.stroke();
+
+    // Crisp iconic white geometric symbol centered on upper-mid mask!
+    sctx.strokeStyle = '#ffffff';
+    sctx.lineWidth = 24;
+    sctx.lineJoin = 'miter';
+    if (style === 'squidGuardSquare') {
+      sctx.strokeRect(166, 136, 180, 180);
+    } else if (style === 'squidGuardTriangle') {
+      sctx.beginPath();
+      sctx.moveTo(256, 122);
+      sctx.lineTo(362, 314);
+      sctx.lineTo(150, 314);
+      sctx.closePath();
+      sctx.stroke();
+    } else {
+      sctx.beginPath();
+      sctx.arc(256, 226, 94, 0, Math.PI * 2);
+      sctx.stroke();
+    }
+
+    const guardTex = new THREE.CanvasTexture(sc);
+    guardTex.colorSpace = THREE.SRGBColorSpace;
+    guardTex.needsUpdate = true;
+    texs.push(guardTex);
+
+    const guardMaskMat = trackMat(
+      new THREE.MeshStandardMaterial({ map: guardTex, roughness: 0.42, metalness: 0.25 }),
+    );
+    const guardShield = new THREE.Mesh(
+      trackGeo(new THREE.SphereGeometry(0.64, 24, 20, -Math.PI * 0.35, Math.PI * 0.7, Math.PI * 0.14, Math.PI * 0.72)),
+      guardMaskMat,
+    );
+    guardShield.position.set(0, 0.6, 0.08);
+    guardShield.rotation.y = Math.PI / 2;
+    guardShield.scale.set(0.96, 1.08, 1.05);
+    group.add(guardShield);
+
+    // Subtle matte black trim collar around mask perimeter
+    const maskBezel = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.54, 0.032, 8, 26)), blackMaskBaseMat);
+    maskBezel.position.set(0, 0.61, 0.56);
+    group.add(maskBezel);
   }
 
   return {
@@ -2070,8 +2530,9 @@ export function buildHeadpiece(style: Exclude<HeadpieceStyle, 'none'>): Animated
     style,
     update(t) {
       if (haloPivot) {
-        haloPivot.rotation.y = t * (style === 'galaxyHalo' ? 0.7 : 0.45);
-        haloPivot.position.y = (style === 'galaxyHalo' ? 1.48 : 1.56) + Math.sin(t * 2.2) * 0.045;
+        haloPivot.rotation.y = t * (style === 'galaxyHalo' ? 0.7 : style === 'crimsonArcaneCrown' ? 0.55 : 0.45);
+        const baseHaloY = style === 'galaxyHalo' ? 1.48 : style === 'crimsonArcaneCrown' ? 1.64 : 1.56;
+        haloPivot.position.y = baseHaloY + Math.sin(t * 2.2) * 0.045;
       }
       if (style === 'wolfEars') {
         for (let i = 0; i < orbitingStars.length; i++) {
@@ -2086,6 +2547,11 @@ export function buildHeadpiece(style: Exclude<HeadpieceStyle, 'none'>): Animated
           const throb = 1 + Math.pow(Math.max(0, Math.sin(t * 6.2)), 4) * 0.24;
           mark.scale.setScalar(throb);
           mark.position.y = 1.18 + Math.sin(t * 4.5) * 0.03;
+        }
+      } else if (style === 'akatsukiStrawHat') {
+        // Gentle wind sway on hanging white cloth strips around the bamboo straw hat
+        for (let i = 0; i < orbitingStars.length; i++) {
+          orbitingStars[i].rotation.x = 0.08 + Math.sin(t * 2.8 + i * 0.7) * 0.12;
         }
       } else {
         for (let i = 0; i < orbitingStars.length; i++) {
@@ -2897,6 +3363,176 @@ export function buildShoulderOrnaments(style: Exclude<ShoulderStyle, 'none'>): A
     centerDot.rotation.x = Math.PI / 2;
     centerDot.position.set(0, -0.19, 0.016);
     plushieSwingPivot.add(centerDot);
+  } else if (style === 'crimsonArcanePauldrons') {
+    // Crimson Arcane Overlord: Heavy Spiked Obsidian Armored Pauldrons + Glowing Molten Cracks + Draped Silver Chest Chains!
+    const armorMat = trackMat(
+      new THREE.MeshStandardMaterial({ color: 0x121016, metalness: 0.84, roughness: 0.32 }),
+    );
+    const spikeSteelMat = trackMat(
+      new THREE.MeshStandardMaterial({ color: 0x2a2630, metalness: 0.9, roughness: 0.24 }),
+    );
+    const moltenRedMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0xff2a3c,
+        emissive: 0xdc2626,
+        emissiveIntensity: 1.7,
+        roughness: 0.2,
+      }),
+    );
+    const chainMat = trackMat(
+      new THREE.MeshStandardMaterial({ color: 0xcbd5e1, metalness: 0.92, roughness: 0.22 }),
+    );
+
+    const pauldronDomeGeo = trackGeo(new THREE.SphereGeometry(0.46, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.58));
+    const lowerPlateGeo = trackGeo(new THREE.BoxGeometry(0.56, 0.16, 0.68));
+    const spikeGeo = trackGeo(new THREE.ConeGeometry(0.068, 0.34, 5));
+
+    for (const s of [-1, 1]) {
+      const pGroup = new THREE.Group();
+      pGroup.position.set(s * 1.24, 0.9, 0);
+      pGroup.rotation.z = -s * 0.22;
+      group.add(pGroup);
+
+      const upperDome = new THREE.Mesh(pauldronDomeGeo, armorMat);
+      upperDome.scale.set(1.18, 0.82, 1.32);
+      pGroup.add(upperDome);
+
+      const lowerPlate = new THREE.Mesh(lowerPlateGeo, armorMat);
+      lowerPlate.position.set(s * 0.16, -0.1, 0);
+      lowerPlate.rotation.z = -s * 0.32;
+      pGroup.add(lowerPlate);
+
+      // Glowing molten fissure trim along pauldron rim
+      const emberRim = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.46, 0.022, 8, 22)), moltenRedMat);
+      emberRim.rotation.x = Math.PI / 2;
+      emberRim.position.y = 0.02;
+      pGroup.add(emberRim);
+
+      // 5 intimidating jagged obsidian spikes per shoulder!
+      const spikePositions: Array<[number, number, number, number, number]> = [
+        [0, 0.42, 0, 0, 0],
+        [s * 0.32, 0.32, 0.18, -s * 0.65, 0.28],
+        [s * 0.32, 0.32, -0.18, -s * 0.65, -0.28],
+        [s * 0.16, 0.38, 0.32, -s * 0.25, 0.55],
+        [s * 0.16, 0.38, -0.32, -s * 0.25, -0.55],
+      ];
+      for (const [sx, sy, sz, rz, rx] of spikePositions) {
+        const sp = new THREE.Mesh(spikeGeo, spikeSteelMat);
+        sp.position.set(sx, sy, sz);
+        sp.rotation.set(rx, 0, rz);
+        pGroup.add(sp);
+      }
+    }
+
+    // Twin draped metallic silver chest chains connecting both armored shoulders!
+    const linkGeo = trackGeo(new THREE.TorusGeometry(0.052, 0.016, 6, 12));
+    for (const row of [0, 1]) {
+      const linkCount = 11;
+      for (let i = 0; i < linkCount; i++) {
+        const u = i / (linkCount - 1);
+        const x = THREE.MathUtils.lerp(-0.92, 0.92, u);
+        const sag = Math.sin(u * Math.PI) * (row === 0 ? 0.32 : 0.56);
+        const link = new THREE.Mesh(linkGeo, chainMat);
+        link.position.set(x, 0.88 - sag, 0.56 + row * 0.02);
+        link.rotation.y = i % 2 === 0 ? 0 : Math.PI / 2;
+        group.add(link);
+      }
+    }
+  } else if (style === 'akatsukiCollar') {
+    // Akatsuki Rogue Cloak: Iconic High Raised Black Shinobi Collar w/ Deep Crimson Inner Lining!
+    const outerCollarMat = trackMat(
+      new THREE.MeshStandardMaterial({ color: 0x0d0d13, roughness: 0.76, metalness: 0.08, side: THREE.FrontSide }),
+    );
+    const innerRedMat = trackMat(
+      new THREE.MeshStandardMaterial({ color: 0x88131d, roughness: 0.72, metalness: 0.05, side: THREE.BackSide }),
+    );
+
+    // Tall flared collar cylinder open at front chin V-notch (thetaStart = 0.42, thetaLength = 2*PI - 0.84)
+    const collarGeo = trackGeo(new THREE.CylinderGeometry(0.84, 0.74, 0.64, 24, 1, true, 0.42, Math.PI * 2 - 0.84));
+    const outerCollar = new THREE.Mesh(collarGeo, outerCollarMat);
+    outerCollar.position.set(0, 1.18, -0.02);
+    group.add(outerCollar);
+
+    const innerCollar = new THREE.Mesh(collarGeo, innerRedMat);
+    innerCollar.position.set(0, 1.18, -0.02);
+    innerCollar.scale.set(0.98, 0.99, 0.98);
+    group.add(innerCollar);
+
+    // Crisp rim trim along top of raised collar
+    const rimArc = new THREE.Mesh(
+      trackGeo(new THREE.TorusGeometry(0.83, 0.028, 8, 28, Math.PI * 2 - 0.84)),
+      outerCollarMat,
+    );
+    rimArc.rotation.x = Math.PI / 2;
+    rimArc.rotation.z = -Math.PI / 2 + 0.42;
+    rimArc.position.set(0, 1.5, -0.02);
+    group.add(rimArc);
+  } else if (style === 'gryffindorScarf') {
+    // Harry Potter Hogwarts: Cozy Burgundy & Gold Striped House Scarf + Hanging Tails + Brown Leather Hogwarts Book Bag!
+    const burgundyMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x881337, roughness: 0.88 }));
+    const goldMat = trackMat(new THREE.MeshStandardMaterial({ color: 0xeab308, roughness: 0.84 }));
+    const leatherMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x6b3516, roughness: 0.62, metalness: 0.08 }));
+    const brassMat = trackMat(new THREE.MeshStandardMaterial({ color: 0xd97706, metalness: 0.85, roughness: 0.25 }));
+
+    // Cozy knitted wrap around neck
+    const scarfWrap = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.64, 0.145, 12, 26)), burgundyMat);
+    scarfWrap.rotation.x = Math.PI / 2;
+    scarfWrap.position.set(0, 0.98, 0.02);
+    group.add(scarfWrap);
+
+    // Gold knit stripes encircling neck wrap
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2;
+      const stripe = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.152, 0.022, 6, 14)), goldMat);
+      stripe.position.set(Math.cos(a) * 0.64, 0.98, Math.sin(a) * 0.64 + 0.02);
+      stripe.rotation.y = -a;
+      group.add(stripe);
+    }
+
+    // Swinging striped front scarf tail draped down left chest
+    plushieSwingPivot = new THREE.Group();
+    plushieSwingPivot.position.set(0.32, 0.92, 0.58);
+    group.add(plushieSwingPivot);
+
+    const tailBody = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.28, 1.08, 0.085)), burgundyMat);
+    tailBody.position.set(0, -0.54, 0);
+    plushieSwingPivot.add(tailBody);
+
+    for (let i = 0; i < 4; i++) {
+      const band = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.29, 0.08, 0.092)), goldMat);
+      band.position.set(0, -0.18 - i * 0.24, 0);
+      plushieSwingPivot.add(band);
+    }
+    // Gold fringe tassels at bottom of scarf tail
+    for (let i = -2; i <= 2; i++) {
+      const tassel = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.016, 0.012, 0.14, 6)), goldMat);
+      tassel.position.set(i * 0.052, -1.14, 0);
+      plushieSwingPivot.add(tassel);
+    }
+
+    // Small brown leather Hogwarts book bag slung cleanly on the right hip with cross-body strap!
+    const bagStrapCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(0.56, 1.02, 0.42),
+      new THREE.Vector3(0.0, 0.44, 0.56),
+      new THREE.Vector3(-0.98, -0.18, 0.12),
+      new THREE.Vector3(-0.2, 0.46, -0.56),
+      new THREE.Vector3(0.56, 1.02, -0.34),
+    ]);
+    const bagStrap = new THREE.Mesh(trackGeo(new THREE.TubeGeometry(bagStrapCurve, 28, 0.032, 6, true)), leatherMat);
+    group.add(bagStrap);
+
+    const bookBag = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.32, 0.48, 0.56)), leatherMat);
+    bookBag.position.set(-1.08, -0.34, 0.02);
+    bookBag.rotation.z = 0.08;
+    group.add(bookBag);
+
+    const bagFlap = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.35, 0.22, 0.58)), leatherMat);
+    bagFlap.position.set(-1.09, -0.18, 0.02);
+    group.add(bagFlap);
+
+    const bagBuckle = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.06, 0.09, 0.1)), brassMat);
+    bagBuckle.position.set(-1.26, -0.26, 0.02);
+    group.add(bagBuckle);
   }
 
   return {
@@ -3696,6 +4332,110 @@ export function buildAuraEffect(style: Exclude<AuraStyle, 'none'>): AnimatedAcce
       },
       dispose() {
         group.remove(phantomRimLight);
+        geos.forEach((g) => g.dispose());
+        mats.forEach((m) => m.dispose());
+      },
+    };
+  }
+
+  if (style === 'crimsonSoulWisps') {
+    // Crimson Arcane Overlord: 8 Orbiting Glowing Crimson Soul Wisps (dark spirit core + glowing red eyes + flame tail) + 6 Floating Obsidian Crimson Shards!
+    const orbCoreMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x09070c, roughness: 0.25, metalness: 0.4 }));
+    const eyeGlowMat = trackMat(new THREE.MeshBasicMaterial({ color: 0xff3b4d }));
+    const haloFlameMat = trackMat(
+      new THREE.MeshBasicMaterial({
+        color: 0xef4444,
+        transparent: true,
+        opacity: 0.42,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      }),
+    );
+    const shardMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0x160a0d,
+        emissive: 0xdc2626,
+        emissiveIntensity: 1.15,
+        roughness: 0.22,
+        metalness: 0.65,
+      }),
+    );
+
+    const coreGeo = trackGeo(new THREE.SphereGeometry(0.11, 12, 10));
+    const eyeGeo = trackGeo(new THREE.SphereGeometry(0.024, 6, 6));
+    const haloGeo = trackGeo(new THREE.SphereGeometry(0.18, 12, 10));
+    const tailGeo = trackGeo(new THREE.ConeGeometry(0.11, 0.34, 8));
+    const shardGeo = trackGeo(new THREE.OctahedronGeometry(0.13, 0));
+
+    const wisps: Array<{ root: THREE.Group; radius: number; phase: number; speed: number; baseY: number }> = [];
+    for (let i = 0; i < 8; i++) {
+      const wRoot = new THREE.Group();
+      const core = new THREE.Mesh(coreGeo, orbCoreMat);
+      wRoot.add(core);
+      for (const s of [-1, 1]) {
+        const eye = new THREE.Mesh(eyeGeo, eyeGlowMat);
+        eye.position.set(s * 0.042, 0.015, 0.095);
+        wRoot.add(eye);
+      }
+      const halo = new THREE.Mesh(haloGeo, haloFlameMat);
+      wRoot.add(halo);
+      const tail = new THREE.Mesh(tailGeo, haloFlameMat);
+      tail.position.y = 0.2;
+      wRoot.add(tail);
+
+      group.add(wRoot);
+      wisps.push({
+        root: wRoot,
+        radius: 1.48 + (i % 3) * 0.28,
+        phase: (i / 8) * Math.PI * 2,
+        speed: 0.62 + (i % 3) * 0.14,
+        baseY: -0.1 + (i % 4) * 0.56,
+      });
+    }
+
+    const shards: Array<{ mesh: THREE.Mesh; radius: number; phase: number; baseY: number }> = [];
+    for (let i = 0; i < 6; i++) {
+      const sh = new THREE.Mesh(shardGeo, shardMat);
+      sh.scale.set(0.65, 1.8, 0.65);
+      group.add(sh);
+      shards.push({
+        mesh: sh,
+        radius: 1.24 + (i % 2) * 0.35,
+        phase: (i / 6) * Math.PI * 2,
+        baseY: -0.95 + (i % 3) * 0.38,
+      });
+    }
+
+    const crimsonLight = new THREE.PointLight(0xef4444, 2.2, 6.5);
+    crimsonLight.position.set(0, 0.9, 0.4);
+    group.add(crimsonLight);
+
+    return {
+      group,
+      style,
+      update(t, isFlying) {
+        group.position.y = 0.72;
+        const mult = isFlying ? 1.55 : 1.0;
+        crimsonLight.intensity = 2.0 + Math.sin(t * 4.2) * 0.55;
+        for (const w of wisps) {
+          const a = t * w.speed * mult + w.phase;
+          const x = Math.cos(a) * w.radius;
+          const z = Math.sin(a) * w.radius;
+          const y = w.baseY + Math.sin(t * 2.6 + w.phase * 2) * 0.28;
+          w.root.position.set(x, y, z);
+          w.root.rotation.y = Math.atan2(x, z);
+          const sc = 0.9 + Math.sin(t * 5.2 + w.phase) * 0.12;
+          w.root.scale.setScalar(sc);
+        }
+        for (const s of shards) {
+          const a = -t * 0.55 * mult + s.phase;
+          s.mesh.position.set(Math.cos(a) * s.radius, s.baseY + Math.sin(t * 2.1 + s.phase) * 0.18, Math.sin(a) * s.radius);
+          s.mesh.rotation.y = t * 1.4 + s.phase;
+          s.mesh.rotation.z = Math.sin(t * 1.8 + s.phase) * 0.25;
+        }
+      },
+      dispose() {
+        group.remove(crimsonLight);
         geos.forEach((g) => g.dispose());
         mats.forEach((m) => m.dispose());
       },
@@ -4536,5 +5276,177 @@ export function buildGiantSyringeBack(): ExtraWingRigHandle {
     texs,
   };
 }
+
+// ============================================================================
+// 8. CRIMSON ARCANE GREATSWORD (Massive Molten-Cracked Obsidian Greatsword)
+// ============================================================================
+
+function createCrimsonSwordTexture(): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 512;
+  const ctx = c.getContext('2d')!;
+
+  ctx.fillStyle = '#09070c';
+  ctx.fillRect(0, 0, 256, 512);
+
+  // Dark brushed iron beveled edges
+  const leftEdge = ctx.createLinearGradient(0, 0, 44, 0);
+  leftEdge.addColorStop(0, '#52525b');
+  leftEdge.addColorStop(1, '#09070c');
+  ctx.fillStyle = leftEdge;
+  ctx.fillRect(0, 0, 44, 512);
+
+  const rightEdge = ctx.createLinearGradient(212, 0, 256, 0);
+  rightEdge.addColorStop(0, '#09070c');
+  rightEdge.addColorStop(1, '#52525b');
+  ctx.fillStyle = rightEdge;
+  ctx.fillRect(212, 0, 44, 512);
+
+  // Glowing molten crimson arcane fissures running down the obsidian blade!
+  const drawCrack = (pts: Array<[number, number]>, w = 5) => {
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.strokeStyle = 'rgba(220, 38, 38, 0.55)';
+    ctx.lineWidth = w * 2.8;
+    ctx.beginPath();
+    pts.forEach(([x, y], i) => (i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y)));
+    ctx.stroke();
+    ctx.strokeStyle = '#ff2a3c';
+    ctx.lineWidth = w;
+    ctx.stroke();
+    ctx.strokeStyle = '#ffe4e6';
+    ctx.lineWidth = w * 0.4;
+    ctx.stroke();
+    ctx.restore();
+  };
+
+  drawCrack([[128, 18], [116, 110], [142, 200], [120, 310], [136, 420], [128, 496]], 6);
+  drawCrack([[116, 110], [56, 148], [26, 134]], 3.2);
+  drawCrack([[142, 200], [198, 236], [232, 224]], 3.2);
+  drawCrack([[120, 310], [52, 356], [24, 348]], 3.2);
+  drawCrack([[136, 420], [206, 446]], 3.0);
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+export function buildCrimsonArcaneSword(): ExtraWingRigHandle {
+  const group = new THREE.Group();
+  group.name = 'Accessory_Back_CrimsonArcaneSword';
+
+  const geos: THREE.BufferGeometry[] = [];
+  const mats: THREE.Material[] = [];
+  const texs: THREE.Texture[] = [];
+  const trackGeo = <T extends THREE.BufferGeometry>(g: T): T => {
+    geos.push(g);
+    return g;
+  };
+  const trackMat = <T extends THREE.Material>(m: T): T => {
+    mats.push(m);
+    return m;
+  };
+
+  const bladeTex = createCrimsonSwordTexture();
+  texs.push(bladeTex);
+
+  const bladeMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      map: bladeTex,
+      emissiveMap: bladeTex,
+      emissive: 0xff2a3c,
+      emissiveIntensity: 0.9,
+      metalness: 0.78,
+      roughness: 0.28,
+    }),
+  );
+  const darkIronMat = trackMat(
+    new THREE.MeshStandardMaterial({ color: 0x16131a, metalness: 0.88, roughness: 0.28 }),
+  );
+  const crimsonGemMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xff2a3c,
+      emissive: 0xdc2626,
+      emissiveIntensity: 1.9,
+      roughness: 0.14,
+      metalness: 0.2,
+    }),
+  );
+
+  const leftPivot = new THREE.Group();
+  leftPivot.position.set(0.08, 0.16, -0.18);
+  leftPivot.rotation.z = -0.6;
+  group.add(leftPivot);
+
+  const rightPivot = new THREE.Group();
+  group.add(rightPivot);
+
+  // Broad gothic jagged greatsword blade extending diagonally down back
+  const bladeBody = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.46, 3.1, 0.085)), bladeMat);
+  bladeBody.position.y = -0.68;
+  leftPivot.add(bladeBody);
+
+  // Glowing molten crimson razor outer edges along blade
+  for (const s of [-1, 1]) {
+    const edgeStrip = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.036, 3.05, 0.04)), crimsonGemMat);
+    edgeStrip.position.set(s * 0.23, -0.68, 0);
+    leftPivot.add(edgeStrip);
+  }
+
+  // Tapered diamond blade tip
+  const tipGeo = trackGeo(new THREE.ConeGeometry(0.28, 0.86, 4));
+  tipGeo.rotateY(Math.PI / 4);
+  tipGeo.rotateZ(Math.PI);
+  const bladeTip = new THREE.Mesh(tipGeo, bladeMat);
+  bladeTip.position.y = -2.62;
+  bladeTip.scale.set(1.1, 1, 0.25);
+  leftPivot.add(bladeTip);
+
+  // Horned Demon Crossguard w/ glowing central crimson diamond gem
+  const guardCore = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.18, 0.22, 0.22)), darkIronMat);
+  guardCore.position.y = 0.88;
+  leftPivot.add(guardCore);
+
+  for (const s of [-1, 1]) {
+    const horn = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(0.11, 0.42, 5)), darkIronMat);
+    horn.position.set(s * 0.66, 0.96, 0);
+    horn.rotation.z = -s * 1.1;
+    leftPivot.add(horn);
+  }
+
+  const centerGem = new THREE.Mesh(trackGeo(new THREE.OctahedronGeometry(0.16, 0)), crimsonGemMat);
+  centerGem.position.set(0, 0.88, 0.08);
+  centerGem.scale.set(0.85, 1.35, 0.7);
+  leftPivot.add(centerGem);
+
+  // Wrapped hilt grip + crimson diamond pommel visible above shoulder!
+  const grip = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.085, 0.095, 0.88, 12)), darkIronMat);
+  grip.position.y = 1.4;
+  leftPivot.add(grip);
+
+  const pommel = new THREE.Mesh(trackGeo(new THREE.OctahedronGeometry(0.18, 0)), crimsonGemMat);
+  pommel.position.y = 1.94;
+  pommel.scale.set(0.9, 1.35, 0.9);
+  leftPivot.add(pommel);
+
+  const spinGroup = new THREE.Group();
+  spinGroup.position.set(0, 0.88, 0);
+  leftPivot.add(spinGroup);
+
+  return {
+    group,
+    leftPivot,
+    rightPivot,
+    spinGroup,
+    style: 'crimsonArcaneSword',
+    geos,
+    mats,
+    texs,
+  };
+}
+
 
 

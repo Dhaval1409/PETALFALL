@@ -7,6 +7,134 @@ export const USER_PANTS_TEMPLATE_URL = '/assets/aistudio/Template-Pants-R15_c572
 
 export const DEFAULT_OUTFITS: OutfitRecord[] = [
   {
+    id: 'crimson-arcane-overlord',
+    name: 'Crimson Arcane Overlord',
+    category: 'Built-in',
+    gender: 'unisex',
+    shirtSrc: 'builtin:crimson-arcane-shirt',
+    pantsSrc: 'builtin:crimson-arcane-pants',
+    swatchPrimary: '#0c0a0d',
+    swatchSecondary: '#ef4444',
+    presetLook: {
+      skinColor: '#09090d',
+      hairStyle: 'messyAnime',
+      hairColor: '#1a0a0d',
+      faceExpression: 'crimsonArcane',
+      headphones: false,
+      accessories: {
+        headpieceStyle: 'crimsonArcaneCrown',
+        wingStyle: 'crimsonArcaneSword',
+        shoulderStyle: 'crimsonArcanePauldrons',
+        auraStyle: 'crimsonSoulWisps',
+        capeStyle: 'shadow',
+        capeColor: '#140608',
+        headphoneStyle: 'none',
+      },
+    },
+  },
+  {
+    id: 'money-heist-robber',
+    name: 'Money Heist Robber',
+    category: 'Built-in',
+    gender: 'unisex',
+    shirtSrc: 'builtin:money-heist-shirt',
+    pantsSrc: 'builtin:money-heist-pants',
+    swatchPrimary: '#dc2626',
+    swatchSecondary: '#18181b',
+    presetLook: {
+      skinColor: '#f5decb',
+      hairStyle: 'none',
+      hairColor: '#18181b',
+      faceExpression: 'cool',
+      headphones: false,
+      accessories: {
+        headpieceStyle: 'daliMaskHood',
+        wingStyle: 'none',
+        shoulderStyle: 'none',
+        auraStyle: 'none',
+        capeStyle: 'none',
+        headphoneStyle: 'none',
+      },
+    },
+  },
+  {
+    id: 'akatsuki-rogue',
+    name: 'Akatsuki Rogue Cloak',
+    category: 'Built-in',
+    gender: 'unisex',
+    shirtSrc: 'builtin:akatsuki-shirt',
+    pantsSrc: 'builtin:akatsuki-pants',
+    swatchPrimary: '#0d0d12',
+    swatchSecondary: '#dc2626',
+    presetLook: {
+      skinColor: '#f5decb',
+      hairStyle: 'spiky',
+      hairColor: '#111218',
+      faceExpression: 'crimsonFierce',
+      headphones: false,
+      accessories: {
+        headpieceStyle: 'akatsukiStrawHat',
+        wingStyle: 'none',
+        shoulderStyle: 'akatsukiCollar',
+        auraStyle: 'none',
+        capeStyle: 'shadow',
+        capeColor: '#0e0e13',
+        headphoneStyle: 'none',
+      },
+    },
+  },
+  {
+    id: 'hogwarts-wizard',
+    name: 'Hogwarts Gryffindor',
+    category: 'Built-in',
+    gender: 'unisex',
+    shirtSrc: 'builtin:hogwarts-shirt',
+    pantsSrc: 'builtin:hogwarts-pants',
+    swatchPrimary: '#14151a',
+    swatchSecondary: '#991b1b',
+    presetLook: {
+      skinColor: '#f5decb',
+      hairStyle: 'messyAnime',
+      hairColor: '#1c1512',
+      faceExpression: 'determined',
+      headphones: false,
+      accessories: {
+        headpieceStyle: 'wizardGlasses',
+        wingStyle: 'none',
+        shoulderStyle: 'gryffindorScarf',
+        auraStyle: 'none',
+        capeStyle: 'shadow',
+        capeColor: '#121318',
+        headphoneStyle: 'none',
+      },
+    },
+  },
+  {
+    id: 'squid-game-pink-guard',
+    name: 'Squid Game Pink Guard',
+    category: 'Built-in',
+    gender: 'unisex',
+    shirtSrc: 'builtin:squid-pink-guard-shirt',
+    pantsSrc: 'builtin:squid-pink-guard-pants',
+    swatchPrimary: '#e11d74',
+    swatchSecondary: '#111216',
+    presetLook: {
+      skinColor: '#111216',
+      hairStyle: 'none',
+      hairColor: '#111216',
+      faceExpression: 'cool',
+      headphones: false,
+      accessories: {
+        headpieceStyle: 'squidGuardSquare',
+        wingStyle: 'none',
+        shoulderStyle: 'none',
+        auraStyle: 'none',
+        capeStyle: 'none',
+        headphoneStyle: 'none',
+      },
+    },
+  },
+  {
     id: 'squid-game-green',
     name: 'Player 456 Tracksuit',
     category: 'Built-in',
@@ -2855,6 +2983,672 @@ function generateBuiltInTemplate(key: string): HTMLCanvasElement {
     ctx.fillRect(308, 485, 64, 64);
     drawNoiseOverlay(ctx, 19, 355, 262, 104, 0.025);
     drawNoiseOverlay(ctx, 308, 355, 262, 104, 0.025);
+  } else if (key === 'builtin:crimson-arcane-shirt') {
+    // Crimson Arcane Overlord: Pitch-Black Tattered Hooded Trench Coat + Glowing Molten Crimson Cracks + Iron Chains + Cracked Wrist Cuffs
+    const coatBlack = '#0c0b10';
+    const coatChar = '#16141d';
+    const drawMoltenVein = (pts: Array<[number, number]>, width = 2.6) => {
+      ctx.save();
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.strokeStyle = 'rgba(220, 38, 38, 0.55)';
+      ctx.lineWidth = width * 2.4;
+      ctx.beginPath();
+      pts.forEach(([x, y], i) => (i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y)));
+      ctx.stroke();
+      ctx.strokeStyle = '#ff3b3b';
+      ctx.lineWidth = width;
+      ctx.stroke();
+      ctx.strokeStyle = '#fecaca';
+      ctx.lineWidth = width * 0.4;
+      ctx.stroke();
+      ctx.restore();
+    };
+
+    fillTorsoBoxes(ctx, coatBlack);
+    // Textured coat panels front & back
+    ctx.fillStyle = coatChar;
+    ctx.fillRect(237, 78, 48, 120);
+    ctx.fillRect(305, 78, 48, 120);
+    ctx.fillRect(435, 78, 112, 120);
+
+    // Center dark open coat trench & inner crimson-veined tunic
+    ctx.fillStyle = '#070609';
+    ctx.fillRect(284, 74, 22, 128);
+    // Glowing molten magma veins across chest & lapels
+    drawMoltenVein([[244, 92], [262, 114], [252, 146], [274, 178]], 2.2);
+    drawMoltenVein([[344, 88], [326, 118], [336, 150], [316, 182]], 2.2);
+    drawMoltenVein([[286, 102], [298, 128], [288, 162], [302, 192]], 2.4);
+    // Back molten arcane fissure sigil
+    drawMoltenVein([[491, 84], [476, 112], [504, 138], [482, 168], [496, 192]], 2.6);
+    drawMoltenVein([[454, 102], [476, 112], [526, 100]], 1.8);
+    drawMoltenVein([[452, 164], [482, 168], [532, 158]], 1.8);
+
+    // Diagonal tactical leather strap + dark metallic chest chains
+    ctx.strokeStyle = '#1f1c24';
+    ctx.lineWidth = 10;
+    ctx.beginPath();
+    ctx.moveTo(234, 84);
+    ctx.lineTo(356, 188);
+    ctx.stroke();
+    ctx.strokeStyle = '#94a3b8';
+    ctx.lineWidth = 2.5;
+    for (let cx = 256; cx <= 332; cx += 9) {
+      const sag = Math.sin(((cx - 256) / 76) * Math.PI) * 18;
+      ctx.strokeRect(cx - 3, 96 + sag, 6, 4);
+      ctx.strokeRect(cx - 3, 114 + sag * 1.15, 6, 4);
+    }
+
+    // Sleeves with fiery molten crimson cracks + obsidian cracked iron wrist cuffs!
+    fillLimbBoxes(ctx, coatBlack, 128);
+    for (const x of [19, 85, 151, 217, 308, 374, 440, 506]) {
+      // Glowing molten cracks along sleeves
+      drawMoltenVein([[x + 14, 366], [x + 34, 392], [x + 22, 418], [x + 48, 438]], 1.9);
+      drawMoltenVein([[x + 48, 372], [x + 34, 392], [x + 52, 410]], 1.4);
+      // Heavy cracked obsidian wrist cuffs (y=446..468)
+      ctx.fillStyle = '#09090d';
+      ctx.fillRect(x, 446, 64, 24);
+      ctx.strokeStyle = '#3f3f46';
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(x + 1, 447, 62, 22);
+      drawMoltenVein([[x + 6, 456], [x + 24, 452], [x + 40, 464], [x + 58, 455]], 1.6);
+      // Black gloved hands (y=470..483)
+      ctx.fillStyle = '#07070a';
+      ctx.fillRect(x, 470, 64, 14);
+    }
+    drawNoiseOverlay(ctx, 165, 74, 390, 128, 0.03);
+  } else if (key === 'builtin:crimson-arcane-pants') {
+    // Crimson Arcane Overlord: Utility Belt + Silver Hip Chains + Tattered Molten-Veined Coat Tails + Heavy Laced Combat Boots
+    const darkPant = '#0b0a0f';
+    ctx.fillStyle = darkPant;
+    ctx.fillRect(165, 166, 390, 36);
+    // Heavy black tactical belt with metallic silver buckle
+    ctx.fillStyle = '#18181f';
+    ctx.fillRect(165, 166, 390, 14);
+    ctx.strokeStyle = '#d4d4d8';
+    ctx.lineWidth = 2.5;
+    ctx.strokeRect(284, 167, 22, 12);
+    // Silver hanging hip chain links across waistband
+    ctx.strokeStyle = '#cbd5e1';
+    ctx.lineWidth = 2;
+    for (let cx = 236; cx <= 354; cx += 9) {
+      const sag = Math.sin(((cx - 236) / 118) * Math.PI) * 12;
+      ctx.strokeRect(cx - 3, 180 + sag, 6, 4);
+    }
+
+    for (const x of [19, 85, 151, 217, 308, 374, 440, 506]) {
+      ctx.fillStyle = darkPant;
+      ctx.fillRect(x, 355, 64, 128);
+      // Tattered crimson-lit coat tail edges & thigh straps
+      ctx.fillStyle = '#1a151c';
+      ctx.fillRect(x + 4, 356, 56, 44);
+      ctx.strokeStyle = '#ef4444';
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.moveTo(x + 4, 398);
+      ctx.lineTo(x + 18, 412);
+      ctx.lineTo(x + 32, 394);
+      ctx.lineTo(x + 48, 414);
+      ctx.lineTo(x + 60, 396);
+      ctx.stroke();
+
+      // Tactical leg strap with silver buckle
+      ctx.fillStyle = '#18181b';
+      ctx.fillRect(x, 418, 64, 9);
+      ctx.fillStyle = '#94a3b8';
+      ctx.fillRect(x + 26, 419, 12, 7);
+
+      // Heavy black laced combat boots with crimson molten sole cracks (y=444..483)
+      ctx.fillStyle = '#09090d';
+      ctx.fillRect(x, 444, 64, 39);
+      ctx.strokeStyle = '#52525b';
+      ctx.lineWidth = 2;
+      for (let ly = 450; ly <= 468; ly += 6) {
+        ctx.beginPath();
+        ctx.moveTo(x + 20, ly);
+        ctx.lineTo(x + 44, ly);
+        ctx.stroke();
+      }
+      // Molten crimson boot trim & glowing sole fissure
+      ctx.fillStyle = '#dc2626';
+      ctx.fillRect(x, 476, 64, 3);
+      ctx.fillStyle = '#18181b';
+      ctx.fillRect(x, 479, 64, 4);
+    }
+    ctx.fillStyle = darkPant;
+    ctx.fillRect(217, 289, 64, 64);
+    ctx.fillRect(308, 289, 64, 64);
+    ctx.fillStyle = '#18181b';
+    ctx.fillRect(217, 485, 64, 64);
+    ctx.fillRect(308, 485, 64, 64);
+  } else if (key === 'builtin:money-heist-shirt') {
+    // Money Heist — Full-body Bright Crimson-Red Zip-Up Jumpsuit + Silver Front Zipper + Black Shoulder Straps + Black Tactical Gloves
+    const heistRed = '#dc2626';
+    const heistShade = '#b91c1c';
+    const heistStitch = '#991b1b';
+
+    fillTorsoBoxes(ctx, heistRed);
+    // Subtle front/back panel shading & stitching
+    ctx.strokeStyle = heistStitch;
+    ctx.lineWidth = 1.6;
+    ctx.strokeRect(236, 78, 56, 120);
+    ctx.strokeRect(298, 78, 56, 120);
+    ctx.strokeRect(434, 78, 114, 120);
+
+    // Metallic silver full-length zipper down front center
+    ctx.fillStyle = '#18181b';
+    ctx.fillRect(292, 74, 6, 128);
+    ctx.fillStyle = '#e2e8f0';
+    for (let zy = 76; zy < 200; zy += 5) {
+      ctx.fillRect(293, zy, 4, 2.6);
+    }
+    // Silver zipper pull-tab near collar
+    ctx.fillStyle = '#f8fafc';
+    ctx.fillRect(291, 86, 8, 12);
+    ctx.fillStyle = '#475569';
+    ctx.fillRect(293, 89, 4, 6);
+
+    // Dual chest zippered utility pockets
+    for (const px of [244, 310]) {
+      ctx.fillStyle = heistShade;
+      ctx.fillRect(px, 108, 36, 30);
+      ctx.strokeStyle = '#7f1d1d';
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(px, 108, 36, 30);
+      ctx.fillStyle = '#cbd5e1';
+      ctx.fillRect(px + 2, 112, 32, 3);
+    }
+
+    // Black tactical shoulder straps over front & back shoulders
+    ctx.fillStyle = '#141418';
+    ctx.fillRect(250, 74, 12, 128);
+    ctx.fillRect(328, 74, 12, 128);
+    ctx.fillRect(448, 74, 12, 128);
+    ctx.fillRect(522, 74, 12, 128);
+    // Matte silver harness clips on shoulder straps
+    ctx.fillStyle = '#64748b';
+    ctx.fillRect(249, 132, 14, 8);
+    ctx.fillRect(327, 132, 14, 8);
+
+    // Consistent crimson-red long sleeves + matte black tactical gloves (y=454..483)
+    fillLimbBoxes(ctx, heistRed, 128);
+    for (const x of [19, 85, 151, 217, 308, 374, 440, 506]) {
+      // Sleeve seam stitch
+      ctx.strokeStyle = heistStitch;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(x + 32, 355);
+      ctx.lineTo(x + 32, 452);
+      ctx.stroke();
+      // Cuffed elastic wrist seam
+      ctx.fillStyle = heistShade;
+      ctx.fillRect(x, 446, 64, 8);
+      // Black tactical gloves covering hands
+      ctx.fillStyle = '#111116';
+      ctx.fillRect(x, 454, 64, 30);
+      ctx.fillStyle = '#27272a';
+      ctx.fillRect(x + 12, 462, 40, 8); // knuckle reinforcement guard
+    }
+    drawNoiseOverlay(ctx, 165, 74, 390, 128, 0.025);
+    drawNoiseOverlay(ctx, 19, 355, 262, 98, 0.022);
+    drawNoiseOverlay(ctx, 308, 355, 262, 98, 0.022);
+  } else if (key === 'builtin:money-heist-pants') {
+    // Money Heist — Matching Bright Crimson-Red Jumpsuit Legs + Black Utility Belt w/ Small Radio + Black Combat Boots
+    const heistRed = '#dc2626';
+    const heistShade = '#b91c1c';
+
+    ctx.fillStyle = heistRed;
+    ctx.fillRect(165, 166, 390, 36);
+    // Heavy black utility belt + silver buckle + small black walkie-talkie radio on hip
+    ctx.fillStyle = '#111116';
+    ctx.fillRect(165, 166, 390, 15);
+    ctx.fillStyle = '#cbd5e1';
+    ctx.fillRect(285, 167, 20, 13);
+    ctx.fillStyle = '#18181b';
+    ctx.fillRect(289, 170, 12, 7);
+    // Small black radio box + antenna clipped to right hip belt
+    ctx.fillStyle = '#18181f';
+    ctx.fillRect(342, 166, 16, 26);
+    ctx.fillStyle = '#3f3f46';
+    ctx.fillRect(345, 172, 10, 8);
+    ctx.fillStyle = '#111116';
+    ctx.fillRect(354, 152, 3, 18); // radio antenna
+    ctx.fillStyle = '#22c55e';
+    ctx.fillRect(346, 169, 3, 2); // tiny LED
+
+    for (const x of [19, 85, 151, 217, 308, 374, 440, 506]) {
+      ctx.fillStyle = heistRed;
+      ctx.fillRect(x, 355, 64, 95);
+      // Stitched cargo pocket on outer thighs
+      ctx.fillStyle = heistShade;
+      ctx.fillRect(x + 12, 384, 40, 28);
+      ctx.strokeStyle = '#991b1b';
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(x + 12, 384, 40, 28);
+      ctx.fillStyle = '#7f1d1d';
+      ctx.fillRect(x + 12, 384, 40, 6);
+      // Black laced combat boots (y=448..483)
+      ctx.fillStyle = '#111116';
+      ctx.fillRect(x, 448, 64, 36);
+      ctx.strokeStyle = '#3f3f46';
+      ctx.lineWidth = 2;
+      for (let ly = 454; ly <= 470; ly += 6) {
+        ctx.beginPath();
+        ctx.moveTo(x + 18, ly);
+        ctx.lineTo(x + 46, ly);
+        ctx.stroke();
+      }
+      ctx.fillStyle = '#09090b';
+      ctx.fillRect(x, 476, 64, 8);
+    }
+    ctx.fillStyle = heistRed;
+    ctx.fillRect(217, 289, 64, 64);
+    ctx.fillRect(308, 289, 64, 64);
+    ctx.fillStyle = '#111116';
+    ctx.fillRect(217, 485, 64, 64);
+    ctx.fillRect(308, 485, 64, 64);
+    drawNoiseOverlay(ctx, 19, 355, 262, 92, 0.022);
+    drawNoiseOverlay(ctx, 308, 355, 262, 92, 0.022);
+  } else if (key === 'builtin:akatsuki-shirt') {
+    // Akatsuki — Long Pitch-Black Cloak + Vivid Red Clouds Outlined in White + Dark Red Inner Lining + Wide Sleeves + Akatsuki Ring
+    const cloakBlack = '#0e0e14';
+    const drawAkatsukiCloud = (cx: number, cy: number, sc: number, flip = 1) => {
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.scale(sc * flip, sc);
+      ctx.beginPath();
+      ctx.moveTo(-22, 10);
+      ctx.bezierCurveTo(-32, 10, -34, -6, -20, -8);
+      ctx.bezierCurveTo(-22, -22, -2, -26, 6, -14);
+      ctx.bezierCurveTo(18, -22, 34, -10, 26, 4);
+      ctx.bezierCurveTo(32, 14, 18, 18, 8, 12);
+      ctx.bezierCurveTo(0, 18, -12, 16, -22, 10);
+      ctx.closePath();
+      ctx.fillStyle = '#dc2626';
+      ctx.fill();
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 2.6;
+      ctx.stroke();
+      // Inner Akatsuki cloud curl
+      ctx.beginPath();
+      ctx.arc(-8, -2, 5, 0.3, Math.PI * 1.45);
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.restore();
+    };
+
+    fillTorsoBoxes(ctx, cloakBlack);
+    // Dark crimson inner collar V-lining & subtle center placket
+    ctx.fillStyle = '#7f1d1d';
+    ctx.beginPath();
+    ctx.moveTo(278, 74);
+    ctx.lineTo(312, 74);
+    ctx.lineTo(295, 96);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = '#181820';
+    ctx.fillRect(292, 92, 6, 110);
+
+    // Iconic red clouds on chest & large emblem cloud on back
+    drawAkatsukiCloud(260, 126, 0.72, 1);
+    drawAkatsukiCloud(330, 164, 0.68, -1);
+    drawAkatsukiCloud(490, 128, 1.15, 1);
+    drawAkatsukiCloud(456, 178, 0.58, -1);
+
+    // Wide black sleeves with crimson inner cuffs & red clouds + signature Akatsuki ring on right hand!
+    fillLimbBoxes(ctx, cloakBlack, 104);
+    for (const x of [19, 85, 151, 217, 308, 374, 440, 506]) {
+      if (x === 217 || x === 308 || x === 85 || x === 440) {
+        drawAkatsukiCloud(x + 32, 398, 0.52, x < 300 ? 1 : -1);
+      }
+      // Dark red inner lining peek at sleeve cuff edge
+      ctx.fillStyle = '#88131d';
+      ctx.fillRect(x, 452, 64, 7);
+    }
+    // Signature crimson Akatsuki ring band on right-hand fingers (x=217..281, y=468..476)
+    ctx.fillStyle = '#ef4444';
+    ctx.fillRect(236, 469, 10, 6);
+    ctx.strokeStyle = '#fef08a';
+    ctx.lineWidth = 1.2;
+    ctx.strokeRect(236, 469, 10, 6);
+    drawNoiseOverlay(ctx, 165, 74, 390, 128, 0.02);
+  } else if (key === 'builtin:akatsuki-pants') {
+    // Akatsuki — Lower Long Black Cloak Skirt w/ Red Clouds & Crimson Lining + Black Ninja Pants + Traditional Ninja Sandals
+    const cloakBlack = '#0e0e14';
+    const drawMiniCloud = (cx: number, cy: number, sc: number) => {
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.scale(sc, sc);
+      ctx.beginPath();
+      ctx.moveTo(-20, 9);
+      ctx.bezierCurveTo(-30, 9, -30, -6, -18, -8);
+      ctx.bezierCurveTo(-18, -20, -2, -22, 6, -12);
+      ctx.bezierCurveTo(18, -18, 30, -8, 24, 4);
+      ctx.bezierCurveTo(28, 12, 16, 16, 6, 11);
+      ctx.closePath();
+      ctx.fillStyle = '#dc2626';
+      ctx.fill();
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 2.6;
+      ctx.stroke();
+      ctx.restore();
+    };
+
+    ctx.fillStyle = cloakBlack;
+    ctx.fillRect(165, 166, 390, 36);
+    for (const x of [19, 85, 151, 217, 308, 374, 440, 506]) {
+      // Flowing cloak skirt reaching past knees (y=355..432)
+      ctx.fillStyle = cloakBlack;
+      ctx.fillRect(x, 355, 64, 76);
+      // Dark red inner lining visible along hem
+      ctx.fillStyle = '#88131d';
+      ctx.fillRect(x, 427, 64, 5);
+      // Vivid red clouds on lower cloak skirt
+      if (x === 217 || x === 308 || x === 85 || x === 440) {
+        drawMiniCloud(x + 32, 394, 0.56);
+      }
+      // Black shinobi trousers + white bandage ankle wrap (y=432..460)
+      ctx.fillStyle = '#14161e';
+      ctx.fillRect(x, 432, 64, 18);
+      ctx.fillStyle = '#e2e8f0';
+      ctx.fillRect(x, 448, 64, 12);
+      ctx.strokeStyle = '#94a3b8';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(x, 452);
+      ctx.lineTo(x + 64, 456);
+      ctx.moveTo(x, 457);
+      ctx.lineTo(x + 64, 453);
+      ctx.stroke();
+      // Traditional dark navy-black open-toe ninja sandals (y=460..483)
+      ctx.fillStyle = '#1e293b';
+      ctx.fillRect(x, 460, 64, 18);
+      ctx.fillStyle = '#0f172a';
+      ctx.fillRect(x, 476, 64, 8);
+    }
+    ctx.fillStyle = cloakBlack;
+    ctx.fillRect(217, 289, 64, 64);
+    ctx.fillRect(308, 289, 64, 64);
+    ctx.fillStyle = '#0f172a';
+    ctx.fillRect(217, 485, 64, 64);
+    ctx.fillRect(308, 485, 64, 64);
+  } else if (key === 'builtin:hogwarts-shirt') {
+    // Harry Potter Hogwarts Gryffindor Uniform: Long Black Wizard Robe + White Collared Shirt + Grey V-Neck Sweater + Burgundy/Gold Striped Tie + Gryffindor Emblem
+    const robeBlack = '#121318';
+    const sweaterGrey = '#4b5563';
+    const burgundy = '#881337';
+    const houseGold = '#eab308';
+
+    fillTorsoBoxes(ctx, robeBlack);
+    // Grey V-neck sweater visible in open robe center (front x=264..326)
+    ctx.fillStyle = sweaterGrey;
+    ctx.fillRect(264, 96, 62, 106);
+    // Burgundy & gold Gryffindor hem stripes along sweater waist
+    ctx.fillStyle = burgundy;
+    ctx.fillRect(264, 186, 62, 7);
+    ctx.fillStyle = houseGold;
+    ctx.fillRect(264, 193, 62, 3);
+
+    // Crisp white collared formal shirt inside V-neck
+    ctx.fillStyle = '#f8fafc';
+    ctx.beginPath();
+    ctx.moveTo(270, 74);
+    ctx.lineTo(320, 74);
+    ctx.lineTo(295, 118);
+    ctx.closePath();
+    ctx.fill();
+    // Shirt collar lapels
+    ctx.strokeStyle = '#cbd5e1';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(274, 74);
+    ctx.lineTo(286, 94);
+    ctx.lineTo(295, 86);
+    ctx.lineTo(304, 94);
+    ctx.lineTo(316, 74);
+    ctx.stroke();
+
+    // Burgundy & Gold V-neck border trim
+    ctx.strokeStyle = burgundy;
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.moveTo(268, 76);
+    ctx.lineTo(295, 122);
+    ctx.lineTo(322, 76);
+    ctx.stroke();
+    ctx.strokeStyle = houseGold;
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(271, 76);
+    ctx.lineTo(295, 117);
+    ctx.lineTo(319, 76);
+    ctx.stroke();
+
+    // Burgundy & Gold diagonally striped Gryffindor Tie!
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(289, 84);
+    ctx.lineTo(301, 84);
+    ctx.lineTo(303, 174);
+    ctx.lineTo(295, 184);
+    ctx.lineTo(287, 174);
+    ctx.closePath();
+    ctx.fillStyle = burgundy;
+    ctx.fill();
+    ctx.clip();
+    ctx.strokeStyle = houseGold;
+    ctx.lineWidth = 3.2;
+    for (let ty = 80; ty < 190; ty += 12) {
+      ctx.beginPath();
+      ctx.moveTo(282, ty);
+      ctx.lineTo(308, ty + 10);
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    // Long black wizard robe lapels flanking both sides of chest
+    ctx.fillStyle = robeBlack;
+    ctx.fillRect(231, 74, 36, 128);
+    ctx.fillRect(323, 74, 36, 128);
+    // Subtle burgundy robe inner facing trim
+    ctx.fillStyle = '#6b0f26';
+    ctx.fillRect(265, 74, 4, 128);
+    ctx.fillRect(321, 74, 4, 128);
+
+    // Embroidered Red & Gold Gryffindor House Shield Crest on left chest!
+    ctx.fillStyle = burgundy;
+    ctx.beginPath();
+    ctx.moveTo(331, 108);
+    ctx.lineTo(349, 108);
+    ctx.lineTo(349, 124);
+    ctx.lineTo(340, 132);
+    ctx.lineTo(331, 124);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = houseGold;
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    // Stylized golden lion silhouette inside crest
+    ctx.fillStyle = houseGold;
+    ctx.fillRect(337, 113, 6, 10);
+    ctx.fillRect(335, 115, 10, 4);
+
+    // Wide black wizard robe sleeves with burgundy inner cuff edge
+    fillLimbBoxes(ctx, robeBlack, 104);
+    for (const x of [19, 85, 151, 217, 308, 374, 440, 506]) {
+      ctx.fillStyle = '#6b0f26';
+      ctx.fillRect(x, 452, 64, 6);
+    }
+    drawNoiseOverlay(ctx, 165, 74, 390, 128, 0.02);
+  } else if (key === 'builtin:hogwarts-pants') {
+    // Harry Potter Hogwarts Uniform: Tailored Black Trousers + Flowing Wizard Robe Sides + Brown Leather Wand Holster + Polished Black School Shoes
+    const trouserDark = '#181a22';
+    const robeBlack = '#101116';
+
+    ctx.fillStyle = trouserDark;
+    ctx.fillRect(165, 166, 390, 36);
+    // Classic black leather school belt with brass buckle
+    ctx.fillStyle = '#09090b';
+    ctx.fillRect(165, 166, 390, 12);
+    ctx.fillStyle = '#d97706';
+    ctx.fillRect(286, 167, 18, 10);
+    ctx.fillStyle = '#181a22';
+    ctx.fillRect(290, 169, 10, 6);
+    // Brown leather wand holster / pouch strap at right hip
+    ctx.fillStyle = '#78350f';
+    ctx.fillRect(340, 168, 16, 24);
+    ctx.fillStyle = '#b45309';
+    ctx.fillRect(343, 172, 10, 12);
+
+    for (const x of [19, 85, 151, 217, 308, 374, 440, 506]) {
+      ctx.fillStyle = trouserDark;
+      ctx.fillRect(x, 355, 64, 106);
+      // Flowing black wizard robe outer panels descending past knees
+      if (x === 85 || x === 151 || x === 440 || x === 506) {
+        ctx.fillStyle = robeBlack;
+        ctx.fillRect(x, 355, 64, 86);
+        ctx.fillStyle = '#6b0f26';
+        ctx.fillRect(x, 437, 64, 4);
+      } else {
+        // Subtle trouser ironed crease on front legs
+        ctx.fillStyle = '#252834';
+        ctx.fillRect(x + 28, 358, 8, 96);
+      }
+      // Polished black leather Hogwarts school shoes (y=460..483)
+      ctx.fillStyle = '#09090d';
+      ctx.fillRect(x, 460, 64, 24);
+      ctx.fillStyle = '#27272f';
+      ctx.fillRect(x + 12, 464, 40, 6); // leather shine highlight
+      ctx.fillStyle = '#1c1917';
+      ctx.fillRect(x, 478, 64, 6); // leather sole
+    }
+    ctx.fillStyle = trouserDark;
+    ctx.fillRect(217, 289, 64, 64);
+    ctx.fillRect(308, 289, 64, 64);
+    ctx.fillStyle = '#09090d';
+    ctx.fillRect(217, 485, 64, 64);
+    ctx.fillRect(308, 485, 64, 64);
+  } else if (key === 'builtin:squid-pink-guard-shirt') {
+    // Squid Game — Full-Body Vibrant Hot-Pink/Magenta Hooded Jumpsuit + Matte Black Zipper + Black Shoulder Straps + Black Tactical Gloves
+    const guardPink = '#e11d74';
+    const guardShade = '#be185d';
+    const guardStitch = '#9d174d';
+
+    fillTorsoBoxes(ctx, guardPink);
+    // Clean symmetrical jumpsuit fabric stitching panels
+    ctx.strokeStyle = guardStitch;
+    ctx.lineWidth = 1.6;
+    ctx.strokeRect(236, 78, 56, 120);
+    ctx.strokeRect(298, 78, 56, 120);
+    ctx.strokeRect(434, 78, 114, 120);
+
+    // Matte-black center zipper running top to bottom
+    ctx.fillStyle = '#111216';
+    ctx.fillRect(292, 74, 6, 128);
+    ctx.fillStyle = '#3f3f46';
+    for (let zy = 76; zy < 200; zy += 5) {
+      ctx.fillRect(293, zy, 4, 2.5);
+    }
+    ctx.fillStyle = '#18181b';
+    ctx.fillRect(290, 86, 10, 12);
+
+    // Dual hot-pink flap chest pockets with matte-black zip trim
+    for (const px of [244, 310]) {
+      ctx.fillStyle = guardShade;
+      ctx.fillRect(px, 108, 36, 30);
+      ctx.strokeStyle = guardStitch;
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(px, 108, 36, 30);
+      ctx.fillStyle = '#18181b';
+      ctx.fillRect(px + 2, 112, 32, 3);
+    }
+
+    // Black tactical shoulder straps over front & back
+    ctx.fillStyle = '#111216';
+    ctx.fillRect(250, 74, 12, 128);
+    ctx.fillRect(328, 74, 12, 128);
+    ctx.fillRect(448, 74, 12, 128);
+    ctx.fillRect(522, 74, 12, 128);
+    // Matte-black shoulder buckle rings
+    ctx.fillStyle = '#3f3f46';
+    ctx.fillRect(249, 130, 14, 7);
+    ctx.fillRect(327, 130, 14, 7);
+
+    // Consistent hot-pink long sleeves + black tactical gloves covering hands (y=454..483)
+    fillLimbBoxes(ctx, guardPink, 128);
+    for (const x of [19, 85, 151, 217, 308, 374, 440, 506]) {
+      ctx.strokeStyle = guardStitch;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(x + 32, 355);
+      ctx.lineTo(x + 32, 450);
+      ctx.stroke();
+      ctx.fillStyle = guardShade;
+      ctx.fillRect(x, 446, 64, 8);
+      // Matte black tactical gloves
+      ctx.fillStyle = '#111216';
+      ctx.fillRect(x, 454, 64, 30);
+      ctx.fillStyle = '#27272f';
+      ctx.fillRect(x + 12, 462, 40, 7);
+    }
+    drawNoiseOverlay(ctx, 165, 74, 390, 128, 0.022);
+    drawNoiseOverlay(ctx, 19, 355, 262, 98, 0.02);
+    drawNoiseOverlay(ctx, 308, 355, 262, 98, 0.02);
+  } else if (key === 'builtin:squid-pink-guard-pants') {
+    // Squid Game — Matching Hot-Pink/Magenta Jumpsuit Legs + Black Waist Belt + Utility Pouches + Black Combat Boots
+    const guardPink = '#e11d74';
+    const guardShade = '#be185d';
+
+    ctx.fillStyle = guardPink;
+    ctx.fillRect(165, 166, 390, 36);
+    // Heavy black waist belt + central quick-release buckle + twin utility pouches + optional radio
+    ctx.fillStyle = '#111216';
+    ctx.fillRect(165, 166, 390, 15);
+    ctx.fillStyle = '#3f3f46';
+    ctx.fillRect(284, 167, 22, 13);
+    ctx.fillStyle = '#111216';
+    ctx.fillRect(288, 170, 14, 7);
+    // Utility pouches on waist belt
+    ctx.fillStyle = '#18181f';
+    ctx.fillRect(242, 167, 22, 22);
+    ctx.fillRect(326, 167, 22, 22);
+    ctx.strokeStyle = '#3f3f46';
+    ctx.lineWidth = 1.4;
+    ctx.strokeRect(242, 167, 22, 22);
+    ctx.strokeRect(326, 167, 22, 22);
+
+    for (const x of [19, 85, 151, 217, 308, 374, 440, 506]) {
+      ctx.fillStyle = guardPink;
+      ctx.fillRect(x, 355, 64, 95);
+      // Stitched knee pad & cargo pocket panels
+      ctx.fillStyle = guardShade;
+      ctx.fillRect(x + 12, 386, 40, 26);
+      ctx.strokeStyle = '#9d174d';
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(x + 12, 386, 40, 26);
+      // Matte black combat boots (y=448..483)
+      ctx.fillStyle = '#111216';
+      ctx.fillRect(x, 448, 64, 36);
+      ctx.strokeStyle = '#3f3f46';
+      ctx.lineWidth = 2;
+      for (let ly = 454; ly <= 470; ly += 6) {
+        ctx.beginPath();
+        ctx.moveTo(x + 18, ly);
+        ctx.lineTo(x + 46, ly);
+        ctx.stroke();
+      }
+      ctx.fillStyle = '#09090b';
+      ctx.fillRect(x, 476, 64, 8);
+    }
+    ctx.fillStyle = guardPink;
+    ctx.fillRect(217, 289, 64, 64);
+    ctx.fillRect(308, 289, 64, 64);
+    ctx.fillStyle = '#111216';
+    ctx.fillRect(217, 485, 64, 64);
+    ctx.fillRect(308, 485, 64, 64);
+    drawNoiseOverlay(ctx, 19, 355, 262, 92, 0.02);
+    drawNoiseOverlay(ctx, 308, 355, 262, 92, 0.02);
   }
 
   return canvas;
@@ -3924,6 +4718,48 @@ export function createRobloxFaceTexture(
     ctx.ellipse(256, 336, 28, 22, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
+  } else if (expression === 'crimsonArcane') {
+    // Crimson Arcane Overlord: Pitch-Black Shadowed Face + Piercing Glowing Molten-Crimson Slanted Eyes!
+    ctx.fillStyle = '#07060a';
+    ctx.fillRect(0, 0, 512, 512);
+
+    const drawArcaneEye = (cx: number, cy: number, side: -1 | 1) => {
+      // Intense crimson bloom halo radiating into shadow
+      const halo = ctx.createRadialGradient(cx, cy, 4, cx, cy, 74);
+      halo.addColorStop(0, 'rgba(255, 36, 56, 0.95)');
+      halo.addColorStop(0.35, 'rgba(220, 38, 38, 0.55)');
+      halo.addColorStop(0.7, 'rgba(153, 27, 27, 0.18)');
+      halo.addColorStop(1, 'rgba(153, 27, 27, 0)');
+      ctx.fillStyle = halo;
+      ctx.beginPath();
+      ctx.arc(cx, cy, 74, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Razor-sharp menacing glowing eye slit
+      ctx.save();
+      ctx.shadowColor = '#ff1e38';
+      ctx.shadowBlur = 22;
+      ctx.fillStyle = '#ff2a3c';
+      ctx.beginPath();
+      ctx.moveTo(cx - side * 52, cy - 18);
+      ctx.quadraticCurveTo(cx + side * 6, cy - 10, cx + side * 44, cy + 12);
+      ctx.quadraticCurveTo(cx - side * 4, cy + 20, cx - side * 52, cy - 18);
+      ctx.closePath();
+      ctx.fill();
+
+      // Blazing white-hot crimson core streak
+      ctx.fillStyle = '#ffe4e6';
+      ctx.beginPath();
+      ctx.moveTo(cx - side * 34, cy - 10);
+      ctx.quadraticCurveTo(cx + side * 4, cy - 4, cx + side * 28, cy + 7);
+      ctx.quadraticCurveTo(cx - side * 2, cy + 10, cx - side * 34, cy - 10);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    };
+
+    drawArcaneEye(180, 240, -1);
+    drawArcaneEye(332, 240, 1);
   }
 
   return finalizeTexture(canvas, maxAnisotropy);

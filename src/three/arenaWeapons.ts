@@ -1876,9 +1876,357 @@ export function createCombatScissorsModel(): ArenaWeaponModelHandle {
   };
 }
 
+/**
+ * VX-9 RAPID SMG — Compact high-RPM tactical submachine gun
+ * Composite 3D assembly: folded stock, matte charcoal receiver, extended curved stick mag,
+ * vertical foregrip, suppressor barrel, micro reflex red-dot optic & amber charge strips.
+ */
+function createSurgeSmgModel(): ArenaWeaponModelHandle {
+  const root = new THREE.Group();
+  root.name = 'VX9_RapidSmg';
+  const body = new THREE.Group();
+  root.add(body);
+
+  const geos: THREE.BufferGeometry[] = [];
+  const mats: THREE.Material[] = [];
+  const geo = <T extends THREE.BufferGeometry>(g: T): T => {
+    geos.push(g);
+    return g;
+  };
+  const mat = <T extends THREE.Material>(m: T): T => {
+    mats.push(m);
+    return m;
+  };
+
+  const polymerMat = mat(new THREE.MeshStandardMaterial({ color: 0x1b2029, roughness: 0.56, metalness: 0.22 }));
+  const gunmetalMat = mat(new THREE.MeshStandardMaterial({ color: 0x2f3744, roughness: 0.34, metalness: 0.72 }));
+  const barrelMat = mat(new THREE.MeshStandardMaterial({ color: 0x13171e, roughness: 0.28, metalness: 0.84 }));
+  const accentMat = mat(new THREE.MeshStandardMaterial({ color: 0xd97706, roughness: 0.35, metalness: 0.45, emissive: 0x78350f, emissiveIntensity: 0.55 }));
+  const opticGlowMat = mat(new THREE.MeshBasicMaterial({ color: 0xfbbf24 }));
+  const flashMat = mat(new THREE.MeshBasicMaterial({ color: 0xfde68a, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending }));
+
+  // Compact receiver
+  const receiver = new THREE.Mesh(geo(new THREE.BoxGeometry(0.21, 0.25, 0.96)), polymerMat);
+  receiver.position.set(0, 0.14, 0.22);
+  body.add(receiver);
+
+  // Upper metal slide / top rail
+  const upper = new THREE.Mesh(geo(new THREE.BoxGeometry(0.19, 0.08, 0.98)), gunmetalMat);
+  upper.position.set(0, 0.29, 0.23);
+  body.add(upper);
+
+  // Side amber tactical stripes
+  const stripeGeo = geo(new THREE.BoxGeometry(0.02, 0.04, 0.58));
+  const stripeL = new THREE.Mesh(stripeGeo, accentMat);
+  stripeL.position.set(-0.106, 0.19, 0.28);
+  const stripeR = new THREE.Mesh(stripeGeo, accentMat);
+  stripeR.position.set(0.106, 0.19, 0.28);
+  body.add(stripeL, stripeR);
+
+  // Compact skeleton stock
+  const stockBar = new THREE.Mesh(geo(new THREE.BoxGeometry(0.08, 0.06, 0.52)), gunmetalMat);
+  stockBar.position.set(0, 0.16, -0.46);
+  const stockPad = new THREE.Mesh(geo(new THREE.BoxGeometry(0.11, 0.26, 0.08)), polymerMat);
+  stockPad.position.set(0, 0.10, -0.72);
+  body.add(stockBar, stockPad);
+
+  // Ergonomic pistol grip
+  const grip = new THREE.Mesh(geo(new THREE.BoxGeometry(0.13, 0.34, 0.17)), polymerMat);
+  grip.position.set(0, -0.07, -0.06);
+  grip.rotation.x = 0.24;
+  body.add(grip);
+
+  // Short vertical foregrip
+  const foregrip = new THREE.Mesh(geo(new THREE.CylinderGeometry(0.045, 0.052, 0.26, 10)), polymerMat);
+  foregrip.position.set(0, -0.05, 0.64);
+  body.add(foregrip);
+
+  // Animated extended stick magazine
+  const magGroup = new THREE.Group();
+  magGroup.position.set(0, -0.14, 0.34);
+  const magMesh = new THREE.Mesh(geo(new THREE.BoxGeometry(0.11, 0.56, 0.15)), gunmetalMat);
+  magMesh.position.set(0, -0.16, 0.02);
+  magMesh.rotation.x = 0.14;
+  const magBase = new THREE.Mesh(geo(new THREE.BoxGeometry(0.13, 0.06, 0.17)), accentMat);
+  magBase.position.set(0, -0.44, 0.06);
+  magGroup.add(magMesh, magBase);
+  body.add(magGroup);
+
+  // Suppressor barrel + shrouded handguard
+  const suppressor = new THREE.Mesh(geo(new THREE.CylinderGeometry(0.068, 0.072, 0.62, 12)), barrelMat);
+  suppressor.rotation.x = Math.PI / 2;
+  suppressor.position.set(0, 0.18, 0.98);
+  body.add(suppressor);
+
+  // Micro reflex red-dot optic
+  const opticHousing = new THREE.Mesh(geo(new THREE.BoxGeometry(0.14, 0.12, 0.22)), gunmetalMat);
+  opticHousing.position.set(0, 0.39, 0.24);
+  const opticDot = new THREE.Mesh(geo(new THREE.BoxGeometry(0.06, 0.05, 0.02)), opticGlowMat);
+  opticDot.position.set(0, 0.39, 0.24);
+  body.add(opticHousing, opticDot);
+
+  // Animated charging bolt
+  const bolt = new THREE.Mesh(geo(new THREE.BoxGeometry(0.07, 0.04, 0.14)), gunmetalMat);
+  bolt.position.set(-0.12, 0.27, 0.42);
+  body.add(bolt);
+
+  // Muzzle anchor & flash
+  const muzzleAnchor = new THREE.Object3D();
+  muzzleAnchor.position.set(0, 0.18, 1.34);
+  body.add(muzzleAnchor);
+
+  const flashGroup = new THREE.Group();
+  flashGroup.position.copy(muzzleAnchor.position);
+  const flashSpike = new THREE.Mesh(geo(new THREE.ConeGeometry(0.16, 0.55, 6)), flashMat);
+  flashSpike.rotation.x = Math.PI / 2;
+  flashSpike.position.z = 0.22;
+  const flashCross = new THREE.Mesh(geo(new THREE.BoxGeometry(0.38, 0.07, 0.07)), flashMat);
+  const flashCrossV = new THREE.Mesh(geo(new THREE.BoxGeometry(0.07, 0.38, 0.07)), flashMat);
+  flashGroup.add(flashSpike, flashCross, flashCrossV);
+  body.add(flashGroup);
+
+  return {
+    id: 'surgeSmg',
+    group: root,
+    muzzleAnchor,
+    updateLive(state: WeaponLiveState) {
+      const k = state.recoil;
+      body.position.set(0, k * 0.03, -k * 0.12);
+      body.rotation.set(-k * 0.11, 0, Math.sin(state.time * 48) * k * 0.025);
+      bolt.position.z = 0.42 - k * 0.16;
+
+      if (state.isReloading) {
+        const p = state.reloadProgress;
+        if (p < 0.45) {
+          const u = p / 0.45;
+          magGroup.position.y = -0.14 - u * u * 0.85;
+        } else if (p < 0.78) {
+          const u = (p - 0.45) / 0.33;
+          magGroup.position.y = -0.99 + u * 0.85;
+        } else {
+          magGroup.position.y = -0.14;
+          const rack = Math.sin(((p - 0.78) / 0.22) * Math.PI);
+          bolt.position.z = 0.42 - rack * 0.24;
+        }
+      } else {
+        magGroup.position.y = -0.14;
+      }
+
+      flashMat.opacity = state.flash > 0.05 ? Math.min(0.95, state.flash) : 0;
+      flashGroup.visible = state.flash > 0.05;
+      flashGroup.rotation.z = state.time * 28;
+    },
+    dispose() {
+      geos.forEach((g) => g.dispose());
+      mats.forEach((m) => m.dispose());
+    },
+  };
+}
+
+/**
+ * M12 TRENCH SHOTGUN — Heavy 12-gauge pump-action close-quarters destroyer
+ * Composite 3D assembly: reinforced buttstock, heavy dark steel receiver with crimson
+ * 4-shell side saddle, twin barrel + under-barrel shell tube, animated reciprocating pump forend.
+ */
+function createSurgeShotgunModel(): ArenaWeaponModelHandle {
+  const root = new THREE.Group();
+  root.name = 'M12_TrenchShotgun';
+  const body = new THREE.Group();
+  root.add(body);
+
+  const geos: THREE.BufferGeometry[] = [];
+  const mats: THREE.Material[] = [];
+  const geo = <T extends THREE.BufferGeometry>(g: T): T => {
+    geos.push(g);
+    return g;
+  };
+  const mat = <T extends THREE.Material>(m: T): T => {
+    mats.push(m);
+    return m;
+  };
+
+  const steelMat = mat(new THREE.MeshStandardMaterial({ color: 0x222730, roughness: 0.34, metalness: 0.78 }));
+  const darkMetalMat = mat(new THREE.MeshStandardMaterial({ color: 0x12151a, roughness: 0.28, metalness: 0.85 }));
+  const stockMat = mat(new THREE.MeshStandardMaterial({ color: 0x2c221d, roughness: 0.72, metalness: 0.08 }));
+  const shellRedMat = mat(new THREE.MeshStandardMaterial({ color: 0xb91c1c, roughness: 0.4, metalness: 0.18 }));
+  const brassMat = mat(new THREE.MeshStandardMaterial({ color: 0xd4a448, roughness: 0.3, metalness: 0.85 }));
+  const flashMat = mat(new THREE.MeshBasicMaterial({ color: 0xff9f43, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending }));
+
+  // Heavy receiver
+  const receiver = new THREE.Mesh(geo(new THREE.BoxGeometry(0.22, 0.26, 0.82)), steelMat);
+  receiver.position.set(0, 0.14, 0.24);
+  body.add(receiver);
+
+  // Side saddle with 4 red 12-gauge shells
+  const shellGeo = geo(new THREE.CylinderGeometry(0.028, 0.028, 0.13, 8));
+  const brassGeo = geo(new THREE.CylinderGeometry(0.03, 0.03, 0.035, 8));
+  for (let i = 0; i < 4; i++) {
+    const sz = 0.05 + i * 0.11;
+    const s = new THREE.Mesh(shellGeo, shellRedMat);
+    s.position.set(-0.125, 0.16, sz);
+    const b = new THREE.Mesh(brassGeo, brassMat);
+    b.position.set(-0.125, 0.23, sz);
+    body.add(s, b);
+  }
+
+  // Tactical stock + angled grip neck
+  const stockNeck = new THREE.Mesh(geo(new THREE.BoxGeometry(0.14, 0.20, 0.32)), stockMat);
+  stockNeck.position.set(0, 0.02, -0.24);
+  stockNeck.rotation.x = 0.26;
+  const buttstock = new THREE.Mesh(geo(new THREE.BoxGeometry(0.16, 0.32, 0.56)), stockMat);
+  buttstock.position.set(0, 0.02, -0.62);
+  const recoilPad = new THREE.Mesh(geo(new THREE.BoxGeometry(0.17, 0.33, 0.06)), darkMetalMat);
+  recoilPad.position.set(0, 0.02, -0.92);
+  body.add(stockNeck, buttstock, recoilPad);
+
+  // Heavy top 12-gauge barrel + perforated heatshield
+  const barrel = new THREE.Mesh(geo(new THREE.CylinderGeometry(0.058, 0.064, 1.38, 12)), darkMetalMat);
+  barrel.rotation.x = Math.PI / 2;
+  barrel.position.set(0, 0.21, 1.28);
+  const heatShield = new THREE.Mesh(geo(new THREE.BoxGeometry(0.15, 0.09, 0.88)), steelMat);
+  heatShield.position.set(0, 0.24, 1.12);
+  body.add(barrel, heatShield);
+
+  // Under-barrel tubular magazine
+  const magTube = new THREE.Mesh(geo(new THREE.CylinderGeometry(0.05, 0.05, 1.22, 10)), steelMat);
+  magTube.rotation.x = Math.PI / 2;
+  magTube.position.set(0, 0.09, 1.20);
+  body.add(magTube);
+
+  // Reciprocating ribbed pump forend (slides back & forth after shot!)
+  const pumpGroup = new THREE.Group();
+  pumpGroup.position.set(0, 0.08, 1.12);
+  const pumpCore = new THREE.Mesh(geo(new THREE.CylinderGeometry(0.088, 0.088, 0.52, 10)), stockMat);
+  pumpCore.rotation.x = Math.PI / 2;
+  pumpGroup.add(pumpCore);
+  body.add(pumpGroup);
+
+  // Ghost-ring rear & front glowing bead sight
+  const frontBead = new THREE.Mesh(geo(new THREE.BoxGeometry(0.04, 0.06, 0.05)), shellRedMat);
+  frontBead.position.set(0, 0.29, 1.92);
+  body.add(frontBead);
+
+  // Muzzle anchor & wide shotgun blast flash
+  const muzzleAnchor = new THREE.Object3D();
+  muzzleAnchor.position.set(0, 0.21, 2.02);
+  body.add(muzzleAnchor);
+
+  const flashGroup = new THREE.Group();
+  flashGroup.position.copy(muzzleAnchor.position);
+  const flashCone = new THREE.Mesh(geo(new THREE.ConeGeometry(0.32, 0.72, 7)), flashMat);
+  flashCone.rotation.x = Math.PI / 2;
+  flashCone.position.z = 0.28;
+  const flashStarH = new THREE.Mesh(geo(new THREE.BoxGeometry(0.68, 0.11, 0.11)), flashMat);
+  const flashStarV = new THREE.Mesh(geo(new THREE.BoxGeometry(0.11, 0.68, 0.11)), flashMat);
+  flashGroup.add(flashCone, flashStarH, flashStarV);
+  body.add(flashGroup);
+
+  return {
+    id: 'surgeShotgun',
+    group: root,
+    muzzleAnchor,
+    updateLive(state: WeaponLiveState) {
+      const k = state.recoil;
+      body.position.set(0, k * 0.06, -k * 0.24);
+      body.rotation.set(-k * 0.22, 0, 0);
+
+      // Pump action cycles crisply as recoil settles or during reload end
+      let pumpBack = 0;
+      if (state.isReloading) {
+        const p = state.reloadProgress;
+        if (p > 0.75) {
+          pumpBack = Math.sin(((p - 0.75) / 0.25) * Math.PI) * 0.26;
+        }
+      } else if (k > 0.06 && k < 0.68) {
+        pumpBack = Math.sin(((k - 0.06) / 0.62) * Math.PI) * 0.24;
+      }
+      pumpGroup.position.z = 1.12 - pumpBack;
+
+      flashMat.opacity = state.flash > 0.05 ? Math.min(0.98, state.flash) : 0;
+      flashGroup.visible = state.flash > 0.05;
+      flashGroup.rotation.z = state.time * 22;
+    },
+    dispose() {
+      geos.forEach((g) => g.dispose());
+      mats.forEach((m) => m.dispose());
+    },
+  };
+}
+
+export interface FragGrenadeModelHandle {
+  group: THREE.Group;
+  blinkMat: THREE.MeshBasicMaterial;
+  dispose: () => void;
+}
+
+/**
+ * M67 / PINEAPPLE FRAG GRENADE — Composite 3D throwable explosive with segmented
+ * olive-drab iron body, brass fuse collar, steel safety spoon, pull ring & pulsing red fuse LED.
+ */
+export function createFragGrenadeModel(): FragGrenadeModelHandle {
+  const group = new THREE.Group();
+  const geos: THREE.BufferGeometry[] = [];
+  const mats: THREE.Material[] = [];
+  const geo = <T extends THREE.BufferGeometry>(g: T): T => {
+    geos.push(g);
+    return g;
+  };
+  const mat = <T extends THREE.Material>(m: T): T => {
+    mats.push(m);
+    return m;
+  };
+
+  const oliveMat = mat(new THREE.MeshStandardMaterial({ color: 0x3b4d2b, roughness: 0.62, metalness: 0.28 }));
+  const darkIronMat = mat(new THREE.MeshStandardMaterial({ color: 0x1d2419, roughness: 0.48, metalness: 0.55 }));
+  const brassMat = mat(new THREE.MeshStandardMaterial({ color: 0xc99c3c, roughness: 0.35, metalness: 0.82 }));
+  const steelMat = mat(new THREE.MeshStandardMaterial({ color: 0x7b8494, roughness: 0.3, metalness: 0.85 }));
+  const blinkMat = mat(new THREE.MeshBasicMaterial({ color: 0xff2a2a }));
+
+  // Segmented cast-iron body
+  const body = new THREE.Mesh(geo(new THREE.SphereGeometry(0.145, 10, 8)), oliveMat);
+  body.scale.set(0.92, 1.16, 0.92);
+  group.add(body);
+
+  // Waffle equator band + vertical ribs
+  const band = new THREE.Mesh(geo(new THREE.CylinderGeometry(0.142, 0.142, 0.045, 10)), darkIronMat);
+  group.add(band);
+
+  // Brass fuse neck collar
+  const neck = new THREE.Mesh(geo(new THREE.CylinderGeometry(0.052, 0.062, 0.095, 8)), brassMat);
+  neck.position.y = 0.18;
+  group.add(neck);
+
+  // Steel safety spoon lever
+  const spoon = new THREE.Mesh(geo(new THREE.BoxGeometry(0.04, 0.19, 0.03)), steelMat);
+  spoon.position.set(0.11, 0.11, 0);
+  spoon.rotation.z = -0.24;
+  group.add(spoon);
+
+  // Pull ring
+  const ring = new THREE.Mesh(geo(new THREE.TorusGeometry(0.045, 0.01, 6, 12)), steelMat);
+  ring.position.set(-0.08, 0.2, 0);
+  group.add(ring);
+
+  // Glowing pulsing red fuse indicator cap (makes live thrown grenades easy to track in dark hospital!)
+  const led = new THREE.Mesh(geo(new THREE.SphereGeometry(0.042, 8, 6)), blinkMat);
+  led.position.y = 0.24;
+  group.add(led);
+
+  return {
+    group,
+    blinkMat,
+    dispose() {
+      geos.forEach((g) => g.dispose());
+      mats.forEach((m) => m.dispose());
+    },
+  };
+}
+
 export function createArenaWeaponModel(id: ArenaWeaponId): ArenaWeaponModelHandle {
   if (id === 'surgeGun') return createSurgeGunModel();
   if (id === 'surgeBlaster') return createBigSurgeBlasterModel();
+  if (id === 'surgeSmg') return createSurgeSmgModel();
+  if (id === 'surgeShotgun') return createSurgeShotgunModel();
   return createCombatScissorsModel();
 }
 
@@ -1990,11 +2338,15 @@ export class FirstPersonWeaponRig {
     this.weapons = {
       surgeGun: createSurgeGunModel(),
       surgeBlaster: createBigSurgeBlasterModel(),
+      surgeSmg: createSurgeSmgModel(),
+      surgeShotgun: createSurgeShotgunModel(),
       scissors: createCombatScissorsModel(),
     };
     orientCarrier.add(
       this.weapons.surgeGun.group,
       this.weapons.surgeBlaster.group,
+      this.weapons.surgeSmg.group,
+      this.weapons.surgeShotgun.group,
       this.weapons.scissors.group,
     );
 
@@ -2045,19 +2397,28 @@ export class FirstPersonWeaponRig {
 
     this.weapons.surgeGun.group.visible = params.weapon === 'surgeGun';
     this.weapons.surgeBlaster.group.visible = params.weapon === 'surgeBlaster';
+    this.weapons.surgeSmg.group.visible = params.weapon === 'surgeSmg';
+    this.weapons.surgeShotgun.group.visible = params.weapon === 'surgeShotgun';
     this.weapons.scissors.group.visible = params.weapon === 'scissors';
 
-    // Show left support hand for two-handed Surge Gun & Big Surge Blaster firing!
-    const isTwoHandGun = params.weapon === 'surgeGun' || params.weapon === 'surgeBlaster';
+    // Show left support hand for all two-handed firearms (AR, Sniper, SMG, Shotgun)
+    const isTwoHandGun = params.weapon !== 'scissors';
     this.leftHandGroup.visible = isTwoHandGun;
 
     // Animate left support hand (forend hold -> reload mag eject/insert/bolt rack!)
     if (isTwoHandGun) {
-      const baseZ = params.weapon === 'surgeBlaster' ? 0.84 : 0.70;
-      const baseY = params.weapon === 'surgeBlaster' ? 0.05 : 0.08;
+      const baseZ =
+        params.weapon === 'surgeBlaster'
+          ? 0.84
+          : params.weapon === 'surgeShotgun'
+            ? 0.92
+            : params.weapon === 'surgeSmg'
+              ? 0.56
+              : 0.70;
+      const baseY = params.weapon === 'surgeBlaster' || params.weapon === 'surgeShotgun' ? 0.05 : 0.08;
       let lx = 0.08;
       let ly = baseY;
-      let lz = baseZ - params.recoil * (params.weapon === 'surgeBlaster' ? 0.24 : 0.14);
+      let lz = baseZ - params.recoil * (params.weapon === 'surgeBlaster' || params.weapon === 'surgeShotgun' ? 0.24 : 0.14);
 
       if (params.isReloading) {
         const p = params.reloadProgress;
@@ -2216,6 +2577,8 @@ export class FirstPersonWeaponRig {
   public dispose() {
     this.weapons.surgeGun.dispose();
     this.weapons.surgeBlaster.dispose();
+    this.weapons.surgeSmg.dispose();
+    this.weapons.surgeShotgun.dispose();
     this.weapons.scissors.dispose();
     this.ownedGeos.forEach((g) => g.dispose());
     this.ownedMats.forEach((m) => m.dispose());

@@ -11,6 +11,7 @@ import {
   buildCobaltCrystalArm,
   buildCobaltQuadWings,
   buildCosmicBack,
+  buildCrimsonArcaneSword,
   buildCrystalWings,
   buildForestWings,
   buildGiantSyringeBack,
@@ -1124,6 +1125,8 @@ export class RobloxAccessoriesLayer {
         this.wingRig = buildPhantomSpirit();
       } else if (next.wingStyle === 'giantSyringe') {
         this.wingRig = buildGiantSyringeBack();
+      } else if (next.wingStyle === 'crimsonArcaneSword') {
+        this.wingRig = buildCrimsonArcaneSword();
       }
       if (this.wingRig) {
         this.wingAnchor.add(this.wingRig.group);
@@ -1205,10 +1208,17 @@ export class RobloxAccessoriesLayer {
     }
     const t = this.animClock;
 
-    const isFlying = animation === 'fly';
+    const isFlying = animation === 'fly' || animation === 'floatingMeditation' || animation === 'skyEmperor';
     const isMovingFast = isFlying || animation === 'run' || animation === 'bikeRide' || animation === 'backflip';
     const isMoving = animation === 'walk' || animation === 'griddy' || animation === 'moonwalk' || animation === 'jump';
-    const isSeated = animation === 'sit' || animation === 'campfireSit';
+    const isSeated =
+      animation === 'sit' ||
+      animation === 'campfireSit' ||
+      animation === 'darkKingThrone' ||
+      animation === 'swordThrone' ||
+      animation === 'skyEmperor' ||
+      animation === 'floatingMeditation' ||
+      animation === 'royalKneel';
 
     // --- Live Wing Flap, Feather Flex, Cosmic Astrolabe Spin & Stable Twin Katanas ---
     if (this.wingRig) {
@@ -1228,6 +1238,11 @@ export class RobloxAccessoriesLayer {
         this.wingRig.rightPivot.rotation.z = Math.sin(t * 3.1) * chainAmp;
         this.wingRig.rightPivot.rotation.x = Math.cos(t * 2.3) * chainAmp * 0.65;
         this.wingRig.rightPivot.rotation.y = Math.sin(t * 1.9) * 0.14;
+      } else if (this.wingRig.style === 'crimsonArcaneSword') {
+        // Massive molten-cracked Crimson Arcane Greatsword rests diagonally across back with ominous subtle sway
+        const swayAmp = isFlying ? 0.036 : isMovingFast ? 0.025 : 0.012;
+        this.wingRig.leftPivot.rotation.z = -0.6 + Math.sin(t * 2.4) * swayAmp;
+        this.wingRig.leftPivot.rotation.y = 0;
       } else if (this.wingRig.style === 'giantSyringe') {
         // Giant glowing blue syringe stays strapped diagonally across back with subtle recoil/run sway
         const swayAmp = isFlying ? 0.045 : isMovingFast ? 0.032 : 0.014;

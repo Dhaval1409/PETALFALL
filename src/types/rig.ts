@@ -64,7 +64,12 @@ export type EmoteName =
   | 'eat'
   | 'bikeRide'
   | 'campfireSit'
-  | 'fly';
+  | 'fly'
+  | 'darkKingThrone'
+  | 'floatingMeditation'
+  | 'swordThrone'
+  | 'skyEmperor'
+  | 'royalKneel';
 
 export type AnimationName =
   | 'idle'
@@ -90,9 +95,17 @@ export interface EmoteMeta {
   category: Exclude<EmoteCategory, 'all'>;
   bpm: number;
   groove: BeatGroove;
+  rarity?: 'mythic' | 'legendary' | 'epic' | 'classic';
 }
 
 export const EMOTE_CATALOG: EmoteMeta[] = [
+  // Special Legendary & Mythic Throne / Aura Emotes
+  { id: 'swordThrone', label: 'Sword Throne', category: 'victory', bpm: 74, groove: 'none', rarity: 'mythic' },
+  { id: 'skyEmperor', label: 'Sky Emperor', category: 'victory', bpm: 76, groove: 'none', rarity: 'mythic' },
+  { id: 'darkKingThrone', label: 'Dark King Throne', category: 'victory', bpm: 78, groove: 'none', rarity: 'legendary' },
+  { id: 'floatingMeditation', label: 'Floating Meditation', category: 'chill', bpm: 64, groove: 'none', rarity: 'legendary' },
+  { id: 'royalKneel', label: 'Royal Kneel', category: 'victory', bpm: 70, groove: 'none', rarity: 'epic' },
+
   // Viral Dances
   { id: 'griddy', label: 'Griddy', category: 'viral', bpm: 122, groove: 'hiphop' },
   { id: 'floss', label: 'Floss', category: 'viral', bpm: 128, groove: 'pop' },
@@ -126,7 +139,17 @@ export const EMOTE_META_MAP: Record<EmoteName, EmoteMeta> = Object.fromEntries(
   EMOTE_CATALOG.map((e) => [e.id, e]),
 ) as Record<EmoteName, EmoteMeta>;
 
-export type EquippedItem = 'none' | 'bat' | 'pistol' | 'rifle' | 'burger' | 'surgeGun' | 'surgeBlaster' | 'scissors' | 'giantSyringe';
+export type EquippedItem =
+  | 'none'
+  | 'bat'
+  | 'pistol'
+  | 'rifle'
+  | 'burger'
+  | 'surgeGun'
+  | 'surgeBlaster'
+  | 'scissors'
+  | 'giantSyringe'
+  | 'magicWand';
 
 export type ItemHand = 'right' | 'left';
 
@@ -141,7 +164,8 @@ export type WingStyle =
   | 'cobaltQuad'
   | 'obsidianGreatsword'
   | 'phantomSpirit'
-  | 'giantSyringe';
+  | 'giantSyringe'
+  | 'crimsonArcaneSword';
 
 export type CapeStyle = 'none' | 'royal' | 'hero' | 'shadow';
 
@@ -159,7 +183,14 @@ export type HeadpieceStyle =
   | 'backwardsCap'
   | 'catBowHeadphones'
   | 'skyStarHeadphones'
-  | 'doctorAngerVein';
+  | 'doctorAngerVein'
+  | 'crimsonArcaneCrown'
+  | 'daliMaskHood'
+  | 'akatsukiStrawHat'
+  | 'wizardGlasses'
+  | 'squidGuardSquare'
+  | 'squidGuardTriangle'
+  | 'squidGuardCircle';
 
 export type AuraStyle =
   | 'none'
@@ -170,7 +201,8 @@ export type AuraStyle =
   | 'butterflies'
   | 'blueFlameAura'
   | 'cobaltCrystal'
-  | 'phantomMist';
+  | 'phantomMist'
+  | 'crimsonSoulWisps';
 
 export type ShoulderStyle =
   | 'none'
@@ -183,7 +215,10 @@ export type ShoulderStyle =
   | 'wolfMantle'
   | 'kittyPurse'
   | 'skyStarPurse'
-  | 'doctorStethoscope';
+  | 'doctorStethoscope'
+  | 'crimsonArcanePauldrons'
+  | 'akatsukiCollar'
+  | 'gryffindorScarf';
 
 export interface AccessoriesState {
   wingStyle: WingStyle;
@@ -220,6 +255,7 @@ export type FaceExpression =
   | 'cobaltReaper'
   | 'crimsonDrowsy'
   | 'crimsonFierce'
+  | 'crimsonArcane'
   | 'girlSweet'
   | 'girlSparkle'
   | 'girlWink'
