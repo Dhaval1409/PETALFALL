@@ -31,6 +31,12 @@ import { composeCombatPose } from '../three/arenaCombatPose';
 import { ArenaBotManager, ArenaVfxManager } from '../three/arenaVfxAndBots';
 import { CombatAudioEngine } from '../three/combatAudio';
 import { DEFAULT_OUTFITS } from '../three/robloxClothing';
+import {
+  computeCameraSensitivityScale,
+  computeTouchSensitivityRad,
+  mobileInput,
+  resetMobileInput,
+} from '../three/mobileInputBus';
 import { computeEffectivePixelRatio, type GraphicsSettings } from '../types/graphics';
 import type {
   IncomingPvpHit,
@@ -1089,6 +1095,12 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
       if (keys.has('KeyS') || keys.has('ArrowDown')) _slideDir.sub(_camForward);
       if (keys.has('KeyD') || keys.has('ArrowRight')) _slideDir.add(_camRight);
       if (keys.has('KeyA') || keys.has('ArrowLeft')) _slideDir.sub(_camRight);
+      if (Math.abs(mobileInput.moveY) > 0.05) {
+        _slideDir.addScaledVector(_camForward, mobileInput.moveY);
+      }
+      if (Math.abs(mobileInput.moveX) > 0.05) {
+        _slideDir.addScaledVector(_camRight, mobileInput.moveX);
+      }
       if (_slideDir.lengthSq() < 0.01) {
         _slideDir.copy(_camForward);
       } else {
@@ -1617,15 +1629,22 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
       }
     };
 
+    const getLookScopeMultiplier = () => {
+      if (inPvpZone && activeWeapon === 'surgeBlaster' && scopeBlend > 0.5) {
+        return scopeZoomIndex === 1 ? 0.24 : 0.46;
+      }
+      if (inPvpZone && activeWeapon === 'surgeGun' && scopeBlend > 0.4) {
+        return 0.68;
+      }
+      return 1;
+    };
+
     const onWindowMouseMove = (e: MouseEvent) => {
-      const sensitivityBase =
-        inPvpZone && activeWeapon === 'surgeBlaster' && scopeBlend > 0.5
-          ? scopeZoomIndex === 1
-            ? 0.00055
-            : 0.00105
-          : inPvpZone && activeWeapon === 'surgeGun' && scopeBlend > 0.4
-            ? 0.00165
-            : 0.0023;
+      const sensScale = computeCameraSensitivityScale(
+        propsRef.current.graphics.cameraSensitivity,
+      );
+      if (sensScale <= 0) return;
+      const sensitivityBase = 0.0023 * getLookScopeMultiplier() * sensScale;
 
       if (pointerLocked) {
         yaw -= e.movementX * sensitivityBase;
@@ -1640,7 +1659,7 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
       }
     };
 
-    // Multi-touch camera look drag directly on the 3D canvas for mobile devices
+    // Fallback right-half canvas touch drag (used if DynamicTouchSurfaces is inactive)
     let lookTouchId: number | null = null;
     let lastTouchX = 0;
     let lastTouchY = 0;
@@ -1651,11 +1670,16 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
     const onCanvasTouchStart = (e: TouchEvent) => {
       if (isDead) return;
       if (lookTouchId !== null) return;
-      const touch = e.changedTouches[0];
-      if (!touch) return;
-      lookTouchId = touch.identifier;
-      lastTouchX = touch.clientX;
-      lastTouchY = touch.clientY;
+      const halfW = window.innerWidth * 0.5;
+      for (let i = 0; i < e.changedTouches.length; i++) {
+        const touch = e.changedTouches[i];
+        if (touch && touch.clientX >= halfW) {
+          lookTouchId = touch.identifier;
+          lastTouchX = touch.clientX;
+          lastTouchY = touch.clientY;
+          break;
+        }
+      }
     };
 
     const onCanvasTouchMove = (e: TouchEvent) => {
@@ -1663,19 +1687,16 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
       for (let i = 0; i < e.changedTouches.length; i++) {
         const t = e.changedTouches[i];
         if (t.identifier === lookTouchId) {
-          e.preventDefault();
+          if (e.cancelable) e.preventDefault();
           const dx = t.clientX - lastTouchX;
           const dy = t.clientY - lastTouchY;
           lastTouchX = t.clientX;
           lastTouchY = t.clientY;
-          const touchSens =
-            inPvpZone && activeWeapon === 'surgeBlaster' && scopeBlend > 0.5
-              ? scopeZoomIndex === 1
-                ? 0.0012
-                : 0.0024
-              : inPvpZone && activeWeapon === 'surgeGun' && scopeBlend > 0.4
-                ? 0.0034
-                : 0.0052;
+          const touchSens = computeTouchSensitivityRad(
+            propsRef.current.graphics.cameraSensitivity,
+            getLookScopeMultiplier(),
+          );
+          if (touchSens <= 0) break;
           if (propsRef.current.graphics.smoothCamera) {
             pendingTouchYaw -= dx * touchSens;
             pendingTouchPitch -= dy * touchSens;
@@ -1798,6 +1819,17 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
       keys.delete(e.code);
     };
 
+    const onWindowBlur = () => {
+      keys.clear();
+      lookTouchId = null;
+      isLeftMouseHeld = false;
+      isRightMouseHeld = false;
+      isDragLooking = false;
+      pendingTouchYaw = 0;
+      pendingTouchPitch = 0;
+      resetMobileInput();
+    };
+
     document.addEventListener('pointerlockchange', onPointerLockChange);
     renderer.domElement.addEventListener('mousedown', onCanvasMouseDown);
     renderer.domElement.addEventListener('touchstart', onCanvasTouchStart, { passive: true });
@@ -1810,6 +1842,7 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
     window.addEventListener('mousemove', onWindowMouseMove);
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', onWindowBlur);
 
     let lastViewportW = width;
     let lastViewportH = height;
@@ -1948,6 +1981,29 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
       lastTime = now;
       elapsedTime += dt;
 
+      // Consume right-half mobile camera drag deltas from zero-GC mobileInputBus
+      if (mobileInput.lookDeltaX !== 0 || mobileInput.lookDeltaY !== 0) {
+        const dx = mobileInput.lookDeltaX;
+        const dy = mobileInput.lookDeltaY;
+        mobileInput.lookDeltaX = 0;
+        mobileInput.lookDeltaY = 0;
+        if (!isDead) {
+          const touchSens = computeTouchSensitivityRad(
+            gfx.cameraSensitivity,
+            getLookScopeMultiplier(),
+          );
+          if (touchSens > 0) {
+            if (gfx.smoothCamera) {
+              pendingTouchYaw -= dx * touchSens;
+              pendingTouchPitch -= dy * touchSens;
+            } else {
+              yaw -= dx * touchSens;
+              pitch = THREE.MathUtils.clamp(pitch - dy * touchSens, -1.22, 1.18);
+            }
+          }
+        }
+      }
+
       // Consume smooth touch look deltas with silky high-refresh exponential damping
       if (pendingTouchYaw !== 0 || pendingTouchPitch !== 0) {
         const step = gfx.smoothCamera ? 1 - Math.exp(-42 * dt) : 1;
@@ -2069,18 +2125,20 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
       _camForward.set(-Math.sin(yaw), 0, -Math.cos(yaw)).normalize();
       _camRight.set(Math.cos(yaw), 0, -Math.sin(yaw)).normalize();
 
-      const forwardCmd =
-        isDead
-          ? 0
-          : (keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0) -
-            (keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0);
-      const strafeCmd =
-        isDead
-          ? 0
-          : (keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0) -
-            (keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0);
+      const keyFwd =
+        (keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0) -
+        (keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0);
+      const keyStrafe =
+        (keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0) -
+        (keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0);
+      const forwardCmd = isDead
+        ? 0
+        : THREE.MathUtils.clamp(keyFwd + mobileInput.moveY, -1, 1);
+      const strafeCmd = isDead
+        ? 0
+        : THREE.MathUtils.clamp(keyStrafe + mobileInput.moveX, -1, 1);
 
-      if (forwardCmd !== 0 || strafeCmd !== 0) {
+      if (Math.abs(forwardCmd) > 0.01 || Math.abs(strafeCmd) > 0.01) {
         showcaseEmote = null;
       }
 
@@ -2161,9 +2219,12 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
           _moveWish.set(0, 0, 0);
           _moveWish.addScaledVector(_camForward, forwardCmd);
           _moveWish.addScaledVector(_camRight, strafeCmd);
-          if (_moveWish.lengthSq() > 0.001) _moveWish.normalize();
+          const wishLen = _moveWish.length();
+          const wishMag = Math.min(1, wishLen);
+          if (wishLen > 0.001) _moveWish.multiplyScalar(1 / wishLen);
 
-          const isShiftHeld = keys.has('ShiftLeft') || keys.has('ShiftRight');
+          const isShiftHeld =
+            keys.has('ShiftLeft') || keys.has('ShiftRight') || mobileInput.sprinting;
           const moveSpeed = inPvpZone
             ? isAimingNow
               ? 7.2
@@ -2177,9 +2238,10 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
             : isShiftHeld
               ? 15.5
               : 8.5;
+          const targetSpeed = moveSpeed * wishMag;
           const accel = isAirborne ? (metroTumbleTimer > 0 ? 1.2 : 6.0) : 15.0;
-          playerVel.x = THREE.MathUtils.damp(playerVel.x, _moveWish.x * moveSpeed, accel, dt);
-          playerVel.z = THREE.MathUtils.damp(playerVel.z, _moveWish.z * moveSpeed, accel, dt);
+          playerVel.x = THREE.MathUtils.damp(playerVel.x, _moveWish.x * targetSpeed, accel, dt);
+          playerVel.z = THREE.MathUtils.damp(playerVel.z, _moveWish.z * targetSpeed, accel, dt);
         }
 
         // Apply station escalator conveyor assist
@@ -3278,6 +3340,8 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
       window.removeEventListener('mousemove', onWindowMouseMove);
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', onWindowBlur);
+      resetMobileInput();
       renderer.domElement.removeEventListener('webglcontextlost', handleContextLost);
       renderer.domElement.removeEventListener('webglcontextrestored', handleContextRestored);
 

@@ -29,6 +29,11 @@ import {
 } from 'lucide-react';
 import type { ArenaWeaponId } from '../types/arena';
 import type { AnimationName } from '../types/rig';
+import {
+  mobileInput,
+  resetMobileInput,
+  resetMobileMove,
+} from '../three/mobileInputBus';
 import { GameButton } from './GameButton';
 
 export interface MobileControlsProps {
@@ -219,16 +224,16 @@ const HUD_ITEMS: Record<HudId, { label: string; style: React.CSSProperties; orig
     label: 'Frag Grenade',
     origin: 'right bottom',
     style: {
-      right: 'calc(110px + env(safe-area-inset-right, 0px))',
-      bottom: 'calc(54px + env(safe-area-inset-bottom, 0px))',
+      right: 'calc(112px + env(safe-area-inset-right, 0px))',
+      bottom: 'calc(58px + env(safe-area-inset-bottom, 0px))',
     },
   },
   slide: {
     label: 'Slide',
     origin: 'right bottom',
     style: {
-      right: 'calc(124px + env(safe-area-inset-right, 0px))',
-      bottom: 'calc(16px + env(safe-area-inset-bottom, 0px))',
+      right: 'calc(122px + env(safe-area-inset-right, 0px))',
+      bottom: 'calc(14px + env(safe-area-inset-bottom, 0px))',
     },
   },
   ability: {
@@ -494,11 +499,19 @@ function RoundBtn({
         onReleaseRef.current?.();
       }
     };
+    const clearHold = () => {
+      if (heldPointerId.current !== null) {
+        heldPointerId.current = null;
+        onReleaseRef.current?.();
+      }
+    };
     window.addEventListener('pointerup', endHold);
     window.addEventListener('pointercancel', endHold);
+    window.addEventListener('blur', clearHold);
     return () => {
       window.removeEventListener('pointerup', endHold);
       window.removeEventListener('pointercancel', endHold);
+      window.removeEventListener('blur', clearHold);
     };
   }, []);
 
@@ -532,6 +545,12 @@ function RoundBtn({
           onRelease?.();
         }
       }}
+      onLostPointerCapture={(e) => {
+        if (heldPointerId.current === e.pointerId) {
+          heldPointerId.current = null;
+          onRelease?.();
+        }
+      }}
       onContextMenu={(e) => e.preventDefault()}
       className={`flex items-center justify-center rounded-full select-none touch-none active:scale-90 transition-transform border ${
         active
@@ -548,126 +567,344 @@ function RoundBtn({
 }
 
 // -----------------------------------------------------------------------------
-// Compact Translucent Virtual Joystick (Auto-Sprints when pushed forward >76%)
+// Dynamic Left-Half Virtual Joystick + Dedicated Right-Half Camera Touch Layer
+//
+// Zero-rerender pointer architecture:
+// - Entire bottom-left half spawns a translucent joystick base at the exact touch point.
+// - Entire right half rotates the camera smoothly without interfering with movement or buttons.
+// - Strict pointerId ownership + window blur/visibility/cancel failsafes prevent stuck inputs.
+// - Mounted at z-[5] (above the WebGL canvas, strictly below ArenaHud/DeadTdmHud/Mobile buttons).
 // -----------------------------------------------------------------------------
-const BASE = 58;
-const KNOB = 24;
-const DEAD = 0.24;
+const DYN_BASE = 84;
+const DYN_KNOB = 34;
+const DYN_MAX_RADIUS = 38;
+const DYN_DEADZONE = 0.12;
 
-function Joystick({ scale = 1, autoSprint = true }: { scale?: number; autoSprint?: boolean }) {
-  const baseRef = useRef<HTMLDivElement>(null);
-  const pointerId = useRef<number | null>(null);
-  const down = useRef<Set<string>>(new Set());
+function DynamicTouchSurfaces({
+  scale = 1,
+  autoSprint = true,
+  allowMouse = false,
+}: {
+  scale?: number;
+  autoSprint?: boolean;
+  allowMouse?: boolean;
+}) {
+  const moveZoneRef = useRef<HTMLDivElement>(null);
+  const lookZoneRef = useRef<HTMLDivElement>(null);
+  const baseVisualRef = useRef<HTMLDivElement>(null);
+  const knobVisualRef = useRef<HTMLDivElement>(null);
+  const sprintRingRef = useRef<HTMLDivElement>(null);
+
+  const movePointerIdRef = useRef<number | null>(null);
+  const moveOriginXRef = useRef(0);
+  const moveOriginYRef = useRef(0);
+
+  const lookPointerIdRef = useRef<number | null>(null);
+  const lookLastXRef = useRef(0);
+  const lookLastYRef = useRef(0);
+
   const scaleRef = useRef(scale);
   scaleRef.current = scale;
   const autoSprintRef = useRef(autoSprint);
   autoSprintRef.current = autoSprint;
-  const [knob, setKnob] = useState({ x: 0, y: 0 });
-  const [sprinting, setSprinting] = useState(false);
+  const allowMouseRef = useRef(allowMouse);
+  allowMouseRef.current = allowMouse;
 
-  const setKeys = useCallback((want: Record<string, boolean>) => {
-    Object.entries(want).forEach(([key, isDown]) => {
-      const has = down.current.has(key);
-      if (isDown && !has) {
-        down.current.add(key);
-        fireKey('keydown', key);
-      } else if (!isDown && has) {
-        down.current.delete(key);
-        fireKey('keyup', key);
-      }
-    });
+  const hideJoystickVisual = useCallback(() => {
+    const baseEl = baseVisualRef.current;
+    const knobEl = knobVisualRef.current;
+    const ringEl = sprintRingRef.current;
+    if (baseEl) {
+      baseEl.style.opacity = '0';
+      baseEl.style.borderColor = 'rgba(255, 255, 255, 0.34)';
+      baseEl.style.backgroundColor = 'rgba(0, 0, 0, 0.24)';
+    }
+    if (knobEl) {
+      knobEl.style.transform = 'translate3d(0px, 0px, 0px)';
+      knobEl.style.backgroundColor = 'rgba(255, 255, 255, 0.58)';
+    }
+    if (ringEl) {
+      ringEl.style.opacity = '0';
+    }
+  }, []);
+
+  const releaseMove = useCallback(() => {
+    movePointerIdRef.current = null;
+    resetMobileMove();
+    hideJoystickVisual();
+  }, [hideJoystickVisual]);
+
+  const releaseLook = useCallback(() => {
+    lookPointerIdRef.current = null;
   }, []);
 
   const releaseAll = useCallback(() => {
-    pointerId.current = null;
-    setKnob({ x: 0, y: 0 });
-    setSprinting(false);
-    setKeys({ w: false, a: false, s: false, d: false, Shift: false });
-  }, [setKeys]);
+    movePointerIdRef.current = null;
+    lookPointerIdRef.current = null;
+    resetMobileInput();
+    hideJoystickVisual();
+  }, [hideJoystickVisual]);
 
-  const update = useCallback(
-    (e: React.PointerEvent) => {
-      const el = baseRef.current;
-      if (!el) return;
-      const r = el.getBoundingClientRect();
-      const s = scaleRef.current || 1;
-      const max = BASE / 2 - KNOB / 2 + 8;
-      let dx = (e.clientX - (r.left + r.width / 2)) / s;
-      let dy = (e.clientY - (r.top + r.height / 2)) / s;
-      const len = Math.hypot(dx, dy);
-      if (len > max) {
-        dx = (dx / len) * max;
-        dy = (dy / len) * max;
-      }
-      setKnob({ x: dx, y: dy });
-      const vx = dx / max;
-      const vy = dy / max;
-      const wantSprint = autoSprintRef.current && vy < -0.76;
-      setSprinting(wantSprint);
-      setKeys({
-        w: vy < -DEAD,
-        s: vy > DEAD,
-        a: vx < -DEAD,
-        d: vx > DEAD,
-        Shift: wantSprint,
-      });
-    },
-    [setKeys],
-  );
+  const updateJoystickFromClient = useCallback((clientX: number, clientY: number) => {
+    const s = Math.max(0.65, Math.min(1.6, scaleRef.current || 1));
+    const maxRadius = DYN_MAX_RADIUS * s;
+    const rawDx = clientX - moveOriginXRef.current;
+    const rawDy = clientY - moveOriginYRef.current;
+    const rawDist = Math.hypot(rawDx, rawDy);
 
+    let clampedDx = rawDx;
+    let clampedDy = rawDy;
+    if (rawDist > maxRadius && rawDist > 0.0001) {
+      const inv = maxRadius / rawDist;
+      clampedDx = rawDx * inv;
+      clampedDy = rawDy * inv;
+    }
+
+    const normMag = Math.min(1, rawDist / maxRadius);
+    let moveX = 0;
+    let moveY = 0;
+    if (normMag > DYN_DEADZONE && rawDist > 0.0001) {
+      // Smooth continuous analog response from deadzone edge (0) to full deflection (1)
+      const scaledMag = (normMag - DYN_DEADZONE) / (1 - DYN_DEADZONE);
+      const dirX = rawDx / rawDist;
+      const dirY = rawDy / rawDist;
+      moveX = dirX * scaledMag;
+      moveY = -dirY * scaledMag; // Screen up (-Y) => game forward (+moveY)
+    }
+
+    const wantSprint = autoSprintRef.current && normMag > 0.78 && moveY > 0.35;
+    mobileInput.moveX = moveX;
+    mobileInput.moveY = moveY;
+    mobileInput.sprinting = wantSprint;
+    mobileInput.active = true;
+
+    const knobEl = knobVisualRef.current;
+    if (knobEl) {
+      knobEl.style.transform = `translate3d(${(clampedDx / s).toFixed(1)}px, ${(clampedDy / s).toFixed(1)}px, 0px)`;
+      knobEl.style.backgroundColor = wantSprint
+        ? 'rgba(125, 211, 252, 0.88)'
+        : 'rgba(255, 255, 255, 0.62)';
+    }
+    const baseEl = baseVisualRef.current;
+    if (baseEl) {
+      baseEl.style.borderColor = wantSprint
+        ? 'rgba(125, 211, 252, 0.78)'
+        : 'rgba(255, 255, 255, 0.36)';
+      baseEl.style.backgroundColor = wantSprint
+        ? 'rgba(14, 165, 233, 0.22)'
+        : 'rgba(0, 0, 0, 0.24)';
+    }
+    const ringEl = sprintRingRef.current;
+    if (ringEl) {
+      ringEl.style.opacity = wantSprint ? '1' : '0';
+    }
+  }, []);
+
+  // Global unbreakable failsafes for interrupted touches, tab switches, window blur & Android touchcancel
   useEffect(() => {
-    const onBlur = () => releaseAll();
-    window.addEventListener('blur', onBlur);
+    const onWinPointerUp = (ev: PointerEvent) => {
+      if (movePointerIdRef.current === ev.pointerId) {
+        releaseMove();
+      }
+      if (lookPointerIdRef.current === ev.pointerId) {
+        releaseLook();
+      }
+    };
+    const onWinBlur = () => releaseAll();
+    const onVisibility = () => {
+      if (document.hidden) releaseAll();
+    };
+    const onTouchCancel = (ev: TouchEvent) => {
+      // If browser cancels touches globally (incoming call, gesture bar, notification shade), never stick
+      if (ev.touches.length === 0) {
+        releaseAll();
+      }
+    };
+
+    window.addEventListener('pointerup', onWinPointerUp);
+    window.addEventListener('pointercancel', onWinPointerUp);
+    window.addEventListener('blur', onWinBlur);
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('touchcancel', onTouchCancel, { passive: true });
     return () => {
-      window.removeEventListener('blur', onBlur);
+      window.removeEventListener('pointerup', onWinPointerUp);
+      window.removeEventListener('pointercancel', onWinPointerUp);
+      window.removeEventListener('blur', onWinBlur);
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('touchcancel', onTouchCancel);
       releaseAll();
     };
-  }, [releaseAll]);
+  }, [releaseMove, releaseLook, releaseAll]);
+
+  // Prevent browser scroll/overscroll gestures on Android Chrome during active drags
+  useEffect(() => {
+    const blockTouchScroll = (ev: TouchEvent) => {
+      if (ev.cancelable) ev.preventDefault();
+    };
+    const moveEl = moveZoneRef.current;
+    const lookEl = lookZoneRef.current;
+    moveEl?.addEventListener('touchmove', blockTouchScroll, { passive: false });
+    lookEl?.addEventListener('touchmove', blockTouchScroll, { passive: false });
+    return () => {
+      moveEl?.removeEventListener('touchmove', blockTouchScroll);
+      lookEl?.removeEventListener('touchmove', blockTouchScroll);
+    };
+  }, []);
+
+  const visualScale = Math.max(0.65, Math.min(1.6, scale || 1));
 
   return (
+    <>
+      {/* Touch Surface Layer (z-[5]: above WebGL canvas, strictly below all HUD buttons & modals) */}
+      <div className="fixed inset-0 z-[5] pointer-events-none select-none touch-none">
+        {/* Bottom-Left Half: Dynamic Virtual Joystick Touch Zone */}
+        <div
+          ref={moveZoneRef}
+          aria-label="Movement Touch Zone"
+          className="fixed left-0 bottom-0 w-1/2 top-[18%] pointer-events-auto touch-none"
+          style={{ WebkitTapHighlightColor: 'transparent' }}
+          onPointerDown={(e) => {
+            if (e.pointerType === 'mouse' && !allowMouseRef.current) return;
+            if (movePointerIdRef.current !== null) return;
+            if (lookPointerIdRef.current === e.pointerId) return;
+            e.preventDefault();
+            movePointerIdRef.current = e.pointerId;
+            moveOriginXRef.current = e.clientX;
+            moveOriginYRef.current = e.clientY;
+            safeSetPointerCapture(e.currentTarget, e.pointerId);
+
+            const baseEl = baseVisualRef.current;
+            if (baseEl) {
+              const half = DYN_BASE / 2;
+              baseEl.style.transform = `translate3d(${(e.clientX - half).toFixed(1)}px, ${(e.clientY - half).toFixed(1)}px, 0px) scale(${visualScale.toFixed(2)})`;
+              baseEl.style.opacity = '1';
+            }
+            updateJoystickFromClient(e.clientX, e.clientY);
+          }}
+          onPointerMove={(e) => {
+            if (e.pointerId !== movePointerIdRef.current) return;
+            e.preventDefault();
+            updateJoystickFromClient(e.clientX, e.clientY);
+          }}
+          onPointerUp={(e) => {
+            if (e.pointerId === movePointerIdRef.current) {
+              e.preventDefault();
+              releaseMove();
+            }
+          }}
+          onPointerCancel={(e) => {
+            if (e.pointerId === movePointerIdRef.current) {
+              releaseMove();
+            }
+          }}
+          onLostPointerCapture={(e) => {
+            if (e.pointerId === movePointerIdRef.current) {
+              releaseMove();
+            }
+          }}
+          onContextMenu={(e) => e.preventDefault()}
+        />
+
+        {/* Entire Right Half: Dedicated Camera Look Touch Zone */}
+        <div
+          ref={lookZoneRef}
+          aria-label="Camera Look Touch Zone"
+          className="fixed right-0 top-0 bottom-0 w-1/2 pointer-events-auto touch-none"
+          style={{ WebkitTapHighlightColor: 'transparent' }}
+          onPointerDown={(e) => {
+            if (e.pointerType === 'mouse' && !allowMouseRef.current) return;
+            if (lookPointerIdRef.current !== null) return;
+            if (movePointerIdRef.current === e.pointerId) return;
+            e.preventDefault();
+            lookPointerIdRef.current = e.pointerId;
+            lookLastXRef.current = e.clientX;
+            lookLastYRef.current = e.clientY;
+            safeSetPointerCapture(e.currentTarget, e.pointerId);
+          }}
+          onPointerMove={(e) => {
+            if (e.pointerId !== lookPointerIdRef.current) return;
+            e.preventDefault();
+            const dx = e.clientX - lookLastXRef.current;
+            const dy = e.clientY - lookLastYRef.current;
+            lookLastXRef.current = e.clientX;
+            lookLastYRef.current = e.clientY;
+            // Clamp extreme single-event touch jump spikes on Android wake/palm rejection
+            if (Math.abs(dx) < 160 && Math.abs(dy) < 160) {
+              mobileInput.lookDeltaX += dx;
+              mobileInput.lookDeltaY += dy;
+            }
+          }}
+          onPointerUp={(e) => {
+            if (e.pointerId === lookPointerIdRef.current) {
+              e.preventDefault();
+              releaseLook();
+            }
+          }}
+          onPointerCancel={(e) => {
+            if (e.pointerId === lookPointerIdRef.current) {
+              releaseLook();
+            }
+          }}
+          onLostPointerCapture={(e) => {
+            if (e.pointerId === lookPointerIdRef.current) {
+              releaseLook();
+            }
+          }}
+          onContextMenu={(e) => e.preventDefault()}
+        />
+      </div>
+
+      {/* Non-interactive Dynamic Joystick Visual (appears at exact touch start, hidden when idle) */}
+      <div className="fixed inset-0 z-[28] pointer-events-none select-none overflow-hidden">
+        <div
+          ref={baseVisualRef}
+          className="fixed top-0 left-0 rounded-full border-2 will-change-transform"
+          style={{
+            width: DYN_BASE,
+            height: DYN_BASE,
+            opacity: 0,
+            borderColor: 'rgba(255, 255, 255, 0.34)',
+            backgroundColor: 'rgba(0, 0, 0, 0.24)',
+            transformOrigin: 'center center',
+            transition: 'opacity 110ms ease-out',
+          }}
+        >
+          {/* Subtle inner cross guide */}
+          <div className="absolute inset-[10px] rounded-full border border-white/15" />
+          {/* Auto-sprint outer glow indicator */}
+          <div
+            ref={sprintRingRef}
+            className="absolute -inset-1 rounded-full border border-sky-300/75 shadow-[0_0_14px_rgba(56,189,248,0.45)]"
+            style={{ opacity: 0, transition: 'opacity 100ms ease-out' }}
+          />
+          {/* Floating Thumb Knob */}
+          <div
+            ref={knobVisualRef}
+            className="absolute rounded-full border border-white/80 shadow-md will-change-transform"
+            style={{
+              width: DYN_KNOB,
+              height: DYN_KNOB,
+              left: (DYN_BASE - DYN_KNOB) / 2 - 2,
+              top: (DYN_BASE - DYN_KNOB) / 2 - 2,
+              backgroundColor: 'rgba(255, 255, 255, 0.58)',
+            }}
+          />
+        </div>
+      </div>
+    </>
+  );
+}
+
+/** Static preview ring shown ONLY while in Custom HUD Editor so players can resize the dynamic joystick. */
+function JoystickEditPreview() {
+  return (
     <div
-      ref={baseRef}
-      className={`relative rounded-full select-none touch-none border transition-colors ${
-        sprinting
-          ? 'bg-sky-500/20 border-sky-300/60'
-          : 'bg-black/22 border-white/30'
-      }`}
-      style={{ width: BASE, height: BASE }}
-      onPointerDown={(e) => {
-        if (pointerId.current !== null) return;
-        e.preventDefault();
-        e.stopPropagation();
-        pointerId.current = e.pointerId;
-        safeSetPointerCapture(e.currentTarget as HTMLElement, e.pointerId);
-        update(e);
-      }}
-      onPointerMove={(e) => {
-        if (e.pointerId === pointerId.current) {
-          e.stopPropagation();
-          update(e);
-        }
-      }}
-      onPointerUp={(e) => {
-        if (e.pointerId === pointerId.current) releaseAll();
-      }}
-      onPointerCancel={(e) => {
-        if (e.pointerId === pointerId.current) releaseAll();
-      }}
-      onContextMenu={(e) => e.preventDefault()}
+      className="relative rounded-full border-2 border-white/40 bg-black/25 flex items-center justify-center"
+      style={{ width: DYN_BASE, height: DYN_BASE }}
     >
       <div
-        className={`absolute rounded-full border ${
-          sprinting
-            ? 'bg-sky-300/75 border-white/90'
-            : 'bg-white/50 border-white/75'
-        }`}
-        style={{
-          width: KNOB,
-          height: KNOB,
-          left: BASE / 2 - KNOB / 2 + knob.x - 1,
-          top: BASE / 2 - KNOB / 2 + knob.y - 1,
-          transition: pointerId.current === null ? 'left 80ms, top 80ms' : 'none',
-        }}
+        className="rounded-full bg-white/55 border border-white/80"
+        style={{ width: DYN_KNOB, height: DYN_KNOB }}
       />
     </div>
   );
@@ -830,7 +1067,17 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
   const abilityReady = abilityCooldown <= 0.05;
 
   return (
-    <div className="fixed inset-0 z-30 pointer-events-none select-none touch-none">
+    <>
+      {/* Dynamic Left-Half Joystick + Right-Half Camera Look Surfaces (live mobile play only) */}
+      {showControls && !editing && (
+        <DynamicTouchSurfaces
+          scale={active.joystick.scale * autoScale}
+          autoSprint={minimalMode}
+          allowMouse={manualTouchPreview || !!forceShow}
+        />
+      )}
+
+      <div className="fixed inset-0 z-30 pointer-events-none select-none touch-none">
       {/* Edit mode backdrop (blocks game touches, tap empty area to deselect) */}
       {editing && (
         <div
@@ -894,10 +1141,12 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
 
       {showControls && (
         <>
-          {/* Compact Auto-Sprint Joystick (bottom-left) */}
-          <HudItem {...common('joystick')}>
-            <Joystick scale={active.joystick.scale * autoScale} autoSprint={minimalMode} />
-          </HudItem>
+          {/* Dynamic Joystick size preview in Custom HUD Editor (hidden while idle during gameplay!) */}
+          {editing && (
+            <HudItem {...common('joystick')}>
+              <JoystickEditPreview />
+            </HudItem>
+          )}
 
           {/* Sprint (hidden in minimalMode live play because Joystick auto-sprints forward; available in Edit Mode) */}
           {(!minimalMode || editing) && (
@@ -1095,11 +1344,11 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
             </HudItem>
           )}
 
-          {/* Slide & Surge Nova hidden in minimalMode live combat to eliminate mobile clutter (visible in Edit Mode) */}
-          {(!minimalMode || editing) && (
+          {/* Compact Tactical Slide Button (always available during PVP combat & Custom HUD Editor) */}
+          {(Boolean(onSlide) || editing) && (
             <HudItem {...common('slide')}>
               <RoundBtn
-                size={34}
+                size={32}
                 label="Slide"
                 onPress={() => {
                   buzz(8);
@@ -1250,5 +1499,6 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
         </div>
       )}
     </div>
+    </>
   );
 };

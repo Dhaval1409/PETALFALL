@@ -13,6 +13,89 @@ export type AppMode =
 
 export type ArenaWeaponId = 'surgeGun' | 'surgeBlaster' | 'surgeSmg' | 'surgeShotgun' | 'scissors';
 
+export type SakuraVehicleId = 'cycle' | 'scooter' | 'hoverboard' | 'supercar';
+
+export interface SakuraVehicleSpec {
+  id: SakuraVehicleId;
+  name: string;
+  shortName: string;
+  unlockLevel: number;
+  maxSpeed: number; // world units/sec
+  boostSpeed: number; // world units/sec when boosting
+  accel: number;
+  turnRate: number;
+  cameraDist: number;
+  collisionRadius: number;
+  accentHex: string;
+  tagline: string;
+}
+
+export const SAKURA_VEHICLES: Record<SakuraVehicleId, SakuraVehicleSpec> = {
+  cycle: {
+    id: 'cycle',
+    name: 'Sakura Street Cycle',
+    shortName: 'Cycle',
+    unlockLevel: 1,
+    maxSpeed: 18.5,
+    boostSpeed: 23.0,
+    accel: 10.5,
+    turnRate: 13.0,
+    cameraDist: 5.1,
+    collisionRadius: 0.62,
+    accentHex: '#f472b6',
+    tagline: 'Nimble street BMX cruiser',
+  },
+  scooter: {
+    id: 'scooter',
+    name: 'Neon Drift Scooter',
+    shortName: 'Scooter',
+    unlockLevel: 12,
+    maxSpeed: 25.0,
+    boostSpeed: 31.0,
+    accel: 11.5,
+    turnRate: 12.0,
+    cameraDist: 5.4,
+    collisionRadius: 0.68,
+    accentHex: '#22d3ee',
+    tagline: 'Cyber underglow street drifter',
+  },
+  hoverboard: {
+    id: 'hoverboard',
+    name: 'Cyber Hoverboard',
+    shortName: 'Hoverboard',
+    unlockLevel: 20,
+    maxSpeed: 32.5,
+    boostSpeed: 40.0,
+    accel: 12.5,
+    turnRate: 11.5,
+    cameraDist: 5.7,
+    collisionRadius: 0.72,
+    accentHex: '#a855f7',
+    tagline: 'Anti-gravity plasma glider',
+  },
+  supercar: {
+    id: 'supercar',
+    name: 'Sakura Apex Supercar',
+    shortName: 'Supercar',
+    unlockLevel: 35,
+    maxSpeed: 44.0,
+    boostSpeed: 55.0,
+    accel: 11.0,
+    turnRate: 9.5,
+    cameraDist: 7.4,
+    collisionRadius: 1.15,
+    accentHex: '#f43f5e',
+    tagline: 'Widebody open-top V12 hypercar',
+  },
+};
+
+export const SAKURA_VEHICLE_LIST: SakuraVehicleSpec[] = [
+  SAKURA_VEHICLES.cycle,
+  SAKURA_VEHICLES.scooter,
+  SAKURA_VEHICLES.hoverboard,
+  SAKURA_VEHICLES.supercar,
+];
+
 export type CameraPerspective = 'tpp' | 'fpp';
 
 export type BotBehaviorMode = 'combat' | 'aggressive' | 'dummy';
@@ -203,6 +286,9 @@ export interface ArenaHudSnapshot {
   isRidingMetro: boolean;
   isSeatedInMetro: boolean;
   metroPrompt: string | null;
+  activeVehicle?: SakuraVehicleId | null;
+  vehicleSpeedKmh?: number;
+  vehicleBoosting?: boolean;
   zoneToast: string | null;
   playerX: number;
   playerY: number;
@@ -228,6 +314,8 @@ export interface ArenaCommandBridge {
   triggerReload: () => void;
   triggerSurgeAbility: () => void;
   triggerShowcaseEmote: (anim: AnimationName | null) => void;
+  selectVehicle?: (vehicle: SakuraVehicleId | null) => void;
+  setVehicleBoostHeld?: (active: boolean) => void;
   resetPlayer: () => void;
   respawnNow: () => void;
   teleportToSpot: (spotId: string) => void;

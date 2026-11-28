@@ -1,5 +1,17 @@
-import { Gauge, Move, RotateCcw, SlidersHorizontal, Sparkles, Swords, X, Zap } from 'lucide-react';
 import {
+  Crosshair,
+  Gauge,
+  Move,
+  RotateCcw,
+  SlidersHorizontal,
+  Sparkles,
+  Swords,
+  X,
+  Zap,
+} from 'lucide-react';
+import {
+  CAMERA_SENSITIVITY_PRESETS,
+  DEFAULT_CAMERA_SENSITIVITY,
   detectRecommendedGraphics,
   GRAPHICS_PRESET_CONFIGS,
   type FpsLimit,
@@ -258,7 +270,72 @@ export function GraphicsSettingsModal({
             </div>
           </div>
 
-          {/* 5. PVP Smooth Boost & Silky Camera Toggles */}
+          {/* 5. Camera Sensitivity (0% – 100%, Low / Medium / High presets + custom slider) */}
+          <div className="p-3 rounded-xl border border-white/15 bg-white/[0.04]">
+            <div className="flex items-center justify-between gap-2 mb-2.5">
+              <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-white/85">
+                <Crosshair className="w-3.5 h-3.5 text-sky-300" />
+                <span>Camera Sensitivity</span>
+              </div>
+              <span className="font-mono text-xs font-black text-sky-300">
+                {Math.round(settings.cameraSensitivity ?? DEFAULT_CAMERA_SENSITIVITY)}%
+              </span>
+            </div>
+
+            <div className="grid grid-cols-3 gap-1.5 mb-3">
+              {CAMERA_SENSITIVITY_PRESETS.map((preset) => {
+                const current = Math.round(
+                  settings.cameraSensitivity ?? DEFAULT_CAMERA_SENSITIVITY,
+                );
+                const active = current === preset.value;
+                return (
+                  <button
+                    key={preset.label}
+                    type="button"
+                    onClick={() =>
+                      onChange({ ...settings, cameraSensitivity: preset.value })
+                    }
+                    className={`py-1.5 px-2 rounded-lg border text-[11px] font-bold transition-colors cursor-pointer active:scale-[0.98] ${
+                      active
+                        ? 'bg-sky-400 text-slate-950 border-sky-200 shadow-[0_0_12px_rgba(56,189,248,0.35)]'
+                        : 'bg-white/[0.05] hover:bg-white/[0.11] text-white/85 border-white/15'
+                    }`}
+                  >
+                    {preset.label}{' '}
+                    <span
+                      className={`font-mono text-[10px] ${
+                        active ? 'text-slate-900/80' : 'text-white/55'
+                      }`}
+                    >
+                      {preset.value}%
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="flex items-center gap-2.5">
+              <span className="text-[10px] font-mono text-white/50 w-7">0%</span>
+              <input
+                type="range"
+                min={0}
+                max={100}
+                step={1}
+                value={Math.round(settings.cameraSensitivity ?? DEFAULT_CAMERA_SENSITIVITY)}
+                onChange={(e) =>
+                  onChange({
+                    ...settings,
+                    cameraSensitivity: Math.max(0, Math.min(100, Number(e.target.value))),
+                  })
+                }
+                aria-label="Camera Sensitivity"
+                className="flex-1 h-2 rounded-full accent-sky-400 cursor-pointer"
+              />
+              <span className="text-[10px] font-mono text-white/50 w-9 text-right">100%</span>
+            </div>
+          </div>
+
+          {/* 6. PVP Smooth Boost & Silky Camera Toggles */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
             <button
               type="button"
@@ -320,7 +397,12 @@ export function GraphicsSettingsModal({
         <div className="mt-5 pt-3 border-t border-white/15 flex items-center justify-between gap-2">
           <GameButton
             variant="glass"
-            onClick={() => onChange(detectRecommendedGraphics())}
+            onClick={() =>
+              onChange({
+                ...detectRecommendedGraphics(),
+                cameraSensitivity: settings.cameraSensitivity ?? DEFAULT_CAMERA_SENSITIVITY,
+              })
+            }
             className="flex items-center gap-1.5 px-3.5 h-9 rounded-full text-xs font-bold"
           >
             <RotateCcw className="w-3.5 h-3.5" />

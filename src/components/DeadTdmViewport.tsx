@@ -29,6 +29,12 @@ import { ArenaVfxManager } from '../three/arenaVfxAndBots';
 import { CombatAudioEngine } from '../three/combatAudio';
 import { buildDeadHospitalWorld } from '../three/deadHospitalWorld';
 import { DEFAULT_OUTFITS } from '../three/robloxClothing';
+import {
+  computeCameraSensitivityScale,
+  computeTouchSensitivityRad,
+  mobileInput,
+  resetMobileInput,
+} from '../three/mobileInputBus';
 import { computeEffectivePixelRatio, type GraphicsSettings } from '../types/graphics';
 
 export const DEAD_TDM_TARGET_KILLS = 40;
@@ -965,7 +971,21 @@ export function DeadTdmViewport(props: DeadTdmViewportProps) {
       isSliding = true;
       slideTimer = SLIDE_DURATION;
       stamina = Math.max(0, stamina - 24);
-      _slideDir.set(Math.sin(camYaw), 0, Math.cos(camYaw)).normalize();
+      const sinY = Math.sin(camYaw);
+      const cosY = Math.cos(camYaw);
+      const fwd =
+        ((keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0) -
+          (keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0)) +
+        mobileInput.moveY;
+      const right =
+        ((keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0) -
+          (keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0)) +
+        mobileInput.moveX;
+      _slideDir.set(sinY * fwd - cosY * right, 0, cosY * fwd + sinY * right);
+      if (_slideDir.lengthSq() < 0.01) {
+        _slideDir.set(sinY, 0, cosY);
+      }
+      _slideDir.normalize();
       audio.playSlideWhoosh();
     };
 
@@ -1254,9 +1274,19 @@ export function DeadTdmViewport(props: DeadTdmViewportProps) {
       pointerLocked = document.pointerLockElement === renderer.domElement;
     };
 
+    const getTdmScopeMultiplier = () => {
+      if (!isAiming) return 1;
+      if (activeWeapon === 'surgeBlaster') return scopeZoomIndex === 1 ? 0.28 : 0.5;
+      return 0.65;
+    };
+
     const onMouseMove = (e: MouseEvent) => {
       if (!pointerLocked || winner) return;
-      const sens = isAiming ? (scopeZoomIndex === 1 ? 0.00085 : 0.00145) : 0.00235;
+      const sensScale = computeCameraSensitivityScale(
+        propsRef.current.graphics.cameraSensitivity,
+      );
+      if (sensScale <= 0) return;
+      const sens = 0.00235 * getTdmScopeMultiplier() * sensScale;
       targetCamYaw -= e.movementX * sens;
       targetCamPitch = Math.max(-1.25, Math.min(1.22, targetCamPitch - e.movementY * sens));
     };
@@ -1298,19 +1328,21 @@ export function DeadTdmViewport(props: DeadTdmViewportProps) {
       selectWeapon(next);
     };
 
-    // Touch drag-to-look on canvas for mobile players
+    // Fallback right-half touch drag-to-look on canvas (used if DynamicTouchSurfaces is inactive)
     let touchLookId: number | null = null;
     let lastTouchX = 0;
     let lastTouchY = 0;
     const onTouchStart = (e: TouchEvent) => {
       if (e.target !== renderer.domElement) return;
       ensureHorrorAudioStarted();
+      const halfW = window.innerWidth * 0.5;
       for (let i = 0; i < e.changedTouches.length; i++) {
         const t = e.changedTouches[i];
-        if (touchLookId === null && t.clientX > window.innerWidth * 0.32) {
+        if (touchLookId === null && t.clientX >= halfW) {
           touchLookId = t.identifier;
           lastTouchX = t.clientX;
           lastTouchY = t.clientY;
+          break;
         }
       }
     };
@@ -1319,13 +1351,19 @@ export function DeadTdmViewport(props: DeadTdmViewportProps) {
       for (let i = 0; i < e.changedTouches.length; i++) {
         const t = e.changedTouches[i];
         if (t.identifier === touchLookId) {
+          if (e.cancelable) e.preventDefault();
           const dx = t.clientX - lastTouchX;
           const dy = t.clientY - lastTouchY;
           lastTouchX = t.clientX;
           lastTouchY = t.clientY;
-          const sens = isAiming ? 0.003 : 0.0052;
+          const sens = computeTouchSensitivityRad(
+            propsRef.current.graphics.cameraSensitivity,
+            getTdmScopeMultiplier(),
+          );
+          if (sens <= 0) break;
           targetCamYaw -= dx * sens;
           targetCamPitch = Math.max(-1.2, Math.min(1.2, targetCamPitch - dy * sens));
+          break;
         }
       }
     };
@@ -1374,6 +1412,13 @@ export function DeadTdmViewport(props: DeadTdmViewportProps) {
       keys.delete(e.code);
     };
 
+    const onWindowBlur = () => {
+      keys.clear();
+      touchLookId = null;
+      fireHeld = false;
+      resetMobileInput();
+    };
+
     const onResize = () => {
       if (!mount) return;
       const w = mount.clientWidth || window.innerWidth;
@@ -1391,9 +1436,10 @@ export function DeadTdmViewport(props: DeadTdmViewportProps) {
     window.addEventListener('wheel', onWheel, { passive: true });
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', onWindowBlur);
     window.addEventListener('resize', onResize);
     renderer.domElement.addEventListener('touchstart', onTouchStart, { passive: true });
-    renderer.domElement.addEventListener('touchmove', onTouchMove, { passive: true });
+    renderer.domElement.addEventListener('touchmove', onTouchMove, { passive: false });
     renderer.domElement.addEventListener('touchend', onTouchEnd, { passive: true });
     renderer.domElement.addEventListener('touchcancel', onTouchEnd, { passive: true });
 
@@ -1494,8 +1540,27 @@ export function DeadTdmViewport(props: DeadTdmViewportProps) {
         fireLocalWeapon();
       }
 
+      // Consume right-half mobile camera drag deltas from zero-GC mobileInputBus
+      if (mobileInput.lookDeltaX !== 0 || mobileInput.lookDeltaY !== 0) {
+        const dx = mobileInput.lookDeltaX;
+        const dy = mobileInput.lookDeltaY;
+        mobileInput.lookDeltaX = 0;
+        mobileInput.lookDeltaY = 0;
+        if (!winner) {
+          ensureHorrorAudioStarted();
+          const sens = computeTouchSensitivityRad(
+            propsRef.current.graphics.cameraSensitivity,
+            getTdmScopeMultiplier(),
+          );
+          if (sens > 0) {
+            targetCamYaw -= dx * sens;
+            targetCamPitch = Math.max(-1.25, Math.min(1.22, targetCamPitch - dy * sens));
+          }
+        }
+      }
+
       // Ultra-smooth frame-rate-independent camera look damping (eliminates mouse/touch micro-stutter)
-      const camAlpha = 1 - Math.exp(-36 * dt);
+      const camAlpha = propsRef.current.graphics.smoothCamera ? 1 - Math.exp(-38 * dt) : 1;
       camYaw += (targetCamYaw - camYaw) * camAlpha;
       camPitch += (targetCamPitch - camPitch) * camAlpha;
 
@@ -1512,9 +1577,19 @@ export function DeadTdmViewport(props: DeadTdmViewportProps) {
           respawnPlayer();
         }
       } else if (!winner) {
-        const fwdInput = (keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0) - (keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0);
-        const rightInput = (keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0) - (keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0);
-        const sprinting = (keys.has('ShiftLeft') || keys.has('ShiftRight')) && fwdInput > 0 && !isAiming && stamina > 5;
+        const keyFwd =
+          (keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0) -
+          (keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0);
+        const keyRight =
+          (keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0) -
+          (keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0);
+        const fwdInput = THREE.MathUtils.clamp(keyFwd + mobileInput.moveY, -1, 1);
+        const rightInput = THREE.MathUtils.clamp(keyRight + mobileInput.moveX, -1, 1);
+        const sprinting =
+          (keys.has('ShiftLeft') || keys.has('ShiftRight') || mobileInput.sprinting) &&
+          fwdInput > 0.25 &&
+          !isAiming &&
+          stamina > 5;
 
         forwardNorm = fwdInput;
         strafeNorm = rightInput;
@@ -1536,9 +1611,11 @@ export function DeadTdmViewport(props: DeadTdmViewportProps) {
             cosY * fwdInput + sinY * rightInput,
           );
           const accelAlpha = 1 - Math.exp(-16 * dt);
-          if (_moveWish.lengthSq() > 0.001) {
-            _moveWish.normalize();
-            const baseSpeed = isAiming ? 5.2 : sprinting ? 10.8 : 8.0;
+          const wishLen = _moveWish.length();
+          if (wishLen > 0.001) {
+            const wishMag = Math.min(1, wishLen);
+            _moveWish.multiplyScalar(1 / wishLen);
+            const baseSpeed = (isAiming ? 5.2 : sprinting ? 10.8 : 8.0) * wishMag;
             playerVel.x += (_moveWish.x * baseSpeed - playerVel.x) * accelAlpha;
             playerVel.z += (_moveWish.z * baseSpeed - playerVel.z) * accelAlpha;
             moveSpeedNorm = Math.min(1, Math.hypot(playerVel.x, playerVel.z) / 9.5);
@@ -2277,7 +2354,9 @@ export function DeadTdmViewport(props: DeadTdmViewportProps) {
       window.removeEventListener('wheel', onWheel);
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', onWindowBlur);
       window.removeEventListener('resize', onResize);
+      resetMobileInput();
       renderer.domElement.removeEventListener('touchstart', onTouchStart);
       renderer.domElement.removeEventListener('touchmove', onTouchMove);
       renderer.domElement.removeEventListener('touchend', onTouchEnd);
@@ -2326,7 +2405,9 @@ export function DeadTdmViewport(props: DeadTdmViewportProps) {
     props.faceExpression,
     props.shirtSrc,
     props.pantsSrc,
-    props.graphics,
+    props.graphics.preset,
+    props.graphics.resolutionScale,
+    props.graphics.shadows,
   ]);
 
   return (

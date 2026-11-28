@@ -12,7 +12,17 @@ export interface GraphicsSettings {
   worldAnimations: WorldAnimationLevel;
   pvpBoost: boolean;
   smoothCamera: boolean;
+  /** Camera look sensitivity from 0% to 100% (default 50%) */
+  cameraSensitivity: number;
 }
+
+export const DEFAULT_CAMERA_SENSITIVITY = 50;
+
+export const CAMERA_SENSITIVITY_PRESETS = [
+  { label: 'Low', value: 25 },
+  { label: 'Medium', value: 50 },
+  { label: 'High', value: 80 },
+] as const;
 
 export const GRAPHICS_STORAGE_KEY = 'r15-studio-graphics-v1';
 
@@ -73,6 +83,7 @@ export function detectRecommendedGraphics(): GraphicsSettings {
       worldAnimations: cfg.worldAnimations,
       pvpBoost: true,
       smoothCamera: true,
+      cameraSensitivity: DEFAULT_CAMERA_SENSITIVITY,
     };
   }
 
@@ -103,6 +114,7 @@ export function detectRecommendedGraphics(): GraphicsSettings {
     worldAnimations: cfg.worldAnimations,
     pvpBoost: true,
     smoothCamera: true,
+    cameraSensitivity: DEFAULT_CAMERA_SENSITIVITY,
   };
 }
 
@@ -145,6 +157,10 @@ export function loadSavedGraphicsSettings(): GraphicsSettings {
       typeof parsed.drawDistance === 'number' && Number.isFinite(parsed.drawDistance)
         ? Math.min(2200, Math.max(220, parsed.drawDistance))
         : GRAPHICS_PRESET_CONFIGS[preset].drawDistance;
+    const cameraSensitivity =
+      typeof parsed.cameraSensitivity === 'number' && Number.isFinite(parsed.cameraSensitivity)
+        ? Math.round(Math.min(100, Math.max(0, parsed.cameraSensitivity)))
+        : DEFAULT_CAMERA_SENSITIVITY;
 
     return {
       preset,
@@ -155,6 +171,7 @@ export function loadSavedGraphicsSettings(): GraphicsSettings {
       worldAnimations,
       pvpBoost: typeof parsed.pvpBoost === 'boolean' ? parsed.pvpBoost : true,
       smoothCamera: typeof parsed.smoothCamera === 'boolean' ? parsed.smoothCamera : true,
+      cameraSensitivity,
     };
   } catch {
     return fallback;

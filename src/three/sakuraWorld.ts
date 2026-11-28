@@ -8,6 +8,12 @@ import {
   type WalkSurface,
 } from './sakuraTextures';
 import { buildSakuraHospital } from './sakuraHospital';
+import {
+  PETALFALL_TEXTURE_SLOTS,
+  buildPetalfallDistrict,
+  getPetalfallZoneName,
+  isInPetalfallDistrict,
+} from './petalfallDistrict';
 
 export interface SakuraStationInfo {
   id: string;
@@ -760,6 +766,7 @@ export function buildSakuraWorld(maxAniso = 4): SakuraWorld {
     if (Math.hypot(x + 75, z + 35) < 24 + pad) return true;
     if (x > 58 - pad && x < 92 + pad && z > -52 - pad && z < -18 + pad) return true;
     if (Math.hypot(x - 88, z + 268) < 14 + pad) return true;
+    if (isInPetalfallDistrict(x, z, pad)) return true;
     for (let i = 0; i < trackPts.length; i += 2) {
       const p = trackPts[i];
       if (Math.abs(p.x - x) < 5 + pad && Math.abs(p.z - z) < 5 + pad) return true;
@@ -3161,6 +3168,9 @@ export function buildSakuraWorld(maxAniso = 4): SakuraWorld {
   // ================= BUILD SAKURA GENERAL HOSPITAL (PVP ZONE) =================
   buildSakuraHospital(ctx, gT);
 
+  // ================= BUILD PETALFALL MEMORIAL DISTRICT (STORY EXPANSION) =================
+  const petalfallDistrict = buildPetalfallDistrict(ctx);
+
   // ---------- flush Sakura trees ----------
   {
     const tr: InstSpec[] = [];
@@ -3269,7 +3279,31 @@ export function buildSakuraWorld(maxAniso = 4): SakuraWorld {
       pools,
       false,
     );
-    LAN.forEach((a, i) => inst(SPH, BM(LANC[i]), a, false));
+    const lanternTexLoader = new THREE.TextureLoader();
+    lanternTexLoader.setCrossOrigin('anonymous');
+    const paperLanternTex = lanternTexLoader.load(PETALFALL_TEXTURE_SLOTS.paperLanternTex, (loaded) => {
+      loaded.colorSpace = THREE.SRGBColorSpace;
+      loaded.wrapS = THREE.RepeatWrapping;
+      loaded.wrapT = THREE.ClampToEdgeWrapping;
+      loaded.anisotropy = 4;
+      loaded.needsUpdate = true;
+    });
+    paperLanternTex.colorSpace = THREE.SRGBColorSpace;
+    paperLanternTex.wrapS = THREE.RepeatWrapping;
+    paperLanternTex.wrapT = THREE.ClampToEdgeWrapping;
+    paperLanternTex.anisotropy = 4;
+    const lanternTintPalette = [0xffffff, 0xffe4ea, 0xfff1d6, 0xffd6e6];
+    LAN.forEach((a, i) =>
+      inst(
+        SPH,
+        new THREE.MeshBasicMaterial({
+          map: paperLanternTex,
+          color: lanternTintPalette[i % lanternTintPalette.length],
+        }),
+        a,
+        false,
+      ),
+    );
     gp(GLOWP, 3.2, 0xffc78a);
     const sg = new THREE.BufferGeometry();
     sg.setAttribute('position', new THREE.Float32BufferAttribute(STR, 3));
@@ -3553,6 +3587,8 @@ export function buildSakuraWorld(maxAniso = 4): SakuraWorld {
     if (x > 215 && z < -220) return 'Waterfall Gorge & Shrine';
     if (x > 80 && x < 155 && z > 25 && z < 105) return 'Pagoda & Temple';
     if (x > -105 && x < -45 && z > -60 && z < -10) return 'Sakura Park';
+    const pfZone = getPetalfallZoneName(x, z);
+    if (pfZone) return pfZone;
     if (z > 140 && z < 336) return 'Hospital Avenue';
     return 'Sakura Village Centre';
   };
@@ -3802,6 +3838,20 @@ export function buildSakuraWorld(maxAniso = 4): SakuraWorld {
       ] as Array<[string, number, number]>
     ).forEach((a) => x.fillText(a[0], mx(a[1]), mz(a[2])));
 
+    // Petalfall Memorial District (Station, Memory Wall, Empty Bench)
+    x.fillStyle = '#4a2442';
+    x.fillRect(mx(-118), mz(196), 38 * MS, 64 * MS);
+    x.fillStyle = '#7c2d5e';
+    x.fillRect(mx(-66), mz(182), 36 * MS, 20 * MS);
+    x.beginPath();
+    x.arc(mx(-48), mz(258), 13 * MS, 0, TAU);
+    x.fill();
+    x.fillStyle = '#9ca3af';
+    x.fillRect(mx(-84), mz(224), 78 * MS, Math.max(2, 8 * MS));
+    x.fillStyle = '#f9a8d4';
+    x.font = 'bold 7px sans-serif';
+    x.fillText('PETALFALL', mx(-74), mz(227));
+
     x.fillStyle = '#fecaca';
     x.font = 'bold 9px sans-serif';
     x.fillText('⚔ HOSPITAL PVP', mx(0), mz(375));
@@ -3992,6 +4042,7 @@ export function buildSakuraWorld(maxAniso = 4): SakuraWorld {
     update,
     drawMinimap,
     dispose: () => {
+      petalfallDistrict.dispose();
       ctx.dispose();
     },
   };
