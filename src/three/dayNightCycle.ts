@@ -10,6 +10,18 @@ export const FUJI_BACKDROP_NIGHT_URL =
   'https://res.cloudinary.com/xbicmhte/image/upload/v1792937955/fuji_backdrop.png';
 export const PANO_NIGHT_FUJI_URL =
   'https://res.cloudinary.com/xbicmhte/image/upload/v1792938064/pano_night_fuji.png';
+export const LOBBY_FLOOR_URL =
+  'https://res.cloudinary.com/xbicmhte/image/upload/v1795955255/bottom_img.png';
+export const LOBBY_BG_DAY_URL =
+  'https://res.cloudinary.com/xbicmhte/image/upload/v1795956606/lobby_bg_day.png';
+export const PLINTH_GRASS_TOP_URL =
+  'https://res.cloudinary.com/xbicmhte/image/upload/v1795956565/plinth_grass_top.png';
+export const PLINTH_STONE_RIM_URL =
+  'https://res.cloudinary.com/xbicmhte/image/upload/v1795956576/plinth_stone_rim.png';
+export const LOBBY_GRASS_TUFT_URL =
+  'https://res.cloudinary.com/xbicmhte/image/upload/v1795956582/lobby_grass_tuft.png';
+export const LOBBY_SAKURA_FLOWER_URL =
+  'https://res.cloudinary.com/xbicmhte/image/upload/v1795956592/lobby_sakura_flower_cluster.png';
 
 const STORAGE_KEY = 'sakura_time_of_day_mode_v1';
 
@@ -103,15 +115,15 @@ export function evaluateDayNightState(
   } else if (mode === 'night') {
     dayFactor = 0;
     phaseLabel = 'Night';
-  } else if (localHour >= 5.5 && localHour < 7.0) {
-    dayFactor = smoothstep(5.5, 7.0, localHour);
+  } else if (localHour >= 5.5 && localHour < 6.5) {
+    dayFactor = smoothstep(5.5, 6.5, localHour);
     phaseLabel = dayFactor >= 0.7 ? 'Day' : 'Sunrise';
-  } else if (localHour >= 7.0 && localHour < 17.5) {
+  } else if (localHour >= 6.5 && localHour < 18.5) {
     dayFactor = 1;
     phaseLabel = 'Day';
-  } else if (localHour >= 17.5 && localHour < 19.0) {
-    dayFactor = 1 - smoothstep(17.5, 19.0, localHour);
-    phaseLabel = dayFactor <= 0.3 ? 'Night' : 'Sunset';
+  } else if (localHour >= 18.5 && localHour < 19.75) {
+    dayFactor = 1 - smoothstep(18.5, 19.75, localHour);
+    phaseLabel = dayFactor <= 0.28 ? 'Night' : 'Sunset';
   } else {
     dayFactor = 0;
     phaseLabel = 'Night';

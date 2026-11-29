@@ -21,10 +21,12 @@ import { StagePropsManager } from '../three/stageProps';
 import { computeEffectivePixelRatio, type GraphicsSettings } from '../types/graphics';
 import {
   evaluateDayNightState,
-  FUJI_BACKDROP_DAY_URL,
   FUJI_BACKDROP_NIGHT_URL,
+  LOBBY_BG_DAY_URL,
+  LOBBY_FLOOR_URL,
   type TimeOfDayMode,
 } from '../three/dayNightCycle';
+import { createLobbyGardenPlinth } from '../three/lobbyGardenPlinth';
 
 export interface Viewport3DProps {
   animation: AnimationName;
@@ -165,6 +167,27 @@ function createContactShadowTexture(): THREE.CanvasTexture {
   grad.addColorStop(0, 'rgba(0, 0, 0, 0.56)');
   grad.addColorStop(0.5, 'rgba(0, 0, 0, 0.24)');
   grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, size, size);
+  const tex = new THREE.CanvasTexture(c);
+  tex.needsUpdate = true;
+  return tex;
+}
+
+function createRadialFloorFadeAlphaMap(): THREE.CanvasTexture {
+  const size = 256;
+  const c = document.createElement('canvas');
+  c.width = size;
+  c.height = size;
+  const ctx = c.getContext('2d')!;
+  ctx.fillStyle = '#000000';
+  ctx.fillRect(0, 0, size, size);
+  const half = size / 2;
+  const grad = ctx.createRadialGradient(half, half, half * 0.68, half, half, half * 0.99);
+  grad.addColorStop(0, '#ffffff');
+  grad.addColorStop(0.55, '#dcdcdc');
+  grad.addColorStop(0.85, '#555555');
+  grad.addColorStop(1, '#000000');
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, size, size);
   const tex = new THREE.CanvasTexture(c);
@@ -439,6 +462,7 @@ export function Viewport3D(props: Viewport3DProps) {
     const floorMesh = new THREE.Mesh(floorGeo, floorMat);
     floorMesh.position.y = -0.4;
     floorMesh.receiveShadow = true;
+    floorMesh.visible = !(!propsRef.current.vaultOpen && propsRef.current.studioTheme === 'obsidian');
     stageGroup.add(floorMesh);
 
     // Panoramic Mt. Fuji Lobby Backdrop (Day/Night crossfade behind Lobby turntable)
@@ -446,16 +470,43 @@ export function Viewport3D(props: Viewport3DProps) {
     texLoader.setCrossOrigin('anonymous');
     const fujiNightTex = texLoader.load(FUJI_BACKDROP_NIGHT_URL);
     fujiNightTex.colorSpace = THREE.SRGBColorSpace;
-    const fujiDayTex = texLoader.load(FUJI_BACKDROP_DAY_URL);
+    const fujiDayTex = texLoader.load(LOBBY_BG_DAY_URL);
     fujiDayTex.colorSpace = THREE.SRGBColorSpace;
+    const lobbyFloorTex = texLoader.load(LOBBY_FLOOR_URL);
+    lobbyFloorTex.colorSpace = THREE.SRGBColorSpace;
+    lobbyFloorTex.anisotropy = maxAniso;
+    lobbyFloorTex.wrapS = THREE.ClampToEdgeWrapping;
+    lobbyFloorTex.wrapT = THREE.ClampToEdgeWrapping;
+
+    const lobbyGroundAlphaTex = createRadialFloorFadeAlphaMap();
+    const lobbyGroundMat = new THREE.MeshStandardMaterial({
+      map: lobbyFloorTex,
+      alphaMap: lobbyGroundAlphaTex,
+      color: 0xffffff,
+      roughness: 0.88,
+      metalness: 0.04,
+      transparent: true,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    });
+    const lobbyGroundGeo = new THREE.PlaneGeometry(66, 66);
+    lobbyGroundGeo.rotateX(-Math.PI / 2);
+    const lobbyGroundMesh = new THREE.Mesh(lobbyGroundGeo, lobbyGroundMat);
+    lobbyGroundMesh.position.y = -0.392;
+    lobbyGroundMesh.receiveShadow = true;
+    lobbyGroundMesh.visible =
+      !propsRef.current.vaultOpen && propsRef.current.studioTheme === 'obsidian';
+    stageGroup.add(lobbyGroundMesh);
 
     const fujiBackdropGroup = new THREE.Group();
-    const fujiBackdropGeo = new THREE.PlaneGeometry(54, 30, 28, 1);
+    const fujiBackdropGeo = new THREE.PlaneGeometry(68, 38, 28, 1);
     const fujiPos = fujiBackdropGeo.attributes.position;
     for (let i = 0; i < fujiPos.count; i++) {
       const px = fujiPos.getX(i);
       // Gentle cinematic curve wrapping subtly around the avatar
-      const curveZ = (px * px) * 0.011;
+      const curveZ = (px * px) * 0.0085;
       fujiPos.setZ(i, curveZ);
     }
     fujiBackdropGeo.computeVertexNormals();
@@ -474,7 +525,7 @@ export function Viewport3D(props: Viewport3DProps) {
       depthWrite: false,
     });
     const fujiNightMesh = new THREE.Mesh(fujiBackdropGeo, fujiNightMat);
-    fujiNightMesh.position.set(0, 6.4, -29);
+    fujiNightMesh.position.set(0, 6.2, -31.5);
     fujiNightMesh.renderOrder = -2;
     fujiBackdropGroup.add(fujiNightMesh);
 
@@ -487,7 +538,7 @@ export function Viewport3D(props: Viewport3DProps) {
       depthWrite: false,
     });
     const fujiDayMesh = new THREE.Mesh(fujiBackdropGeo, fujiDayMat);
-    fujiDayMesh.position.set(0, 6.4, -28.6);
+    fujiDayMesh.position.set(0, 6.2, -31.0);
     fujiDayMesh.renderOrder = -1;
     fujiBackdropGroup.add(fujiDayMesh);
     fujiBackdropGroup.visible =
@@ -498,6 +549,9 @@ export function Viewport3D(props: Viewport3DProps) {
     const _lobbyFogColor = new THREE.Color(initialPal.fog);
     const _lobbyFloorColor = new THREE.Color(initialPal.plinthTop);
     const _lobbyFloorDayTint = new THREE.Color(0x9bc4df);
+    const _lobbyGroundTint = new THREE.Color(0xffffff);
+    const _lobbyGroundDayColor = new THREE.Color(0xffffff);
+    const _lobbyGroundGoldenColor = new THREE.Color(0xffd8b6);
     const _lobbyHemiSky = new THREE.Color(initialPal.hemiSky);
     const _lobbyHemiGround = new THREE.Color(initialPal.hemiGround);
     const _lobbyKeyColor = new THREE.Color(0xfff4e6);
@@ -517,7 +571,14 @@ export function Viewport3D(props: Viewport3DProps) {
     dialGeo.rotateX(-Math.PI / 2);
     const dialMesh = new THREE.Mesh(dialGeo, dialMat);
     dialMesh.position.y = 0.004;
+    dialMesh.visible = !(!propsRef.current.vaultOpen && propsRef.current.studioTheme === 'obsidian');
     stageGroup.add(dialMesh);
+
+    // 3D Grass, Mossy Stone & Blooming Sakura Flower Garden overlay on the Lobby plinth
+    const lobbyGardenPlinth = createLobbyGardenPlinth(maxAniso);
+    lobbyGardenPlinth.group.visible =
+      !propsRef.current.vaultOpen && propsRef.current.studioTheme === 'obsidian';
+    stageGroup.add(lobbyGardenPlinth.group);
 
     // Contact shadow plane directly under feet
     const contactTex = createContactShadowTexture();
@@ -778,6 +839,10 @@ export function Viewport3D(props: Viewport3DProps) {
       // Real-Time Day / Night Mt. Fuji Lobby Backdrop & Lighting
       const showLobbyScenic = !cur.vaultOpen && cur.studioTheme === 'obsidian';
       fujiBackdropGroup.visible = showLobbyScenic;
+      lobbyGroundMesh.visible = showLobbyScenic;
+      floorMesh.visible = !showLobbyScenic;
+      lobbyGardenPlinth.group.visible = showLobbyScenic;
+      dialMesh.visible = !showLobbyScenic;
       if (showLobbyScenic) {
         const desiredMode: TimeOfDayMode = cur.timeOfDayMode ?? 'auto';
         if (desiredMode !== lastLobbyTimeMode || now - lastLobbyDnPollMs >= 2000) {
@@ -786,9 +851,21 @@ export function Viewport3D(props: Viewport3DProps) {
           targetLobbyDn = evaluateDayNightState(desiredMode);
         }
         lobbyDayFactor = THREE.MathUtils.damp(lobbyDayFactor, targetLobbyDn.dayFactor, 3.6, rawDelta);
-        fujiDayMat.opacity = lobbyDayFactor;
-        fujiDayMesh.visible = lobbyDayFactor > 0.01;
+
+        // Keep lobby_bg_day 100% opaque in Day & early Sunset so night stars/moon never bleed through
+        const skyDayOpacity = THREE.MathUtils.smoothstep(lobbyDayFactor, 0.06, 0.56);
+        fujiDayMat.opacity = skyDayOpacity;
+        fujiDayMesh.visible = skyDayOpacity > 0.01;
+        fujiNightMesh.visible = skyDayOpacity < 0.99;
+
+        // Warm golden-hour sky tint during sunrise/sunset instead of ghostly night bleed
+        fujiDayMat.color.setHex(0xffffff);
+        if (targetLobbyDn.goldenFactor > 0.01) {
+          fujiDayMat.color.lerp(_lobbyGroundGoldenColor, targetLobbyDn.goldenFactor * 0.35);
+        }
+
         fujiBackdropGroup.rotation.y = Math.atan2(camera.position.x, camera.position.z);
+        lobbyGardenPlinth.update(now * 0.001, lobbyDayFactor, targetLobbyDn.goldenFactor);
 
         const blendRate = wasLobbyScenic ? 1 - Math.exp(-3.6 * rawDelta) : 1;
         _lobbyBgColor.setHex(targetLobbyDn.skyBgHex);
@@ -797,6 +874,10 @@ export function Viewport3D(props: Viewport3DProps) {
           _lobbyFloorDayTint,
           Math.max(0, lobbyDayFactor - 0.35) * 0.45,
         );
+        _lobbyGroundTint.setHex(0x2b395c).lerp(_lobbyGroundDayColor, lobbyDayFactor);
+        if (targetLobbyDn.goldenFactor > 0.01) {
+          _lobbyGroundTint.lerp(_lobbyGroundGoldenColor, targetLobbyDn.goldenFactor * 0.38);
+        }
         _lobbyHemiSky.setHex(targetLobbyDn.hemiSkyHex);
         _lobbyHemiGround.setHex(targetLobbyDn.hemiGroundHex);
         _lobbyKeyColor.setHex(targetLobbyDn.sunHex);
@@ -807,21 +888,34 @@ export function Viewport3D(props: Viewport3DProps) {
         }
         if (scene.fog instanceof THREE.FogExp2) {
           scene.fog.color.lerp(_lobbyFogColor, blendRate);
-          scene.fog.density = THREE.MathUtils.lerp(0.016, 0.011, lobbyDayFactor);
+          scene.fog.density = THREE.MathUtils.lerp(0.015, 0.0085, lobbyDayFactor);
         }
         floorMat.color.lerp(_lobbyFloorColor, blendRate);
+        lobbyGroundMat.color.lerp(_lobbyGroundTint, blendRate);
         hemiLight.color.lerp(_lobbyHemiSky, blendRate);
         hemiLight.groundColor.lerp(_lobbyHemiGround, blendRate);
         hemiLight.intensity = THREE.MathUtils.damp(
           hemiLight.intensity,
-          THREE.MathUtils.lerp(0.78, 1.18, lobbyDayFactor),
+          THREE.MathUtils.lerp(0.42, 1.18, lobbyDayFactor),
           3.6,
           rawDelta,
         );
         keyLight.color.lerp(_lobbyKeyColor, blendRate);
         keyLight.intensity = THREE.MathUtils.damp(
           keyLight.intensity,
-          THREE.MathUtils.lerp(1.75, 2.25, lobbyDayFactor),
+          THREE.MathUtils.lerp(1.05, 2.25, lobbyDayFactor),
+          3.6,
+          rawDelta,
+        );
+        fillLight.intensity = THREE.MathUtils.damp(
+          fillLight.intensity,
+          THREE.MathUtils.lerp(0.12, 0.45, lobbyDayFactor),
+          3.6,
+          rawDelta,
+        );
+        scene.environmentIntensity = THREE.MathUtils.damp(
+          scene.environmentIntensity,
+          THREE.MathUtils.lerp(0.22, 0.68, lobbyDayFactor),
           3.6,
           rawDelta,
         );
@@ -840,6 +934,8 @@ export function Viewport3D(props: Viewport3DProps) {
         hemiLight.intensity = 0.72;
         keyLight.color.setHex(0xfff4e6);
         keyLight.intensity = 1.85;
+        fillLight.intensity = 0.42;
+        scene.environmentIntensity = 0.65;
         rimLight.color.setHex(0x93c5fd);
         wasLobbyScenic = false;
       }
@@ -887,6 +983,11 @@ export function Viewport3D(props: Viewport3DProps) {
       subBaseGeo.dispose();
       floorGeo.dispose();
       floorMat.dispose();
+      lobbyGroundGeo.dispose();
+      lobbyGroundMat.dispose();
+      lobbyFloorTex.dispose();
+      lobbyGroundAlphaTex.dispose();
+      lobbyGardenPlinth.dispose();
       fujiBackdropGeo.dispose();
       fujiNightMat.dispose();
       fujiDayMat.dispose();
