@@ -10,12 +10,14 @@ import {
   MessageSquare,
   Play,
   Shirt,
+  ShoppingBag,
   Skull,
   Smile,
   Sparkles,
   Swords,
   UserRound,
   Users,
+  Waves,
 } from 'lucide-react';
 import type { AnimationName, BodyType, EmoteName } from '../types/rig';
 import { EMOTE_CATALOG } from '../types/rig';
@@ -51,6 +53,8 @@ interface LobbyOverlayProps {
   onOpenVaultTab: (tab: 'outfits' | 'items' | 'emotes') => void;
   onStartBattle: () => void;
   onStartDeadTdm: () => void;
+  onStartVikiki: () => void;
+  onStartMall: () => void;
   lobbyPerspective: CameraPerspective;
   onChangeLobbyPerspective: (p: CameraPerspective) => void;
 }
@@ -77,6 +81,8 @@ export function LobbyOverlay({
   onOpenVaultTab,
   onStartBattle,
   onStartDeadTdm,
+  onStartVikiki,
+  onStartMall,
   lobbyPerspective,
   onChangeLobbyPerspective,
 }: LobbyOverlayProps) {
@@ -320,23 +326,23 @@ export function LobbyOverlay({
             onClick={onOpenWorldChat}
             className="flex items-center gap-1.5 px-2.5 h-7 lg:h-8 rounded-full text-left max-w-[185px] sm:max-w-[235px] lg:max-w-[320px] min-w-0"
           >
-            <Globe className="w-3.5 h-3.5 text-white shrink-0" />
-            <span className="text-[10px] font-mono text-amber-300 font-bold shrink-0">[World]</span>
-            <span className="text-[11px] text-white/95 truncate">
+            <Globe className="w-3.5 h-3.5 text-white/85 shrink-0" />
+            <span className="text-[10px] font-bold text-white shrink-0">[Global]</span>
+            <span className="text-[11px] text-white/85 truncate">
               {latestWorldMsg
                 ? `${latestWorldMsg.senderName}: ${latestWorldMsg.text}`
-                : 'Tap to open World Chat...'}
+                : 'To chat click here...'}
             </span>
           </GameButton>
 
           <GameButton
             variant="glass"
             onClick={() => onOpenDirectChat(social.friends[0]?.friendUid ?? '')}
-            title="Open Private 1-on-1 Direct Messages"
-            className="h-7 lg:h-8 px-2 lg:px-2.5 rounded-full text-[10px] lg:text-[11px] font-bold uppercase tracking-wider flex items-center gap-1 shrink-0"
+            title="Open Private Whisper Messages"
+            className="h-7 lg:h-8 px-2 lg:px-2.5 rounded-full text-[10px] lg:text-[11px] font-bold tracking-wide flex items-center gap-1 shrink-0"
           >
             <MessageSquare className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">DM</span>
+            <span className="hidden sm:inline">Private</span>
           </GameButton>
         </div>
 
@@ -409,6 +415,28 @@ export function LobbyOverlay({
             {lobbyPerspective === 'fpp' ? 'First Person (FPP)' : 'Third Person (TPP)'}
           </span>
         </GameButton>
+
+        {/* /MALL Sakura Grand Mall (Indian Rupees Shopping + Cashier Job) */}
+        <GameButton
+          variant="glass"
+          onClick={onStartMall}
+          className="w-full h-8 lg:h-9 px-3 rounded-full font-display text-[10px] lg:text-xs font-black tracking-[0.08em] uppercase flex items-center justify-center gap-1.5 border border-pink-300/75 bg-pink-950/80 hover:bg-pink-900/90 text-pink-100 shadow-[0_4px_16px_rgba(236,72,153,0.35)]"
+        >
+          <ShoppingBag className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+          <span className="truncate">/MALL · GRAND MALL (₹)</span>
+        </GameButton>
+
+        {/* /VIKIKI 1.6 km Japanese Coastal Open World Entry (Admin Only) */}
+        {isAdmin && (
+          <GameButton
+            variant="glass"
+            onClick={onStartVikiki}
+            className="w-full h-8 lg:h-9 px-3 rounded-full font-display text-[10px] lg:text-xs font-black tracking-[0.1em] uppercase flex items-center justify-center gap-1.5 border border-sky-300/70 bg-sky-950/75 hover:bg-sky-900/85 text-sky-100 shadow-[0_4px_16px_rgba(14,165,233,0.32)]"
+          >
+            <Waves className="w-3.5 h-3.5 text-sky-300 shrink-0" />
+            <span className="truncate">/VIKIKI · COAST CITY</span>
+          </GameButton>
+        )}
 
         {/* /DEAD Abandoned Broken Hospital 40-Kill Horror TDM Entry */}
         <GameButton

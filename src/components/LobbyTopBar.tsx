@@ -8,9 +8,11 @@ import {
   Maximize2,
   MessageSquare,
   Minimize2,
+  Moon,
   Plus,
   Shield,
   SlidersHorizontal,
+  Sun,
   Users,
   Volume2,
   VolumeX,
@@ -19,6 +21,7 @@ import {
 import type { User } from 'firebase/auth';
 import type { AppMode } from '../types/arena';
 import { getPrimeLevel, type PlayerEconomyProfile } from '../types/economy';
+import { evaluateDayNightState, type TimeOfDayMode } from '../three/dayNightCycle';
 import { GameButton } from './GameButton';
 
 interface LobbyTopBarProps {
@@ -43,6 +46,8 @@ interface LobbyTopBarProps {
   isFullscreen: boolean;
   onToggleFullscreen: () => void;
   onOpenGraphics: () => void;
+  timeOfDayMode: TimeOfDayMode;
+  onCycleTimeOfDay: () => void;
   onSignIn: () => void;
   onSignOut: () => void;
   onOpenAdminPanel: () => void;
@@ -70,12 +75,21 @@ export function LobbyTopBar({
   isFullscreen,
   onToggleFullscreen,
   onOpenGraphics,
+  timeOfDayMode,
+  onCycleTimeOfDay,
   onSignIn,
   onSignOut,
   onOpenAdminPanel,
 }: LobbyTopBarProps) {
   const prime = getPrimeLevel(profile.primePoints);
   const playerLevel = Math.min(99, 10 + Math.floor(profile.totalKills / 2) + prime.level * 5);
+  const dnNow = evaluateDayNightState(timeOfDayMode);
+  const timeLabel =
+    timeOfDayMode === 'auto'
+      ? `Auto · ${dnNow.phaseLabel}`
+      : timeOfDayMode === 'day'
+        ? 'Day'
+        : 'Night';
 
   const screenTitle =
     appMode === 'character'
@@ -197,9 +211,10 @@ export function LobbyTopBar({
             <GameButton
               variant="glass"
               onClick={onOpenAdminPanel}
-              className="hidden xl:flex items-center gap-1 px-2.5 h-8 rounded-full text-amber-200 text-[11px] font-bold tracking-wide whitespace-nowrap shrink-0"
+              title="Open Admin Dashboard (Joined Players & GTA Controls)"
+              className="flex items-center gap-1 px-2 lg:px-2.5 h-7 lg:h-8 rounded-full text-amber-200 text-[10px] lg:text-[11px] font-bold tracking-wide whitespace-nowrap shrink-0 border-amber-300/45"
             >
-              <InfinityIcon className="w-3 h-3" />
+              <Crown className="w-3 h-3 text-amber-300" />
               <span>Admin</span>
             </GameButton>
           </>
@@ -279,6 +294,21 @@ export function LobbyTopBar({
             </GameButton>
           </>
         )}
+
+        <GameButton
+          variant={timeOfDayMode === 'day' ? 'active' : 'glass'}
+          onClick={onCycleTimeOfDay}
+          aria-label={`Sky mode: ${timeLabel} (click to switch Auto / Day / Night)`}
+          title={`Sky: ${timeLabel} — Tap to switch Auto / Day / Night`}
+          className="flex items-center justify-center gap-1 px-2 lg:px-2.5 h-7 lg:h-8 rounded-full text-[10px] lg:text-[11px] font-bold whitespace-nowrap shrink-0"
+        >
+          {dnNow.isDay ? (
+            <Sun className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+          ) : (
+            <Moon className="w-3.5 h-3.5 text-sky-300 shrink-0" />
+          )}
+          <span className="hidden sm:inline">{timeLabel}</span>
+        </GameButton>
 
         <GameButton
           variant="glass"

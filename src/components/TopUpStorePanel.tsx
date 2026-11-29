@@ -9,6 +9,7 @@ import {
   Landmark,
   Receipt,
   RefreshCw,
+  ShieldAlert,
   ShieldCheck,
   Smartphone,
   Sparkles,
@@ -46,6 +47,17 @@ interface TopUpStorePanelProps {
   onAdminGrantCurrency: (diamonds: number, gold: number) => Promise<void>;
   onAdminUnlockAll: () => Promise<void>;
   onAdminResetInventory: () => Promise<void>;
+  gtaEnabled?: boolean;
+  gtaToggling?: boolean;
+  gtaWsConnected?: boolean;
+  gtaCounts?: {
+    pedestrians: number;
+    riders: number;
+    police: number;
+    wantedPlayers: number;
+  };
+  gtaToggleError?: string | null;
+  onToggleGtaMode?: (nextEnabled: boolean) => Promise<void>;
 }
 
 function DiamondPackArtwork({ tier }: { tier: TopUpPack['tier'] }) {
@@ -128,6 +140,12 @@ export function TopUpStorePanel({
   onAdminGrantCurrency,
   onAdminUnlockAll,
   onAdminResetInventory,
+  gtaEnabled = false,
+  gtaToggling = false,
+  gtaWsConnected = false,
+  gtaCounts,
+  gtaToggleError = null,
+  onToggleGtaMode,
 }: TopUpStorePanelProps) {
   const [activeTab, setActiveTab] = useState<StoreTab>(initialTab);
   const [checkoutTarget, setCheckoutTarget] = useState<
@@ -632,6 +650,107 @@ export function TopUpStorePanel({
                   </button>
                 </div>
               </div>
+
+              {/* Global GTA Mode Switch (Server-Authoritative & Broadcasted Live to All Players) */}
+              {onToggleGtaMode && (
+                <div
+                  className={`p-5 rounded-[4px] border space-y-4 transition-colors ${
+                    gtaEnabled
+                      ? 'bg-gradient-to-r from-[#2c1018]/95 via-[#1f1324]/95 to-[#10182b]/95 border-rose-400/60'
+                      : 'bg-[#121420]/95 border-white/15'
+                  }`}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <div className="flex items-center gap-2 font-display text-lg font-black uppercase text-white">
+                        <ShieldAlert
+                          className={`w-5 h-5 ${gtaEnabled ? 'text-rose-400' : 'text-slate-400'}`}
+                        />
+                        <span>Sakura City GTA Mode (Admin Only)</span>
+                        <span
+                          className={`px-2 py-0.5 rounded text-[10px] font-black tracking-wider ${
+                            gtaEnabled
+                              ? 'bg-rose-500 text-white'
+                              : 'bg-white/10 text-slate-300'
+                          }`}
+                        >
+                          {gtaEnabled ? 'ACTIVE' : 'OFF (DEFAULT)'}
+                        </span>
+                      </div>
+                      <p className="text-xs text-slate-300 mt-1 max-w-xl">
+                        Strictly Admin-only mode (OFF for regular players). When ON, spawns living
+                        street NPCs, shop visitors, and bicycle/scooter riders you can pull off and
+                        steal into your Bag — with no police chases or wanted stars.
+                      </p>
+                    </div>
+
+                    <button
+                      type="button"
+                      disabled={gtaToggling}
+                      onClick={() => void onToggleGtaMode(!gtaEnabled)}
+                      className={`px-4 py-2.5 rounded-[4px] font-display text-xs font-black uppercase tracking-wider flex items-center gap-2 cursor-pointer transition-colors disabled:opacity-60 ${
+                        gtaEnabled
+                          ? 'bg-rose-500 hover:bg-rose-400 text-white'
+                          : 'bg-emerald-400 hover:bg-emerald-300 text-slate-950'
+                      }`}
+                    >
+                      <ShieldAlert className="w-4 h-4" />
+                      <span>
+                        {gtaToggling
+                          ? 'Syncing...'
+                          : gtaEnabled
+                            ? 'GTA Mode: ON (Click to Turn OFF)'
+                            : 'GTA Mode: OFF (Click to Turn ON)'}
+                      </span>
+                    </button>
+                  </div>
+
+                  {gtaToggleError && (
+                    <div className="px-3 py-2 rounded bg-rose-500/20 border border-rose-400/40 text-xs text-rose-200 font-semibold">
+                      {gtaToggleError}
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 pt-2 border-t border-white/10 text-center">
+                    <div className="p-2.5 rounded bg-white/[0.04] border border-white/10">
+                      <div className="text-[10px] text-slate-400 uppercase font-bold">
+                        Live Socket
+                      </div>
+                      <div
+                        className={`text-xs font-black mt-0.5 ${
+                          gtaWsConnected ? 'text-emerald-300' : 'text-amber-300'
+                        }`}
+                      >
+                        {gtaWsConnected ? 'Connected' : 'Reconnecting'}
+                      </div>
+                    </div>
+                    <div className="p-2.5 rounded bg-white/[0.04] border border-white/10">
+                      <div className="text-[10px] text-slate-400 uppercase font-bold">
+                        Pedestrians
+                      </div>
+                      <div className="text-xs font-black text-white mt-0.5 tabular-nums">
+                        {gtaCounts?.pedestrians ?? 0}
+                      </div>
+                    </div>
+                    <div className="p-2.5 rounded bg-white/[0.04] border border-white/10">
+                      <div className="text-[10px] text-slate-400 uppercase font-bold">
+                        Road Riders
+                      </div>
+                      <div className="text-xs font-black text-sky-300 mt-0.5 tabular-nums">
+                        {gtaCounts?.riders ?? 0}
+                      </div>
+                    </div>
+                    <div className="p-2.5 rounded bg-white/[0.04] border border-white/10">
+                      <div className="text-[10px] text-slate-400 uppercase font-bold">
+                        Active Police
+                      </div>
+                      <div className="text-xs font-black text-rose-300 mt-0.5 tabular-nums">
+                        {gtaCounts?.police ?? 0}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
             </div>
           )}
         </section>

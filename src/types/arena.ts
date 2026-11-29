@@ -8,6 +8,8 @@ export type AppMode =
   | 'topup'
   | 'arena'
   | 'dead'
+  | 'vikiki'
+  | 'mall'
   | 'profile'
   | 'about';
 
@@ -289,6 +291,7 @@ export interface ArenaHudSnapshot {
   activeVehicle?: SakuraVehicleId | null;
   vehicleSpeedKmh?: number;
   vehicleBoosting?: boolean;
+  isAdminFlying?: boolean;
   zoneToast: string | null;
   playerX: number;
   playerY: number;
@@ -316,6 +319,10 @@ export interface ArenaCommandBridge {
   triggerShowcaseEmote: (anim: AnimationName | null) => void;
   selectVehicle?: (vehicle: SakuraVehicleId | null) => void;
   setVehicleBoostHeld?: (active: boolean) => void;
+  triggerGtaSteal?: () => void;
+  mountGtaStolenVehicle?: (vehicle: 'cycle' | 'scooter') => void;
+  toggleAdminFly?: () => void;
+  setFlyVertical?: (dir: -1 | 0 | 1) => void;
   resetPlayer: () => void;
   respawnNow: () => void;
   teleportToSpot: (spotId: string) => void;

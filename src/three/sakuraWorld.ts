@@ -95,6 +95,8 @@ export interface SakuraWorld {
       pvpBoost?: boolean;
       farDistance?: number;
       shadowsEnabled?: boolean;
+      dayFactor?: number;
+      sunOffset?: { x: number; y: number; z: number };
     },
   ) => void;
   drawMinimap: (
@@ -226,10 +228,14 @@ export function buildSakuraWorld(maxAniso = 4): SakuraWorld {
     return new THREE.ShapeGeometry(sh).rotateX(-PI / 2);
   };
 
-  // ---------- sky, moon, stars, clouds, mountains ----------
+  // ---------- sky, moon, stars, clouds, mountains (Real-Time Day + Night Dual Dome) ----------
   const backdrop: THREE.Object3D[] = [];
   let sky: THREE.Mesh;
+  let skyDay: THREE.Mesh;
+  let skyDayMat: THREE.MeshBasicMaterial;
   let starsField: THREE.Points;
+  let starsMat: THREE.PointsMaterial;
+  let nightCloudSprites: THREE.Sprite[] = [];
   {
     const c = cvs(8, 512);
     const x = c.getContext('2d')!;
@@ -248,7 +254,7 @@ export function buildSakuraWorld(maxAniso = 4): SakuraWorld {
     x.fillRect(0, 0, 8, 512);
     sky = ns(
       mesh(
-        new THREE.SphereGeometry(1100, 24, 16),
+        new THREE.SphereGeometry(1100, 28, 18),
         new THREE.MeshBasicMaterial({
           map: ct(c),
           side: THREE.BackSide,
@@ -257,7 +263,34 @@ export function buildSakuraWorld(maxAniso = 4): SakuraWorld {
         }),
       ),
     );
-    sky.renderOrder = -2;
+    sky.renderOrder = -3;
+
+    // Daytime crisp spring sky gradient fallback (replaced by 2K pano_day_fuji once loaded)
+    const cDay = cvs(8, 512);
+    const xDay = cDay.getContext('2d')!;
+    const gDay = xDay.createLinearGradient(0, 0, 0, 512);
+    (
+      [
+        [0, '#2c7be5'],
+        [0.25, '#5ca9f5'],
+        [0.42, '#9bd2fb'],
+        [0.5, '#d6edff'],
+        [1, '#e8f5ff'],
+      ] as Array<[number, string]>
+    ).forEach((a) => gDay.addColorStop(a[0], a[1]));
+    xDay.fillStyle = gDay;
+    xDay.fillRect(0, 0, 8, 512);
+    skyDayMat = new THREE.MeshBasicMaterial({
+      map: ct(cDay),
+      side: THREE.BackSide,
+      fog: false,
+      depthWrite: false,
+      transparent: true,
+      opacity: 0,
+    });
+    skyDay = ns(mesh(new THREE.SphereGeometry(1090, 28, 18), skyDayMat));
+    skyDay.renderOrder = -2;
+    skyDay.visible = false;
 
     const p: number[] = [];
     for (let i = 0; i < 600; i++) {
@@ -271,20 +304,16 @@ export function buildSakuraWorld(maxAniso = 4): SakuraWorld {
     }
     const g2 = new THREE.BufferGeometry();
     g2.setAttribute('position', new THREE.Float32BufferAttribute(p, 3));
-    starsField = ns(
-      new THREE.Points(
-        g2,
-        new THREE.PointsMaterial({
-          size: 2.2,
-          map: GL,
-          transparent: true,
-          depthWrite: false,
-          fog: false,
-          sizeAttenuation: false,
-          opacity: 0.8,
-        }),
-      ),
-    );
+    starsMat = new THREE.PointsMaterial({
+      size: 2.2,
+      map: GL,
+      transparent: true,
+      depthWrite: false,
+      fog: false,
+      sizeAttenuation: false,
+      opacity: 0.8,
+    });
+    starsField = ns(new THREE.Points(g2, starsMat));
     root.add(starsField);
 
     const sc = cvs(256, 256);
@@ -320,6 +349,7 @@ export function buildSakuraWorld(maxAniso = 4): SakuraWorld {
       s.scale.set(rg(260, 420), rg(60, 110), 1);
       s.position.set(Math.cos(a) * r, rg(120, 260), Math.sin(a) * r);
       root.add(s);
+      nightCloudSprites.push(s);
     }
   }
   {
@@ -376,6 +406,9 @@ export function buildSakuraWorld(maxAniso = 4): SakuraWorld {
   }
 
   let PANO = false;
+  let nightEnvTex: THREE.Texture | null = null;
+  let dayEnvTex: THREE.Texture | null = null;
+  let activeEnvIsDay: boolean | null = null;
   const envOf = (t: THREE.Texture) => {
     const e = t.clone();
     e.mapping = THREE.EquirectangularReflectionMapping;
@@ -385,7 +418,10 @@ export function buildSakuraWorld(maxAniso = 4): SakuraWorld {
     return e;
   };
   const skyMat = sky.material as THREE.MeshBasicMaterial;
-  if (skyMat.map) applyEnv(envOf(skyMat.map));
+  if (skyMat.map) {
+    nightEnvTex = envOf(skyMat.map);
+    applyEnv(nightEnvTex);
+  }
   withTex(
     'pano_night_fuji',
     (t) => {
@@ -395,7 +431,27 @@ export function buildSakuraWorld(maxAniso = 4): SakuraWorld {
       backdrop.forEach((o) => {
         o.visible = false;
       });
-      applyEnv(envOf(t));
+      nightEnvTex = envOf(t);
+      if (activeEnvIsDay !== true) {
+        applyEnv(nightEnvTex);
+        activeEnvIsDay = false;
+      }
+    },
+    2048,
+  );
+  withTex(
+    'pano_day_fuji',
+    (t) => {
+      skyDayMat.map = t;
+      skyDayMat.needsUpdate = true;
+      PANO = true;
+      backdrop.forEach((o) => {
+        o.visible = false;
+      });
+      dayEnvTex = envOf(t);
+      if (activeEnvIsDay === true) {
+        applyEnv(dayEnvTex);
+      }
     },
     2048,
   );
@@ -3206,6 +3262,8 @@ export function buildSakuraWorld(maxAniso = 4): SakuraWorld {
     inst(ICO, loadInto(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.8 }), 'sakura_canopy', [1, 1], 0.2), cr);
   }
 
+  let streetLampPoolMat: THREE.MeshBasicMaterial | null = null;
+  let streetGlowPoints: THREE.Points | null = null;
   // ---------- flush benches, streetlamps, lanterns, strings ----------
   {
     const bs: InstSpec[] = [];
@@ -3266,19 +3324,15 @@ export function buildSakuraWorld(maxAniso = 4): SakuraWorld {
     const pools: InstSpec[] = LAMPS.map((l) => ({ x: l[0], y: 0.11, z: l[1], sx: 11, sy: 1, sz: 11, c: 0xffffff })).concat(
       POOLS.map((q) => ({ x: q.x, y: 0.11, z: q.z, sx: 8 * q.s, sy: 1, sz: 8 * q.s, c: 0x99663a })),
     );
-    inst(
-      new THREE.PlaneGeometry(1, 1).rotateX(-PI / 2),
-      new THREE.MeshBasicMaterial({
-        map: GL,
-        color: 0xffb870,
-        transparent: true,
-        opacity: 0.5,
-        depthWrite: false,
-        blending: THREE.AdditiveBlending,
-      }),
-      pools,
-      false,
-    );
+    streetLampPoolMat = new THREE.MeshBasicMaterial({
+      map: GL,
+      color: 0xffb870,
+      transparent: true,
+      opacity: 0.5,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    inst(new THREE.PlaneGeometry(1, 1).rotateX(-PI / 2), streetLampPoolMat, pools, false);
     const lanternTexLoader = new THREE.TextureLoader();
     lanternTexLoader.setCrossOrigin('anonymous');
     const paperLanternTex = lanternTexLoader.load(PETALFALL_TEXTURE_SLOTS.paperLanternTex, (loaded) => {
@@ -3304,7 +3358,7 @@ export function buildSakuraWorld(maxAniso = 4): SakuraWorld {
         false,
       ),
     );
-    gp(GLOWP, 3.2, 0xffc78a);
+    streetGlowPoints = gp(GLOWP, 3.2, 0xffc78a);
     const sg = new THREE.BufferGeometry();
     sg.setAttribute('position', new THREE.Float32BufferAttribute(STR, 3));
     root.add(ns(new THREE.LineSegments(sg, new THREE.LineBasicMaterial({ color: 0x2a1a22 }))));
@@ -3920,6 +3974,9 @@ export function buildSakuraWorld(maxAniso = 4): SakuraWorld {
   let ledTimer = 0;
   let lastSunSnapX = Number.NaN;
   let lastSunSnapZ = Number.NaN;
+  let lastSunOffX = Number.NaN;
+  let lastSunOffY = Number.NaN;
+  let lastSunOffZ = Number.NaN;
   let lastSkyScale = 1;
   const update = (
     dt: number,
@@ -3932,6 +3989,8 @@ export function buildSakuraWorld(maxAniso = 4): SakuraWorld {
       pvpBoost?: boolean;
       farDistance?: number;
       shadowsEnabled?: boolean;
+      dayFactor?: number;
+      sunOffset?: { x: number; y: number; z: number };
     },
   ) => {
     const animLevel = options?.worldAnimations ?? 'full';
@@ -3997,25 +4056,69 @@ export function buildSakuraWorld(maxAniso = 4): SakuraWorld {
       }
     }
 
-    // Keep sky dome & stars inside camera.far even at aggressive low-end draw distances
+    // Keep sky domes & stars inside camera.far even at aggressive low-end draw distances
     const farDist = options?.farDistance ?? 2200;
     const desiredSkyScale = farDist < 1250 ? Math.max(0.2, (farDist * 0.86) / 1100) : 1;
     if (Math.abs(desiredSkyScale - lastSkyScale) > 0.005) {
       lastSkyScale = desiredSkyScale;
       sky.scale.setScalar(desiredSkyScale);
+      skyDay.scale.setScalar(desiredSkyScale);
       starsField.scale.setScalar(desiredSkyScale);
     }
-    sky.position.set(camPos.x, PANO ? -60 * desiredSkyScale : camPos.y, camPos.z);
+    const skyY = PANO ? -60 * desiredSkyScale : camPos.y;
+    sky.position.set(camPos.x, skyY, camPos.z);
+    skyDay.position.set(camPos.x, skyY, camPos.z);
     starsField.position.set(camPos.x, 0, camPos.z);
 
-    // Keep directional sunlight tracking player area (quantized to prevent shadow shimmer & skipped when shadows off)
+    // Smooth real-time Day <-> Night visual crossfade (pano_day_fuji <-> pano_night_fuji)
+    const dayFactor = options?.dayFactor ?? 0;
+    skyDay.visible = dayFactor > 0.01;
+    skyDayMat.opacity = dayFactor;
+    sky.visible = dayFactor < 0.995;
+
+    const nightVis = Math.max(0, 1 - dayFactor * 1.25);
+    starsField.visible = nightVis > 0.02;
+    starsMat.opacity = nightVis * 0.85;
+    for (let i = 0; i < nightCloudSprites.length; i++) {
+      nightCloudSprites[i].visible = nightVis > 0.05;
+    }
+
+    if (streetLampPoolMat) {
+      streetLampPoolMat.opacity = 0.5 * nightVis;
+    }
+    if (streetGlowPoints) {
+      streetGlowPoints.visible = nightVis > 0.08;
+      const gMat = streetGlowPoints.material as THREE.PointsMaterial;
+      gMat.opacity = nightVis;
+    }
+
+    const wantDayEnv = dayFactor >= 0.5;
+    if (wantDayEnv !== activeEnvIsDay) {
+      if (wantDayEnv && dayEnvTex) {
+        applyEnv(dayEnvTex);
+        activeEnvIsDay = true;
+      } else if (!wantDayEnv && nightEnvTex) {
+        applyEnv(nightEnvTex);
+        activeEnvIsDay = false;
+      }
+    }
+
+    // Keep directional sunlight tracking player area & real-time sun arc
     if (sunLight && options?.shadowsEnabled !== false) {
+      const sOff = options?.sunOffset ?? SUNOFF;
       const snapX = Math.round(camPos.x / 2) * 2;
       const snapZ = Math.round(camPos.z / 2) * 2;
-      if (snapX !== lastSunSnapX || snapZ !== lastSunSnapZ) {
+      const offChanged =
+        Math.abs(sOff.x - lastSunOffX) > 1.5 ||
+        Math.abs(sOff.y - lastSunOffY) > 1.5 ||
+        Math.abs(sOff.z - lastSunOffZ) > 1.5;
+      if (snapX !== lastSunSnapX || snapZ !== lastSunSnapZ || offChanged) {
         lastSunSnapX = snapX;
         lastSunSnapZ = snapZ;
-        sunLight.position.set(snapX + SUNOFF.x, SUNOFF.y, snapZ + SUNOFF.z);
+        lastSunOffX = sOff.x;
+        lastSunOffY = sOff.y;
+        lastSunOffZ = sOff.z;
+        sunLight.position.set(snapX + sOff.x, sOff.y, snapZ + sOff.z);
         sunLight.target.position.set(snapX, 0, snapZ);
         sunLight.target.updateMatrixWorld();
       }

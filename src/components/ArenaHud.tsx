@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import {
+  ArrowDown,
+  ArrowUp,
   Bike,
   Car,
   Crosshair,
@@ -17,6 +19,7 @@ import {
   Users,
   Volume2,
   VolumeX,
+  Wind,
   X,
   Zap,
 } from 'lucide-react';
@@ -40,6 +43,7 @@ interface ArenaHudProps {
   maxPlayers: number;
   isAdmin: boolean;
   playerLevel: number;
+  gtaEnabled?: boolean;
 }
 
 const QUICK_EMOTES: Array<{ id: AnimationName; label: string }> = [
@@ -70,6 +74,7 @@ export function ArenaHud({
   maxPlayers,
   isAdmin,
   playerLevel,
+  gtaEnabled = false,
 }: ArenaHudProps) {
   const [mapOpen, setMapOpen] = useState(false);
   const [garageOpen, setGarageOpen] = useState(false);
@@ -168,7 +173,7 @@ export function ArenaHud({
     }
   }, [mapOpen, commands, hud.playerX, hud.playerZ, hud.playerYaw, hud.trainX, hud.trainZ, hud.botCount]);
 
-  const combatActive = hud.inPvpZone && !hud.isDead && !hud.isRidingMetro;
+  const combatActive = hud.inPvpZone && !hud.isDead && !hud.isRidingMetro && !hud.activeVehicle && !hud.isAdminFlying;
   const activeSpec = ARENA_WEAPONS[hud.weapon];
   const isScoped = combatActive && hud.weapon === 'surgeBlaster' && hud.scopeBlend > 0.35;
   const scopeOpacity = Math.min(1, Math.max(0, (hud.scopeBlend - 0.35) / 0.55));
@@ -217,7 +222,7 @@ export function ArenaHud({
         )}
       </button>
 
-      {/* 1A-2. Admin-Only Safe-Zone Vehicle Garage / Dismount Trigger */}
+      {/* 1A-2. Admin-Only Safe-Zone Vehicle Garage + Real Flight Controls */}
       {isAdmin && !hud.inPvpZone && !hud.isDead && !hud.isRidingMetro && (
         <div
           className="fixed z-20 flex items-center gap-1.5 pointer-events-auto"
@@ -242,6 +247,30 @@ export function ArenaHud({
             <Car className="w-3.5 h-3.5 text-pink-300 shrink-0" />
             <span>{hud.activeVehicle ? SAKURA_VEHICLES[hud.activeVehicle].shortName : 'Ride'}</span>
           </button>
+
+          <button
+            type="button"
+            onPointerDown={(e) => {
+              e.stopPropagation();
+            }}
+            onClick={() => {
+              setMapOpen(false);
+              setGarageOpen(false);
+              commands?.toggleAdminFly?.();
+            }}
+            title="Toggle Admin Safe-Zone Real Flight [X]"
+            className={`flex items-center gap-1 rounded-full border font-bold shadow-[0_4px_12px_rgba(0,0,0,0.45)] cursor-pointer active:scale-95 transition ${
+              isTouch ? 'h-8 px-2.5 text-[10px]' : 'h-8 px-3 text-[11px]'
+            } ${
+              hud.isAdminFlying
+                ? 'bg-sky-500/90 hover:bg-sky-400 border-sky-200 text-slate-950'
+                : 'bg-black/62 hover:bg-sky-600/80 border-sky-300/45 text-white'
+            }`}
+          >
+            <Wind className={`w-3.5 h-3.5 shrink-0 ${hud.isAdminFlying ? 'text-slate-950' : 'text-sky-300'}`} />
+            <span>{hud.isAdminFlying ? 'Flying' : 'Fly'}</span>
+          </button>
+
           {hud.activeVehicle && (
             <button
               type="button"
@@ -252,6 +281,58 @@ export function ArenaHud({
               Exit
             </button>
           )}
+        </div>
+      )}
+
+      {/* 1A-3. Admin-Only Live Flight Vertical Altitude Controls (Climb / Descend) */}
+      {isAdmin && hud.isAdminFlying && !hud.inPvpZone && !hud.isDead && (
+        <div
+          className="fixed z-30 flex flex-col gap-2 pointer-events-auto"
+          style={{
+            right: 'calc(14px + env(safe-area-inset-right, 0px))',
+            bottom: 'calc(70px + env(safe-area-inset-bottom, 0px))',
+          }}
+        >
+          <button
+            type="button"
+            aria-label="Fly Up"
+            onPointerDown={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              commands?.setFlyVertical?.(1);
+            }}
+            onPointerUp={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              commands?.setFlyVertical?.(0);
+            }}
+            onPointerCancel={() => commands?.setFlyVertical?.(0)}
+            onPointerLeave={() => commands?.setFlyVertical?.(0)}
+            className="w-11 h-11 rounded-full bg-sky-500/80 active:bg-sky-400 border border-sky-200/80 text-white flex flex-col items-center justify-center shadow-[0_4px_14px_rgba(14,165,233,0.45)] cursor-pointer touch-none select-none"
+          >
+            <ArrowUp className="w-4 h-4" strokeWidth={2.8} />
+            <span className="text-[8px] font-mono font-black leading-none">UP</span>
+          </button>
+          <button
+            type="button"
+            aria-label="Fly Down"
+            onPointerDown={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              commands?.setFlyVertical?.(-1);
+            }}
+            onPointerUp={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              commands?.setFlyVertical?.(0);
+            }}
+            onPointerCancel={() => commands?.setFlyVertical?.(0)}
+            onPointerLeave={() => commands?.setFlyVertical?.(0)}
+            className="w-11 h-11 rounded-full bg-black/68 active:bg-amber-500/85 border border-white/40 text-white flex flex-col items-center justify-center shadow-[0_4px_14px_rgba(0,0,0,0.45)] cursor-pointer touch-none select-none"
+          >
+            <ArrowDown className="w-4 h-4" strokeWidth={2.8} />
+            <span className="text-[8px] font-mono font-black leading-none">DN</span>
+          </button>
         </div>
       )}
 

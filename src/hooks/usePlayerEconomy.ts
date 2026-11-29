@@ -879,6 +879,25 @@ export function usePlayerEconomy() {
     [isAdmin, persistProfilePatch, showToast],
   );
 
+  const grantMallRewards = useCallback(
+    async (addGold: number, addEventTokens: number, addShards: number, reason: string) => {
+      const safeGold = Math.max(0, Math.round(addGold));
+      const safeTokens = Math.max(0, Math.round(addEventTokens));
+      const safeShards = Math.max(0, Math.round(addShards));
+      if (safeGold === 0 && safeTokens === 0 && safeShards === 0) return;
+      const cur = profileRef.current;
+      await persistProfilePatch({
+        gold: cur.gold + safeGold,
+        primePoints: cur.primePoints + safeTokens,
+        diamonds: cur.diamonds + safeShards,
+      });
+      showToast(
+        `${reason}: +${safeGold} Gold, +${safeTokens} Tokens, +${safeShards} Shards!`,
+      );
+    },
+    [persistProfilePatch, showToast],
+  );
+
   const updateDisplayName = useCallback(
     async (nextName: string) => {
       if (!isAdmin && profileRef.current.nameLocked) {
@@ -995,6 +1014,7 @@ export function usePlayerEconomy() {
     claimTopUpMilestone,
     rewardArenaKills,
     grantMailRewards,
+    grantMallRewards,
     spendGoldForGift,
     updateDisplayName,
     lockPermanentDisplayName,

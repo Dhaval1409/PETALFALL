@@ -3649,6 +3649,199 @@ function generateBuiltInTemplate(key: string): HTMLCanvasElement {
     ctx.fillRect(308, 485, 64, 64);
     drawNoiseOverlay(ctx, 19, 355, 262, 92, 0.02);
     drawNoiseOverlay(ctx, 308, 355, 262, 92, 0.02);
+  } else if (key === 'builtin:tokyo-police-shirt') {
+    // Japanese Metropolitan Police (警視庁 POLICE) Navy Uniform + White Collar & Tie + Tactical Vest + Gold Chrysanthemum Sleeve Crest + White Cuffs
+    const navyBase = '#131d38';
+    const navyShade = '#0d1428';
+    const vestBlack = '#141720';
+    const vestTrim = '#252b3b';
+
+    // Base deep navy uniform torso
+    ctx.fillStyle = navyBase;
+    ctx.fillRect(165, 74, 390, 128);
+    ctx.fillRect(231, 8, 128, 64);
+
+    // Crisp white dress shirt collar V-neck + dark navy silk tie (Front chest center x=295)
+    ctx.fillStyle = '#f8fafc';
+    ctx.beginPath();
+    ctx.moveTo(271, 74);
+    ctx.lineTo(319, 74);
+    ctx.lineTo(295, 114);
+    ctx.closePath();
+    ctx.fill();
+
+    // Collar lapels
+    ctx.strokeStyle = '#cbd5e1';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(271, 74);
+    ctx.lineTo(286, 98);
+    ctx.lineTo(295, 86);
+    ctx.lineTo(304, 98);
+    ctx.lineTo(319, 74);
+    ctx.stroke();
+
+    // Black/dark-navy tie knot & blade
+    ctx.fillStyle = '#111827';
+    ctx.fillRect(291, 82, 8, 9);
+    ctx.beginPath();
+    ctx.moveTo(292, 91);
+    ctx.lineTo(298, 91);
+    ctx.lineTo(301, 116);
+    ctx.lineTo(289, 116);
+    ctx.closePath();
+    ctx.fill();
+
+    // Matte black tactical Kevlar vest base on front & back
+    ctx.fillStyle = vestBlack;
+    ctx.fillRect(243, 102, 104, 96);
+    ctx.fillRect(439, 90, 104, 108);
+    // Shoulder straps
+    ctx.fillRect(251, 74, 18, 34);
+    ctx.fillRect(321, 74, 18, 34);
+    ctx.fillRect(447, 74, 18, 24);
+    ctx.fillRect(517, 74, 18, 24);
+
+    // Vest MOLLE webbing & stitched pouches
+    ctx.strokeStyle = vestTrim;
+    ctx.lineWidth = 1.6;
+    ctx.strokeRect(245, 104, 100, 92);
+    for (const px of [249, 281, 313]) {
+      ctx.fillStyle = '#1b202c';
+      ctx.fillRect(px, 152, 28, 36);
+      ctx.strokeRect(px, 152, 28, 36);
+      ctx.fillStyle = '#0f1219';
+      ctx.fillRect(px + 2, 161, 24, 3);
+    }
+
+    // Front chest "警視庁 / POLICE" insignia patch
+    ctx.fillStyle = '#0a0d14';
+    ctx.fillRect(296, 116, 44, 24);
+    ctx.strokeStyle = '#334155';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(296, 116, 44, 24);
+    ctx.fillStyle = '#f8fafc';
+    ctx.font = 'bold 10px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('警視庁', 318, 127);
+    ctx.font = 'bold 7.5px sans-serif';
+    ctx.fillText('POLICE', 318, 137);
+
+    // Back "警視庁 / POLICE" bold patch
+    ctx.fillStyle = '#f8fafc';
+    ctx.font = 'bold 16px sans-serif';
+    ctx.fillText('警視庁', 491, 132);
+    ctx.font = 'bold 13px sans-serif';
+    ctx.fillText('POLICE', 491, 152);
+
+    // Navy long sleeves with crisp white cuff band (leaving y=448..483 open for skin hands!)
+    for (const x of [19, 85, 151, 217, 308, 374, 440, 506]) {
+      ctx.fillStyle = navyBase;
+      ctx.fillRect(x, 355, 64, 86);
+      // Sleeve seam shading
+      ctx.fillStyle = navyShade;
+      ctx.fillRect(x, 430, 64, 8);
+      // Crisp white under-shirt cuff band right above wrist
+      ctx.fillStyle = '#f8fafc';
+      ctx.fillRect(x, 438, 64, 8);
+    }
+    // Shoulder tops
+    ctx.fillStyle = navyBase;
+    ctx.fillRect(217, 289, 64, 64);
+    ctx.fillRect(308, 289, 64, 64);
+
+    // Gold Japanese Metropolitan Police Chrysanthemum Sleeve Patch (旭日章) on outer upper arms
+    for (const sx of [151, 374]) {
+      const cx = sx + 32;
+      const cy = 386;
+      // Dark shield backing with gold trim
+      ctx.fillStyle = '#0b1020';
+      ctx.beginPath();
+      ctx.moveTo(cx - 14, cy - 16);
+      ctx.lineTo(cx + 14, cy - 16);
+      ctx.lineTo(cx + 14, cy + 4);
+      ctx.lineTo(cx, cy + 18);
+      ctx.lineTo(cx - 14, cy + 4);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = '#eab308';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      // Gold 12-petal starburst emblem
+      ctx.fillStyle = '#facc15';
+      for (let i = 0; i < 12; i++) {
+        const a = (i / 12) * Math.PI * 2;
+        ctx.beginPath();
+        ctx.moveTo(cx, cy);
+        ctx.lineTo(cx + Math.cos(a - 0.14) * 9, cy + Math.sin(a - 0.14) * 9);
+        ctx.lineTo(cx + Math.cos(a) * 11.5, cy + Math.sin(a) * 11.5);
+        ctx.lineTo(cx + Math.cos(a + 0.14) * 9, cy + Math.sin(a + 0.14) * 9);
+        ctx.closePath();
+        ctx.fill();
+      }
+      ctx.fillStyle = '#ca8a04';
+      ctx.beginPath();
+      ctx.arc(cx, cy, 3.6, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Black tactical watch band on left wrist (y=446..455)
+    for (const wx of [308, 374, 440, 506]) {
+      ctx.fillStyle = '#111318';
+      ctx.fillRect(wx, 446, 64, 7);
+    }
+    ctx.fillStyle = '#1f2937';
+    ctx.fillRect(396, 444, 20, 12);
+    ctx.strokeStyle = '#64748b';
+    ctx.lineWidth = 1.2;
+    ctx.strokeRect(396, 444, 20, 12);
+
+    drawNoiseOverlay(ctx, 165, 74, 390, 128, 0.018);
+    drawNoiseOverlay(ctx, 19, 355, 262, 85, 0.016);
+    drawNoiseOverlay(ctx, 308, 355, 262, 85, 0.016);
+  } else if (key === 'builtin:tokyo-police-pants') {
+    // Japanese Metropolitan Police Navy Uniform Trousers + Tactical Duty Belt + Silver Reflective Ankle Stripes + Black Patrol Boots
+    const navyTrousers = '#101930';
+    const navyCrease = '#0b1224';
+
+    // Pelvis / hip area + heavy black duty belt
+    ctx.fillStyle = navyTrousers;
+    ctx.fillRect(165, 166, 390, 36);
+    ctx.fillStyle = '#11131a';
+    ctx.fillRect(165, 166, 390, 16);
+    // Steel belt buckle
+    ctx.fillStyle = '#475569';
+    ctx.fillRect(284, 167, 22, 14);
+    ctx.fillStyle = '#0f172a';
+    ctx.fillRect(288, 170, 14, 8);
+
+    // Legs
+    for (const x of [19, 85, 151, 217, 308, 374, 440, 506]) {
+      ctx.fillStyle = navyTrousers;
+      ctx.fillRect(x, 355, 64, 96);
+      // Pressed trouser center crease
+      ctx.fillStyle = navyCrease;
+      ctx.fillRect(x + 30, 355, 4, 88);
+      // Crisp silver reflective patrol stripe above boot cuff (like reference image!)
+      ctx.fillStyle = '#94a3b8';
+      ctx.fillRect(x, 439, 64, 5);
+      // Polished black patrol boots
+      ctx.fillStyle = '#0b0d12';
+      ctx.fillRect(x, 448, 64, 36);
+      ctx.fillStyle = '#1e293b';
+      ctx.fillRect(x + 12, 454, 40, 5);
+      ctx.fillStyle = '#050608';
+      ctx.fillRect(x, 476, 64, 8);
+    }
+    ctx.fillStyle = navyTrousers;
+    ctx.fillRect(217, 289, 64, 64);
+    ctx.fillRect(308, 289, 64, 64);
+    ctx.fillStyle = '#0b0d12';
+    ctx.fillRect(217, 485, 64, 64);
+    ctx.fillRect(308, 485, 64, 64);
+    drawNoiseOverlay(ctx, 19, 355, 262, 86, 0.016);
+    drawNoiseOverlay(ctx, 308, 355, 262, 86, 0.016);
   }
 
   return canvas;

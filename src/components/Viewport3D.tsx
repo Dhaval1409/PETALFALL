@@ -19,6 +19,12 @@ import { evaluateAnimationFrame } from '../three/animations';
 import { RobloxCharacterRig } from '../three/robloxRig';
 import { StagePropsManager } from '../three/stageProps';
 import { computeEffectivePixelRatio, type GraphicsSettings } from '../types/graphics';
+import {
+  evaluateDayNightState,
+  FUJI_BACKDROP_DAY_URL,
+  FUJI_BACKDROP_NIGHT_URL,
+  type TimeOfDayMode,
+} from '../three/dayNightCycle';
 
 export interface Viewport3DProps {
   animation: AnimationName;
@@ -44,6 +50,7 @@ export interface Viewport3DProps {
   turntableSpin: boolean;
   studioTheme: StudioTheme;
   vaultOpen?: boolean;
+  timeOfDayMode?: TimeOfDayMode;
   graphics: GraphicsSettings;
   onTemplatesComposited?: (urls: { shirtPreviewUrl: string; pantsPreviewUrl: string }) => void;
   onReady?: () => void;
@@ -184,6 +191,7 @@ export function Viewport3D(props: Viewport3DProps) {
     scene: THREE.Scene;
     hemiLight: THREE.HemisphereLight;
     plinthTopMat: THREE.MeshStandardMaterial;
+    floorMat: THREE.MeshStandardMaterial;
     plinthRimMat: THREE.MeshStandardMaterial;
     dialMat: THREE.MeshBasicMaterial;
     dialTex: THREE.CanvasTexture | null;
@@ -229,6 +237,7 @@ export function Viewport3D(props: Viewport3DProps) {
     obj.hemiLight.color.setHex(pal.hemiSky);
     obj.hemiLight.groundColor.setHex(pal.hemiGround);
     obj.plinthTopMat.color.setHex(pal.plinthTop);
+    obj.floorMat.color.setHex(pal.plinthTop);
     obj.plinthRimMat.color.setHex(pal.plinthRim);
 
     obj.dialTex?.dispose();
@@ -419,13 +428,80 @@ export function Viewport3D(props: Viewport3DProps) {
     subBaseMesh.receiveShadow = true;
     stageGroup.add(subBaseMesh);
 
-    // Infinite seamless studio floor plane beneath the plinth
+    // Infinite seamless studio floor plane beneath the plinth (separate mat so Lobby Day/Night blends horizon smoothly)
+    const floorMat = new THREE.MeshStandardMaterial({
+      color: initialPal.plinthTop,
+      roughness: 0.84,
+      metalness: 0.05,
+    });
     const floorGeo = new THREE.PlaneGeometry(90, 90);
     floorGeo.rotateX(-Math.PI / 2);
-    const floorMesh = new THREE.Mesh(floorGeo, plinthTopMat);
+    const floorMesh = new THREE.Mesh(floorGeo, floorMat);
     floorMesh.position.y = -0.4;
     floorMesh.receiveShadow = true;
     stageGroup.add(floorMesh);
+
+    // Panoramic Mt. Fuji Lobby Backdrop (Day/Night crossfade behind Lobby turntable)
+    const texLoader = new THREE.TextureLoader();
+    texLoader.setCrossOrigin('anonymous');
+    const fujiNightTex = texLoader.load(FUJI_BACKDROP_NIGHT_URL);
+    fujiNightTex.colorSpace = THREE.SRGBColorSpace;
+    const fujiDayTex = texLoader.load(FUJI_BACKDROP_DAY_URL);
+    fujiDayTex.colorSpace = THREE.SRGBColorSpace;
+
+    const fujiBackdropGroup = new THREE.Group();
+    const fujiBackdropGeo = new THREE.PlaneGeometry(54, 30, 28, 1);
+    const fujiPos = fujiBackdropGeo.attributes.position;
+    for (let i = 0; i < fujiPos.count; i++) {
+      const px = fujiPos.getX(i);
+      // Gentle cinematic curve wrapping subtly around the avatar
+      const curveZ = (px * px) * 0.011;
+      fujiPos.setZ(i, curveZ);
+    }
+    fujiBackdropGeo.computeVertexNormals();
+
+    const initialLobbyDn = evaluateDayNightState(propsRef.current.timeOfDayMode ?? 'auto');
+    let lobbyDayFactor = initialLobbyDn.dayFactor;
+    let lastLobbyDnPollMs = performance.now();
+    let lastLobbyTimeMode: TimeOfDayMode = propsRef.current.timeOfDayMode ?? 'auto';
+    let targetLobbyDn = initialLobbyDn;
+    let wasLobbyScenic = false;
+
+    const fujiNightMat = new THREE.MeshBasicMaterial({
+      map: fujiNightTex,
+      color: 0xffffff,
+      fog: false,
+      depthWrite: false,
+    });
+    const fujiNightMesh = new THREE.Mesh(fujiBackdropGeo, fujiNightMat);
+    fujiNightMesh.position.set(0, 6.4, -29);
+    fujiNightMesh.renderOrder = -2;
+    fujiBackdropGroup.add(fujiNightMesh);
+
+    const fujiDayMat = new THREE.MeshBasicMaterial({
+      map: fujiDayTex,
+      color: 0xffffff,
+      transparent: true,
+      opacity: lobbyDayFactor,
+      fog: false,
+      depthWrite: false,
+    });
+    const fujiDayMesh = new THREE.Mesh(fujiBackdropGeo, fujiDayMat);
+    fujiDayMesh.position.set(0, 6.4, -28.6);
+    fujiDayMesh.renderOrder = -1;
+    fujiBackdropGroup.add(fujiDayMesh);
+    fujiBackdropGroup.visible =
+      !propsRef.current.vaultOpen && propsRef.current.studioTheme === 'obsidian';
+    scene.add(fujiBackdropGroup);
+
+    const _lobbyBgColor = new THREE.Color(initialPal.bg);
+    const _lobbyFogColor = new THREE.Color(initialPal.fog);
+    const _lobbyFloorColor = new THREE.Color(initialPal.plinthTop);
+    const _lobbyFloorDayTint = new THREE.Color(0x9bc4df);
+    const _lobbyHemiSky = new THREE.Color(initialPal.hemiSky);
+    const _lobbyHemiGround = new THREE.Color(initialPal.hemiGround);
+    const _lobbyKeyColor = new THREE.Color(0xfff4e6);
+    const _lobbyRimColor = new THREE.Color(0x93c5fd);
 
     // Measurement dial overlay on turntable deck (offset +0.004 + polygonOffset to avoid Z-fighting)
     const dialTex = createTurntableDialTexture(initialPal.gridLine, initialPal.gridAccent, maxAniso);
@@ -464,6 +540,7 @@ export function Viewport3D(props: Viewport3DProps) {
       scene,
       hemiLight,
       plinthTopMat,
+      floorMat,
       plinthRimMat,
       dialMat,
       dialTex,
@@ -698,6 +775,75 @@ export function Viewport3D(props: Viewport3DProps) {
         }
       }
 
+      // Real-Time Day / Night Mt. Fuji Lobby Backdrop & Lighting
+      const showLobbyScenic = !cur.vaultOpen && cur.studioTheme === 'obsidian';
+      fujiBackdropGroup.visible = showLobbyScenic;
+      if (showLobbyScenic) {
+        const desiredMode: TimeOfDayMode = cur.timeOfDayMode ?? 'auto';
+        if (desiredMode !== lastLobbyTimeMode || now - lastLobbyDnPollMs >= 2000) {
+          lastLobbyTimeMode = desiredMode;
+          lastLobbyDnPollMs = now;
+          targetLobbyDn = evaluateDayNightState(desiredMode);
+        }
+        lobbyDayFactor = THREE.MathUtils.damp(lobbyDayFactor, targetLobbyDn.dayFactor, 3.6, rawDelta);
+        fujiDayMat.opacity = lobbyDayFactor;
+        fujiDayMesh.visible = lobbyDayFactor > 0.01;
+        fujiBackdropGroup.rotation.y = Math.atan2(camera.position.x, camera.position.z);
+
+        const blendRate = wasLobbyScenic ? 1 - Math.exp(-3.6 * rawDelta) : 1;
+        _lobbyBgColor.setHex(targetLobbyDn.skyBgHex);
+        _lobbyFogColor.setHex(targetLobbyDn.fogHex);
+        _lobbyFloorColor.setHex(lobbyDayFactor >= 0.5 ? 0x628098 : 0x111726).lerp(
+          _lobbyFloorDayTint,
+          Math.max(0, lobbyDayFactor - 0.35) * 0.45,
+        );
+        _lobbyHemiSky.setHex(targetLobbyDn.hemiSkyHex);
+        _lobbyHemiGround.setHex(targetLobbyDn.hemiGroundHex);
+        _lobbyKeyColor.setHex(targetLobbyDn.sunHex);
+        _lobbyRimColor.setHex(targetLobbyDn.rimHex);
+
+        if (scene.background instanceof THREE.Color) {
+          scene.background.lerp(_lobbyBgColor, blendRate);
+        }
+        if (scene.fog instanceof THREE.FogExp2) {
+          scene.fog.color.lerp(_lobbyFogColor, blendRate);
+          scene.fog.density = THREE.MathUtils.lerp(0.016, 0.011, lobbyDayFactor);
+        }
+        floorMat.color.lerp(_lobbyFloorColor, blendRate);
+        hemiLight.color.lerp(_lobbyHemiSky, blendRate);
+        hemiLight.groundColor.lerp(_lobbyHemiGround, blendRate);
+        hemiLight.intensity = THREE.MathUtils.damp(
+          hemiLight.intensity,
+          THREE.MathUtils.lerp(0.78, 1.18, lobbyDayFactor),
+          3.6,
+          rawDelta,
+        );
+        keyLight.color.lerp(_lobbyKeyColor, blendRate);
+        keyLight.intensity = THREE.MathUtils.damp(
+          keyLight.intensity,
+          THREE.MathUtils.lerp(1.75, 2.25, lobbyDayFactor),
+          3.6,
+          rawDelta,
+        );
+        rimLight.color.lerp(_lobbyRimColor, blendRate);
+        wasLobbyScenic = true;
+      } else if (wasLobbyScenic) {
+        const pal = STUDIO_PALETTES[cur.studioTheme];
+        if (scene.background instanceof THREE.Color) scene.background.setHex(pal.bg);
+        if (scene.fog instanceof THREE.FogExp2) {
+          scene.fog.color.setHex(pal.fog);
+          scene.fog.density = 0.022;
+        }
+        floorMat.color.setHex(pal.plinthTop);
+        hemiLight.color.setHex(pal.hemiSky);
+        hemiLight.groundColor.setHex(pal.hemiGround);
+        hemiLight.intensity = 0.72;
+        keyLight.color.setHex(0xfff4e6);
+        keyLight.intensity = 1.85;
+        rimLight.color.setHex(0x93c5fd);
+        wasLobbyScenic = false;
+      }
+
       controls.update();
       renderer.render(scene, camera);
 
@@ -740,6 +886,12 @@ export function Viewport3D(props: Viewport3DProps) {
       rimGeo.dispose();
       subBaseGeo.dispose();
       floorGeo.dispose();
+      floorMat.dispose();
+      fujiBackdropGeo.dispose();
+      fujiNightMat.dispose();
+      fujiDayMat.dispose();
+      fujiNightTex.dispose();
+      fujiDayTex.dispose();
       dialGeo.dispose();
       contactGeo.dispose();
       plinthTopMat.dispose();

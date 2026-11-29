@@ -47,6 +47,20 @@ import type {
   OutgoingPvpHit,
   RemoteArenaPlayer,
 } from '../hooks/useAreaMultiplayer';
+import {
+  GtaWorldRenderer,
+  type NearbyStealTarget,
+} from '../three/gtaWorldRenderer';
+import type {
+  GtaDamageIncomingEvent,
+  GtaStolenVehicleEvent,
+  GtaWorldSnapshot,
+} from '../types/gta';
+import {
+  evaluateDayNightState,
+  type DayNightState,
+  type TimeOfDayMode,
+} from '../three/dayNightCycle';
 
 export interface BattleArenaViewportProps {
   bodyType: BodyType;
@@ -65,6 +79,30 @@ export interface BattleArenaViewportProps {
   onSyncLocalPose?: (pose: LocalArenaPose) => void;
   onSendPvpHit?: (hit: OutgoingPvpHit) => void;
   incomingHitQueueRef?: MutableRefObject<IncomingPvpHit[]>;
+  // Optional Global GTA Mode props (completely inactive when gtaEnabled is false)
+  gtaEnabled?: boolean;
+  gtaSnapshotRef?: MutableRefObject<GtaWorldSnapshot | null>;
+  gtaIncomingDamageQueueRef?: MutableRefObject<GtaDamageIncomingEvent[]>;
+  gtaStolenVehicleQueueRef?: MutableRefObject<GtaStolenVehicleEvent[]>;
+  onGtaSyncPosition?: (
+    x: number,
+    y: number,
+    z: number,
+    yaw: number,
+    isDead: boolean,
+    activeVehicle: SakuraVehicleId | null,
+  ) => void;
+  onGtaStealVehicle?: (npcId: string) => void;
+  onGtaAttackNpc?: (npcId: string, damage: number, weaponName: string, isMelee?: boolean) => void;
+  onGtaAttackPolice?: (
+    policeId: string,
+    damage: number,
+    weaponName: string,
+    isMelee?: boolean,
+  ) => void;
+  onGtaPlayerDied?: () => void;
+  onGtaNearbyStealChange?: (target: NearbyStealTarget | null) => void;
+  timeOfDayMode?: TimeOfDayMode;
   onHudUpdate: (snapshot: ArenaHudSnapshot) => void;
   commandRef: MutableRefObject<ArenaCommandBridge | null>;
   onReady?: () => void;
@@ -345,10 +383,17 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
       isMobileTouch || initialGfx.preset === 'low' ? 2 : 8,
     );
 
-    // Sakura Village & Sakura General Hospital twilight/night atmosphere
+    // Real-time Day / Sunrise / Sunset / Night atmosphere for Sakura Village & Hospital
+    const initialTimeMode: TimeOfDayMode = propsRef.current.timeOfDayMode ?? 'auto';
+    const initialDn = evaluateDayNightState(initialTimeMode);
+    renderer.toneMappingExposure = initialDn.exposure;
+
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0x0a0f2a);
-    const fog = new THREE.FogExp2(0x151a3c, 0.0011);
+    const skyBgColor = new THREE.Color(initialDn.skyBgHex);
+    scene.background = skyBgColor;
+    let baseFogDensity = 0.0011;
+    let currentFogDensityMult = initialDn.fogDensityMult;
+    const fog = new THREE.FogExp2(initialDn.fogHex, baseFogDensity * currentFogDensityMult);
     scene.fog = fog;
 
     const initialFar = isMobileTouch
@@ -357,13 +402,17 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
     const camera = new THREE.PerspectiveCamera(65, width / height, 0.12, initialFar);
     scene.add(camera);
 
-    const hemiLight = new THREE.HemisphereLight(0x8fa8ff, 0x3b2c4e, 1.15);
+    const hemiLight = new THREE.HemisphereLight(
+      initialDn.hemiSkyHex,
+      initialDn.hemiGroundHex,
+      initialDn.hemiIntensity,
+    );
     scene.add(hemiLight);
 
-    const ambLight = new THREE.AmbientLight(0x6e82cc, 0.55);
+    const ambLight = new THREE.AmbientLight(initialDn.ambientHex, initialDn.ambientIntensity);
     scene.add(ambLight);
 
-    const sunLight = new THREE.DirectionalLight(0xc8d8ff, 1.35);
+    const sunLight = new THREE.DirectionalLight(initialDn.sunHex, initialDn.sunIntensity);
     sunLight.position.set(45, 75, 40);
     sunLight.castShadow = initialShadows;
     const initShadowRes = isSoftwareGl
@@ -384,9 +433,23 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
     scene.add(sunLight);
     scene.add(sunLight.target);
 
-    const rimLight = new THREE.DirectionalLight(0xffb7d5, 0.55);
+    const rimLight = new THREE.DirectionalLight(initialDn.rimHex, initialDn.rimIntensity);
     rimLight.position.set(-40, 28, -45);
     scene.add(rimLight);
+
+    // Zero-GC Day/Night smooth transition state
+    let lastTimeOfDayMode: TimeOfDayMode = initialTimeMode;
+    let lastDnPollMs = performance.now();
+    let targetDn: DayNightState = initialDn;
+    let currentDayFactor = initialDn.dayFactor;
+    const _dnTargetSky = new THREE.Color(initialDn.skyBgHex);
+    const _dnTargetFog = new THREE.Color(initialDn.fogHex);
+    const _dnTargetHemiSky = new THREE.Color(initialDn.hemiSkyHex);
+    const _dnTargetHemiGround = new THREE.Color(initialDn.hemiGroundHex);
+    const _dnTargetAmb = new THREE.Color(initialDn.ambientHex);
+    const _dnTargetSun = new THREE.Color(initialDn.sunHex);
+    const _dnTargetRim = new THREE.Color(initialDn.rimHex);
+    const currentSunOffset = { ...initialDn.sunOffset };
 
     // Build complete Sakura Village + Sakura General Hospital 3D World
     const world = buildSakuraWorld(maxAniso);
@@ -467,8 +530,8 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
     let pitch = -0.04;
     let bodyYaw = 0;
 
-    let hp = 100;
-    const maxHp = 100;
+    let maxHp = propsRef.current.gtaEnabled ? 200 : 100;
+    let hp = maxHp;
     let stamina = 100;
     let kills = 0;
     let deaths = 0;
@@ -611,6 +674,20 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
     const remoteVisuals = new Map<string, RemotePlayerVisual>();
     const activeRemoteIds = new Set<string>();
     let remoteFrameCounter = 0;
+
+    // GTA Mode Pooled 3D Renderer (remains hidden & empty when GTA Mode is OFF)
+    const gtaRenderer = new GtaWorldRenderer(scene);
+    let prevGtaEnabled = Boolean(propsRef.current.gtaEnabled);
+    let killedInGtaCity = false;
+    let lastNearbyStealSig = '';
+    let gtaScanTimer = 0;
+
+    let isAdminFlying = false;
+    let flyAnimTime = 0;
+    let flyVerticalCmd: -1 | 0 | 1 = 0;
+
+    const isGtaActive = () => Boolean(propsRef.current.isAdmin && propsRef.current.gtaEnabled);
+    const isArmedNow = () => inPvpZone && !isRidingMetro && !activeVehicle && !isAdminFlying;
 
     const ensureRemoteWeapons = (vis: RemotePlayerVisual): Record<ArenaWeaponId, ArenaWeaponModelHandle> => {
       if (vis.weapons) return vis.weapons;
@@ -849,6 +926,10 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
           showZoneToast('🚇 Exit the Sakura Metro first to summon a vehicle!', 2.4);
           return;
         }
+        if (isAdminFlying) {
+          isAdminFlying = false;
+          flyVerticalCmd = 0;
+        }
         activeVehicle = vehicle;
         vehicleManager.setActiveVehicle(vehicle);
         showcaseEmote = null;
@@ -868,11 +949,58 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
       hudDirty = true;
     };
 
+    const toggleAdminFly = () => {
+      if (!propsRef.current.isAdmin) return;
+      if (isDead) return;
+      if (inPvpZone) {
+        showZoneToast('⚔️ Flight is only available in Sakura City Safe Zone!', 2.4);
+        return;
+      }
+      if (isRidingMetro) {
+        showZoneToast('🚇 Exit Sakura Metro before flying!', 2.4);
+        return;
+      }
+      if (isAdminFlying) {
+        isAdminFlying = false;
+        flyVerticalCmd = 0;
+        showZoneToast('🛬 Admin Flight OFF — Descending to ground', 2.0);
+      } else {
+        if (activeVehicle) {
+          activeVehicle = null;
+          vehicleManager.setActiveVehicle(null);
+          vehicleSteerInput = 0;
+          isVehicleBoosting = false;
+        }
+        isAdminFlying = true;
+        flyAnimTime = 0;
+        flyVerticalCmd = 0;
+        showcaseEmote = null;
+        isSliding = false;
+        isAimToggled = false;
+        perspective = 'tpp';
+        const gY = world.getGroundHeightAt(playerPos.x, playerPos.z, playerPos.y);
+        if (playerPos.y < gY + 1.4) {
+          playerPos.y = gY + 1.4;
+        }
+        playerVel.y = 4.5;
+        isAirborne = true;
+        audio.playJump(true);
+        _sparkPos.set(playerPos.x, playerPos.y, playerPos.z);
+        vfx.spawnShockwave(_sparkPos, 0x38bdf8, 3.2, 0.35);
+        showZoneToast('🦸 Admin Flight ON! Space/Up = Climb · C/Down = Descend · Shift = Boost', 3.4);
+      }
+      hudDirty = true;
+    };
+
     const syncPvpZoneState = (silent = false) => {
       const nowInPvp = !isRidingMetro && world.isInHospitalPvpZone(playerPos.x, playerPos.z);
       if (nowInPvp !== inPvpZone) {
         inPvpZone = nowInPvp;
         if (nowInPvp) {
+          if (isAdminFlying) {
+            isAdminFlying = false;
+            flyVerticalCmd = 0;
+          }
           if (activeVehicle) {
             activeVehicle = null;
             vehicleManager.setActiveVehicle(null);
@@ -890,11 +1018,22 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
         } else {
           disarmForSafeZone();
           if (!silent) {
-            showZoneToast('🛡️ Safe Zone — Weapons Removed (No PVP Outside Hospital)');
+            showZoneToast(
+              isGtaActive()
+                ? '🚲 Sakura City Safe Zone — GTA Bike Stealing Active'
+                : '🛡️ Safe Zone — Weapons Removed (No PVP Outside Hospital)',
+            );
           }
         }
         hudDirty = true;
       }
+    };
+
+    const stealNearbyGtaVehicle = () => {
+      if (!isGtaActive() || isDead || isRidingMetro || activeVehicle || isAdminFlying) return;
+      const nearby = gtaRenderer.findNearestStealableRider(playerPos, 8.6);
+      if (!nearby) return;
+      propsRef.current.onGtaStealVehicle?.(nearby.npcId);
     };
 
     const exitMetroCar = (forceSafe = false) => {
@@ -934,6 +1073,10 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
         metroKnockCooldown = 0;
         metroTumbleTimer = 0;
         showcaseEmote = null;
+        if (isAdminFlying) {
+          isAdminFlying = false;
+          flyVerticalCmd = 0;
+        }
         if (activeVehicle) {
           activeVehicle = null;
           vehicleManager.setActiveVehicle(null);
@@ -1031,9 +1174,53 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
       hudDirty = true;
     };
 
-    const resetPlayer = () => {
+    const respawnAtSakuraCity = () => {
       if (isRidingMetro) exitMetroCar(true);
       isDead = false;
+      killedInGtaCity = false;
+      respawnTimer = 0;
+      clearKillerSpectate();
+      if (activeVehicle) {
+        activeVehicle = null;
+        vehicleManager.setActiveVehicle(null);
+        vehicleSteerInput = 0;
+        isVehicleBoosting = false;
+      }
+      playerPos.set(6, 0, 36);
+      playerPos.y = world.getGroundHeightAt(playerPos.x, playerPos.z, 0.5);
+      world.resolveHorizontalCollision(playerPos, 0.48, 1.88);
+      playerVel.set(0, 0, 0);
+      yaw = Math.PI;
+      pitch = -0.04;
+      bodyYaw = 0;
+      playerRig.root.rotation.x = 0;
+      hp = maxHp;
+      stamina = 100;
+      isSliding = false;
+      slideElapsed = 0;
+      slideBlend = 0;
+      metroKnockCooldown = 0;
+      metroTumbleTimer = 0;
+      isReloading = false;
+      reloadElapsed = 0;
+      isAimToggled = false;
+      isRightMouseHeld = false;
+      isLeftMouseHeld = false;
+      showcaseEmote = null;
+      ammoByWeapon.surgeGun = ARENA_WEAPONS.surgeGun.magSize;
+      ammoByWeapon.surgeBlaster = ARENA_WEAPONS.surgeBlaster.magSize;
+      inPvpZone = false;
+      vfx.spawnShockwave(new THREE.Vector3(playerPos.x, playerPos.y + 0.25, playerPos.z), 0x38bdf8, 2.2, 0.42);
+      showZoneToast('🌸 Respawned in Sakura City — Wanted Level Cleared!', 3.0);
+      hudDirty = true;
+    };
+
+    const resetPlayer = () => {
+      if (isRidingMetro) exitMetroCar(true);
+      isAdminFlying = false;
+      flyVerticalCmd = 0;
+      isDead = false;
+      killedInGtaCity = false;
       respawnTimer = 0;
       clearKillerSpectate();
       playerPos.set(6, 0, 36);
@@ -1052,7 +1239,12 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
       ammoByWeapon.surgeBlaster = ARENA_WEAPONS.surgeBlaster.magSize;
       disarmForSafeZone();
       inPvpZone = false;
-      showZoneToast('🌸 Returned to Sakura Village Safe Zone (Weapons Removed)', 2.8);
+      showZoneToast(
+        isGtaActive()
+          ? '🚲 Returned to Sakura Village (Admin GTA Bike Steal Active)'
+          : '🌸 Returned to Sakura Village Safe Zone (Weapons Removed)',
+        2.8,
+      );
       hudDirty = true;
     };
 
@@ -1060,6 +1252,8 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
       const spot = FAST_TRAVEL_SPOTS.find((s) => s.id === spotId);
       if (!spot) return;
       if (isRidingMetro) exitMetroCar(true);
+      isAdminFlying = false;
+      flyVerticalCmd = 0;
       isDead = false;
       respawnTimer = 0;
       clearKillerSpectate();
@@ -1102,7 +1296,7 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
     };
 
     const selectWeapon = (next: ArenaWeaponId) => {
-      if (!inPvpZone || isDead || isRidingMetro) return;
+      if (!isArmedNow() || isDead) return;
       if (next === activeWeapon) return;
       activeWeapon = next;
       isSwitching = true;
@@ -1121,7 +1315,7 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
     };
 
     const startReload = () => {
-      if (!inPvpZone || isDead || isRidingMetro) return;
+      if (!isArmedNow() || isDead) return;
       const spec = ARENA_WEAPONS[activeWeapon];
       if (spec.isMelee || isReloading || (isSwitching && equipProgress < 0.72)) return;
       if (ammoByWeapon[activeWeapon] >= spec.magSize) return;
@@ -1135,7 +1329,7 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
     };
 
     const startSlide = () => {
-      if (!inPvpZone || isDead || isRidingMetro) return;
+      if (!isArmedNow() || isDead) return;
       if (isSliding || isAirborne || stamina < 20) return;
       showcaseEmote = null;
       isSliding = true;
@@ -1168,7 +1362,7 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
     };
 
     const triggerSurgeAbility = () => {
-      if (!inPvpZone || isDead || isRidingMetro) return;
+      if (!isArmedNow() || isDead) return;
       if (abilityCooldown > 0) return;
       showcaseEmote = null;
       abilityCooldown = ABILITY_MAX_COOLDOWN;
@@ -1236,7 +1430,7 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
     };
 
     const triggerMeleeSwing = (heavy: boolean) => {
-      if (!inPvpZone || isDead || isRidingMetro) return;
+      if (!isArmedNow() || isDead) return;
       if (fireCooldown > 0 || (isSwitching && equipProgress < 0.72)) return;
       showcaseEmote = null;
       const spec = ARENA_WEAPONS.scissors;
@@ -1260,7 +1454,7 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
     };
 
     const performMeleeHitDetection = () => {
-      if (!inPvpZone || isDead) return;
+      if (!isArmedNow() || isDead) return;
       const spec = ARENA_WEAPONS.scissors;
       const reach = isHeavyMelee ? spec.range + 1.1 : spec.range;
       const dmg = isHeavyMelee ? 160 : spec.damage;
@@ -1367,6 +1561,33 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
         }
       }
 
+      // GTA Mode Melee Hits against Street NPCs & Police
+      if (isGtaActive()) {
+        const gtaTargets = gtaRenderer.findMeleeTargets(playerPos, _camForward, reach + 0.5);
+        for (let i = 0; i < gtaTargets.length; i++) {
+          const tgt = gtaTargets[i];
+          _sparkPos.set(tgt.pos.x, tgt.pos.y + 1.15, tgt.pos.z);
+          vfx.spawnSparks(_sparkPos, isHeavyMelee ? 14 : 10, 'gold', 9);
+          vfx.spawnShockwave(_sparkPos, 0xf59e0b, 1.5, 0.28);
+          if (tgt.kind === 'npc') {
+            propsRef.current.onGtaAttackNpc?.(
+              tgt.id,
+              dmg,
+              isHeavyMelee ? 'Scissors X-Snip' : 'Scissors',
+              true,
+            );
+          } else {
+            propsRef.current.onGtaAttackPolice?.(
+              tgt.id,
+              dmg,
+              isHeavyMelee ? 'Scissors X-Snip' : 'Scissors',
+              true,
+            );
+          }
+          hitBest = isHeavyMelee ? 'kill' : 'body';
+        }
+      }
+
       if (hitBest !== 'none') {
         hitMarker = hitBest;
         hitMarkerTimer = hitBest === 'kill' ? 0.32 : 0.16;
@@ -1376,7 +1597,7 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
     };
 
     const fireRangedWeapon = () => {
-      if (!inPvpZone || isDead || isRidingMetro) return;
+      if (!isArmedNow() || isDead) return;
       const spec = ARENA_WEAPONS[activeWeapon];
       if (spec.isMelee || fireCooldown > 0 || isReloading || (isSwitching && equipProgress < 0.72)) return;
 
@@ -1428,15 +1649,28 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
         .normalize();
 
       const worldDist = world.raycastWorldDistance(_rayOrigin, _shotDir, spec.range);
-      const botHit = botManager.raycastBots(_rayOrigin, _shotDir, worldDist);
-      const remoteHit = raycastRemotePlayers(
-        _rayOrigin,
-        _shotDir,
-        botHit ? Math.min(worldDist, botHit.distance) : worldDist,
-      );
+      const botHit = inPvpZone ? botManager.raycastBots(_rayOrigin, _shotDir, worldDist) : null;
+      const remoteHit = inPvpZone
+        ? raycastRemotePlayers(
+            _rayOrigin,
+            _shotDir,
+            botHit ? Math.min(worldDist, botHit.distance) : worldDist,
+          )
+        : null;
+      const maxGtaDist = remoteHit
+        ? Math.min(worldDist, remoteHit.distance)
+        : botHit
+          ? Math.min(worldDist, botHit.distance)
+          : worldDist;
+      const gtaHit = isGtaActive()
+        ? gtaRenderer.raycastTarget(_rayOrigin, _shotDir, maxGtaDist)
+        : null;
 
       let finalDist = worldDist;
-      if (remoteHit) {
+      if (gtaHit) {
+        finalDist = gtaHit.distance;
+        _aimTarget.copy(gtaHit.hitPoint);
+      } else if (remoteHit) {
         finalDist = remoteHit.distance;
         _aimTarget.copy(remoteHit.hitPoint);
       } else if (botHit) {
@@ -1466,7 +1700,23 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
         vfx.spawnBeam(_muzzlePos, _aimTarget, 0x38bdf8, 0.026, 0.11);
       }
 
-      if (remoteHit) {
+      if (gtaHit) {
+        const dmg = Math.round(spec.damage * (gtaHit.isHeadshot ? spec.headMultiplier : 1));
+        vfx.spawnSparks(
+          gtaHit.hitPoint,
+          isSniper ? 16 : 9,
+          gtaHit.isHeadshot ? 'gold' : 'cyan',
+          isSniper ? 10 : 6.5,
+        );
+        if (gtaHit.kind === 'npc') {
+          propsRef.current.onGtaAttackNpc?.(gtaHit.id, dmg, spec.shortName, false);
+        } else {
+          propsRef.current.onGtaAttackPolice?.(gtaHit.id, dmg, spec.shortName, false);
+        }
+        hitMarker = gtaHit.isHeadshot ? 'head' : 'body';
+        hitMarkerTimer = 0.2;
+        audio.playHitMarker(hitMarker);
+      } else if (remoteHit) {
         const dmg = Math.round(spec.damage * (remoteHit.isHeadshot ? spec.headMultiplier : 1));
         const killed = applyRemotePlayerHit(
           remoteHit.vis,
@@ -1550,7 +1800,8 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
       },
       triggerJump() {
         if (isDead) {
-          respawnAtHospital();
+          if (killedInGtaCity) respawnAtSakuraCity();
+          else respawnAtHospital();
           return;
         }
         if (!isAirborne && !isRidingMetro) {
@@ -1567,7 +1818,7 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
           isLeftMouseHeld = false;
           return;
         }
-        if (!inPvpZone || isDead || isRidingMetro) {
+        if (!isArmedNow() || isDead) {
           isLeftMouseHeld = false;
           return;
         }
@@ -1579,7 +1830,7 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
         }
       },
       toggleAim() {
-        if (!inPvpZone || isDead || isRidingMetro) return;
+        if (!isArmedNow() || isDead) return;
         if (activeWeapon === 'scissors') {
           triggerMeleeSwing(true);
         } else {
@@ -1589,7 +1840,7 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
       },
       triggerSlide: startSlide,
       triggerHeavyMelee() {
-        if (inPvpZone && !isDead && !isRidingMetro && activeWeapon === 'scissors') {
+        if (isArmedNow() && !isDead && activeWeapon === 'scissors') {
           triggerMeleeSwing(true);
         }
       },
@@ -1607,7 +1858,10 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
         hudDirty = true;
       },
       resetPlayer,
-      respawnNow: respawnAtHospital,
+      respawnNow() {
+        if (killedInGtaCity) respawnAtSakuraCity();
+        else respawnAtHospital();
+      },
       teleportToSpot,
       toggleMetroRide,
       toggleMetroSit,
@@ -1615,13 +1869,31 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
         if (!propsRef.current.isAdmin && id !== null) return;
         selectVehicle(id);
       },
+      triggerGtaSteal: stealNearbyGtaVehicle,
+      mountGtaStolenVehicle(vehicle: 'cycle' | 'scooter') {
+        if (!isGtaActive()) return;
+        selectVehicle(vehicle);
+      },
+      toggleAdminFly,
+      setFlyVertical(dir: -1 | 0 | 1) {
+        if (!propsRef.current.isAdmin || !isAdminFlying) {
+          flyVerticalCmd = 0;
+          return;
+        }
+        flyVerticalCmd = dir;
+      },
       drawMinimap(canvas: HTMLCanvasElement) {
         const remoteCoords = Array.from(remoteVisuals.values()).map((v) => ({
           x: v.root.position.x,
           z: v.root.position.z,
         }));
         const botCoords = botManager.getAliveBotCoords();
-        world.drawMinimap(canvas, playerPos.x, playerPos.z, yaw, [...remoteCoords, ...botCoords]);
+        const policeCoords = isGtaActive() ? gtaRenderer.getPoliceMinimapCoords() : [];
+        world.drawMinimap(canvas, playerPos.x, playerPos.z, yaw, [
+          ...remoteCoords,
+          ...botCoords,
+          ...policeCoords,
+        ]);
       },
       requestPointerLock() {
         try {
@@ -1657,8 +1929,8 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
           lastMouseX = e.clientX;
           lastMouseY = e.clientY;
         }
-        // Only fire/slash when strictly inside Sakura General Hospital PVP Zone!
-        if (inPvpZone && !isRidingMetro) {
+        // Fire/slash inside Hospital PVP Zone OR anywhere in Sakura City when GTA Mode is ON
+        if (isArmedNow()) {
           isLeftMouseHeld = true;
           if (activeWeapon === 'scissors') {
             triggerMeleeSwing(false);
@@ -1668,7 +1940,7 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
         }
       } else if (e.button === 2) {
         e.preventDefault();
-        if (!inPvpZone || isRidingMetro) return;
+        if (!isArmedNow()) return;
         if (activeWeapon === 'scissors') {
           triggerMeleeSwing(true);
         } else {
@@ -1689,10 +1961,10 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
     };
 
     const getLookScopeMultiplier = () => {
-      if (inPvpZone && activeWeapon === 'surgeBlaster' && scopeBlend > 0.5) {
+      if (isArmedNow() && activeWeapon === 'surgeBlaster' && scopeBlend > 0.5) {
         return scopeZoomIndex === 1 ? 0.24 : 0.46;
       }
-      if (inPvpZone && activeWeapon === 'surgeGun' && scopeBlend > 0.4) {
+      if (isArmedNow() && activeWeapon === 'surgeGun' && scopeBlend > 0.4) {
         return 0.68;
       }
       return 1;
@@ -1804,14 +2076,17 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
       if (isDead) {
         if (e.code === 'Space' || e.code === 'Enter') {
           e.preventDefault();
-          respawnAtHospital();
+          if (killedInGtaCity) respawnAtSakuraCity();
+          else respawnAtHospital();
         }
         return;
       }
 
       if (e.code === 'Space') {
         e.preventDefault();
-        if (!isAirborne && !isRidingMetro) {
+        if (isAdminFlying) {
+          // Space climbs while flying (handled continuously in tick loop)
+        } else if (!isAirborne && !isRidingMetro) {
           showcaseEmote = null;
           isSliding = false;
           playerVel.y = 10.2;
@@ -1819,11 +2094,16 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
           audio.playJump(false);
           hudDirty = true;
         }
+      } else if (e.code === 'KeyX') {
+        if (!e.repeat && propsRef.current.isAdmin) {
+          e.preventDefault();
+          toggleAdminFly();
+        }
       } else if (e.code === 'KeyC' || e.code === 'ControlLeft') {
-        if (!e.repeat && inPvpZone && !isRidingMetro) startSlide();
+        if (!e.repeat && isArmedNow()) startSlide();
       } else if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') {
-        // Inside Hospital PVP, tapping Shift slides while moving; in Safe Zone Shift sprints!
-        if (!e.repeat && inPvpZone && !isRidingMetro && Math.hypot(playerVel.x, playerVel.z) > 4.5) {
+        // Inside Hospital PVP, tapping Shift slides while moving; in Safe Zone Shift sprints/boosts flight!
+        if (!e.repeat && inPvpZone && !isRidingMetro && !isAdminFlying && Math.hypot(playerVel.x, playerVel.z) > 4.5) {
           startSlide();
         }
       } else if (e.code === 'Digit1') {
@@ -1842,7 +2122,7 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
         perspective = perspective === 'tpp' ? 'fpp' : 'tpp';
         hudDirty = true;
       } else if (e.code === 'KeyQ') {
-        if (!inPvpZone || isRidingMetro) return;
+        if (!isArmedNow()) return;
         if (activeWeapon === 'scissors') {
           triggerMeleeSwing(true);
         } else {
@@ -1850,15 +2130,19 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
           hudDirty = true;
         }
       } else if (e.code === 'KeyZ') {
-        if (inPvpZone && activeWeapon === 'surgeBlaster' && (isRightMouseHeld || isAimToggled)) {
+        if (isArmedNow() && activeWeapon === 'surgeBlaster' && (isRightMouseHeld || isAimToggled)) {
           scopeZoomIndex = scopeZoomIndex === 0 ? 1 : 0;
           hudDirty = true;
         }
       } else if (e.code === 'KeyE') {
-        if (inPvpZone) triggerSurgeAbility();
+        if (isArmedNow()) triggerSurgeAbility();
       } else if (e.code === 'KeyF') {
         if (isRidingMetro) {
           toggleMetroSit();
+        } else if (isGtaActive() && activeVehicle) {
+          selectVehicle(null);
+        } else if (isGtaActive() && gtaRenderer.findNearestStealableRider(playerPos, 8.6)) {
+          stealNearbyGtaVehicle();
         } else if (propsRef.current.isAdmin) {
           if (showcaseEmote) {
             showcaseCycleIdx = (showcaseCycleIdx + 1) % SHOWCASE_EMOTE_CYCLE.length;
@@ -1977,7 +2261,7 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
         appliedFar = desiredFar;
         camera.far = desiredFar;
         camera.updateProjectionMatrix();
-        fog.density =
+        baseFogDensity =
           desiredFar <= 320
             ? 0.0036
             : desiredFar <= 580
@@ -1985,6 +2269,7 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
               : desiredFar <= 1150
                 ? 0.0014
                 : 0.0011;
+        fog.density = baseFogDensity * currentFogDensityMult;
       }
     };
 
@@ -2117,7 +2402,7 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
         }
       }
 
-      // 1. Death Countdown & Auto-Respawn inside Sakura Hospital PVP (Local rig hidden during Killer POV)
+      // 1. Death Countdown & Auto-Respawn
       if (isDead) {
         respawnTimer = Math.max(0, respawnTimer - dt);
         playerRig.root.visible = false;
@@ -2126,8 +2411,33 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
         tppWeapons.scissors.group.visible = false;
         fppRig.root.visible = false;
         if (respawnTimer <= 0) {
-          respawnAtHospital();
+          if (killedInGtaCity) respawnAtSakuraCity();
+          else respawnAtHospital();
         }
+      }
+
+      // React cleanly if Admin flips GTA Mode ON/OFF live while player is in Sakura City
+      const gtaNow = isGtaActive();
+      if (gtaNow !== prevGtaEnabled) {
+        prevGtaEnabled = gtaNow;
+        if (!gtaNow) {
+          gtaRenderer.clearAll();
+          if (lastNearbyStealSig !== '') {
+            lastNearbyStealSig = '';
+            propsRef.current.onGtaNearbyStealChange?.(null);
+          }
+          if (!inPvpZone) {
+            disarmForSafeZone();
+            if (!propsRef.current.isAdmin && activeVehicle) {
+              activeVehicle = null;
+              vehicleManager.setActiveVehicle(null);
+            }
+          }
+          showZoneToast('🛡️ GTA Mode turned OFF — Standard Sakura City restored', 3.0);
+        } else {
+          showZoneToast('🚲 Admin GTA Mode ON — Living NPCs & Bike/Scooter Stealing Active!', 3.2);
+        }
+        hudDirty = true;
       }
 
       // 2. Timers & Cooldowns
@@ -2163,13 +2473,37 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
         }
       }
 
-      if (!isDead && hp < maxHp && (timeSinceDamaged > 3.2 || !inPvpZone)) {
-        hp = Math.min(maxHp, hp + (inPvpZone ? 10 : 40) * dt);
+      // Dynamic GTA survivability pool (200 HP in GTA Sakura City, classic 100 HP inside Hospital PVP)
+      const targetMaxHp = gtaNow && !inPvpZone ? 200 : 100;
+      if (maxHp !== targetMaxHp) {
+        if (targetMaxHp > maxHp && !isDead) {
+          hp = Math.min(targetMaxHp, hp + (targetMaxHp - maxHp));
+        } else {
+          hp = Math.min(targetMaxHp, hp);
+        }
+        maxHp = targetMaxHp;
+        hudDirty = true;
       }
 
-      // 3. Reload, Auto-fire & Melee (ONLY inside Hospital PVP Zone!)
+      if (!isDead && hp < maxHp) {
+        if (gtaNow && !inPvpZone) {
+          const nearestCopDist = gtaRenderer.getNearestPoliceDistance(playerPos);
+          if (nearestCopDist > 26 && timeSinceDamaged > 1.2) {
+            // Fast heal when you put distance between yourself and police!
+            hp = Math.min(maxHp, hp + 42 * dt);
+          } else if (timeSinceDamaged > 2.4) {
+            // Steady tactical cover regen
+            hp = Math.min(maxHp, hp + 22 * dt);
+          }
+        } else if (timeSinceDamaged > 3.2 || !inPvpZone) {
+          hp = Math.min(maxHp, hp + (inPvpZone ? 10 : 40) * dt);
+        }
+      }
+
+      // 3. Reload, Auto-fire & Melee (Hospital PVP Zone OR GTA Mode)
       const spec = ARENA_WEAPONS[activeWeapon];
-      if (inPvpZone && !isDead && !isRidingMetro) {
+      const armedLoopNow = isArmedNow();
+      if (armedLoopNow && !isDead) {
         if (isReloading) {
           reloadElapsed += dt;
           const reloadP = Math.min(1, reloadElapsed / Math.max(0.1, spec.reloadTime));
@@ -2194,7 +2528,7 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
         }
 
         if (isLeftMouseHeld && fireCooldown <= 0 && !isReloading && !(isSwitching && equipProgress < 0.72)) {
-          if (activeWeapon === 'surgeGun') {
+          if (activeWeapon === 'surgeGun' || activeWeapon === 'surgeBlaster') {
             fireRangedWeapon();
           } else if (activeWeapon === 'scissors') {
             triggerMeleeSwing(false);
@@ -2234,9 +2568,8 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
       }
 
       const isAimingNow =
-        inPvpZone &&
+        armedLoopNow &&
         !isDead &&
-        !isRidingMetro &&
         !spec.isMelee &&
         !isReloading &&
         !(isSwitching && equipProgress < 0.65) &&
@@ -2271,6 +2604,69 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
           );
           playerVel.set(0, 0, 0);
           isAirborne = false;
+        }
+      } else if (!isDead && isAdminFlying) {
+        // Strictly Admin-only Safe-Zone Real 3D Free-Flight!
+        if (!propsRef.current.isAdmin || inPvpZone || activeVehicle) {
+          isAdminFlying = false;
+          flyVerticalCmd = 0;
+          hudDirty = true;
+        } else {
+          isSliding = false;
+          showcaseEmote = null;
+          stamina = 100;
+
+          _moveWish.set(0, 0, 0);
+          _moveWish.addScaledVector(_camForward, forwardCmd);
+          _moveWish.addScaledVector(_camRight, strafeCmd);
+          const wishLen = _moveWish.length();
+          const wishMag = Math.min(1, wishLen);
+          if (wishLen > 0.001) _moveWish.multiplyScalar(1 / wishLen);
+
+          const isBoostHeld =
+            keys.has('ShiftLeft') || keys.has('ShiftRight') || mobileInput.sprinting;
+          const flySpeed = isBoostHeld ? 34.0 : 21.5;
+
+          const keyUp = keys.has('Space') || flyVerticalCmd > 0 ? 1 : 0;
+          const keyDown =
+            keys.has('KeyC') || keys.has('ControlLeft') || flyVerticalCmd < 0 ? 1 : 0;
+          let targetVy = (keyUp - keyDown) * (isBoostHeld ? 18.0 : 12.5);
+          // Smooth superhero pitch-assisted flying when pushing forward without explicit up/down buttons
+          if (keyUp === 0 && keyDown === 0 && forwardCmd > 0.12) {
+            targetVy += Math.sin(pitch) * flySpeed * forwardCmd * 0.85;
+          }
+
+          playerVel.x = THREE.MathUtils.damp(playerVel.x, _moveWish.x * flySpeed * wishMag, 7.5, dt);
+          playerVel.z = THREE.MathUtils.damp(playerVel.z, _moveWish.z * flySpeed * wishMag, 7.5, dt);
+          playerVel.y = THREE.MathUtils.damp(playerVel.y, targetVy, 8.5, dt);
+
+          playerPos.x = THREE.MathUtils.clamp(playerPos.x + playerVel.x * dt, -245, 245);
+          playerPos.z = THREE.MathUtils.clamp(playerPos.z + playerVel.z * dt, -210, 680);
+          playerPos.y += playerVel.y * dt;
+
+          const groundY = world.getGroundHeightAt(playerPos.x, playerPos.z, playerPos.y);
+          if (playerPos.y <= groundY + 0.15 && keyDown > 0) {
+            // Smooth touchdown when intentionally descending into the ground
+            playerPos.y = groundY;
+            playerVel.y = 0;
+            isAdminFlying = false;
+            flyVerticalCmd = 0;
+            isAirborne = false;
+            showZoneToast('🛬 Landed in Sakura City', 1.8);
+            hudDirty = true;
+          } else {
+            playerPos.y = THREE.MathUtils.clamp(playerPos.y, groundY + 0.45, 115);
+            isAirborne = true;
+          }
+
+          // Block flying inside Hospital PVP zone (auto-land/exit flight if entering PVP)
+          if (world.isInHospitalPvpZone(playerPos.x, playerPos.z)) {
+            isAdminFlying = false;
+            flyVerticalCmd = 0;
+            syncPvpZoneState(false);
+          }
+
+          horizSpeed = Math.hypot(playerVel.x, playerVel.z);
         }
       } else if (!isDead) {
         if (isSliding && inPvpZone) {
@@ -2437,7 +2833,7 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
       // Smooth slide/aim/scope/perspective blends
       slideBlend = THREE.MathUtils.damp(slideBlend, isSliding ? 1 : 0, isSliding ? 15 : 10, dt);
       aimBlend = THREE.MathUtils.damp(aimBlend, isAimingNow ? 1 : 0, 12, dt);
-      const wantsCombatReady = inPvpZone && (isAimingNow || combatReadyTimer > 0 || recoil > 0.04);
+      const wantsCombatReady = armedLoopNow && (isAimingNow || combatReadyTimer > 0 || recoil > 0.04);
       combatReadyBlend = THREE.MathUtils.damp(
         combatReadyBlend,
         wantsCombatReady ? 1 : 0,
@@ -2445,16 +2841,16 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
         dt,
       );
       const wantsScope =
-        inPvpZone && (activeWeapon === 'surgeBlaster' || activeWeapon === 'surgeGun') && isAimingNow;
+        armedLoopNow && (activeWeapon === 'surgeBlaster' || activeWeapon === 'surgeGun') && isAimingNow;
       scopeBlend = THREE.MathUtils.damp(scopeBlend, wantsScope ? 1 : 0, 14, dt);
       perspectiveBlend = THREE.MathUtils.damp(perspectiveBlend, perspective === 'fpp' ? 1 : 0, 10, dt);
 
       // Dynamic Camera FOV
       let targetFov = isDead ? 68 : THREE.MathUtils.lerp(65, 75, slideBlend);
-      if (!isDead && inPvpZone && activeWeapon === 'surgeBlaster' && scopeBlend > 0.01) {
+      if (!isDead && armedLoopNow && activeWeapon === 'surgeBlaster' && scopeBlend > 0.01) {
         const scopedFov = scopeZoomIndex === 1 ? (spec.secondaryScopeFov ?? 10) : spec.adsFov;
         targetFov = THREE.MathUtils.lerp(targetFov, scopedFov, scopeBlend);
-      } else if (!isDead && inPvpZone && activeWeapon === 'surgeGun' && scopeBlend > 0.01) {
+      } else if (!isDead && armedLoopNow && activeWeapon === 'surgeGun' && scopeBlend > 0.01) {
         targetFov = THREE.MathUtils.lerp(targetFov, spec.adsFov, scopeBlend);
       }
       if (Math.abs(camera.fov - targetFov) > 0.05) {
@@ -2554,7 +2950,7 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
         _fppEye.set(playerPos.x, playerPos.y + eyeHeightCur, playerPos.z);
 
         const tppRightOffset =
-          !inPvpZone || showcaseEmote || isRidingMetro
+          !armedLoopNow || showcaseEmote || isRidingMetro
             ? 0.0
             : THREE.MathUtils.lerp(0.92, 0.78, aimBlend);
         const tppArmLength = isRidingMetro
@@ -2563,7 +2959,7 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
             ? SAKURA_VEHICLES[activeVehicle].cameraDist + (isVehicleBoosting ? 0.55 : 0)
             : showcaseEmote
               ? 4.6
-              : inPvpZone
+              : armedLoopNow
                 ? THREE.MathUtils.lerp(4.4, 3.3, aimBlend) + slideBlend * 0.45
                 : 4.8;
 
@@ -2610,10 +3006,12 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
           camera.rotateZ(-0.075 * slideBlend * effectiveFirstPerson * (1 - scopeBlend));
         }
 
-        // Compute crosshair world target ONLY inside Hospital PVP (saves full world raycast every frame in Safe Zone!)
-        if (inPvpZone) {
+        // Compute crosshair world target inside Hospital PVP or GTA Mode
+        if (armedLoopNow) {
           const crossWorldDist = world.raycastWorldDistance(camera.position, _rayDir, 160);
-          const crossBotHit = botManager.raycastBots(camera.position, _rayDir, crossWorldDist);
+          const crossBotHit = inPvpZone
+            ? botManager.raycastBots(camera.position, _rayDir, crossWorldDist)
+            : null;
           const convergeDist = Math.max(6, crossBotHit ? crossBotHit.distance : crossWorldDist);
           _crosshairWorldPt.copy(camera.position).addScaledVector(_rayDir, convergeDist);
         } else {
@@ -2644,7 +3042,7 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
         const toAimXZ = Math.hypot(toAimX, toAimZ);
         const aimBodyYaw = toAimXZ > 2.0 ? Math.atan2(toAimX, toAimZ) : yaw + Math.PI;
         const isFreeForwardRun =
-          !inPvpZone ||
+          !armedLoopNow ||
           (!isSliding &&
             combatReadyBlend < 0.2 &&
             horizSpeed > 1.2 &&
@@ -2652,7 +3050,7 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
             (displayedWeapon === 'surgeGun' || displayedWeapon === 'surgeBlaster'));
         const freeRunYaw =
           isFreeForwardRun && horizSpeed > 0.8 ? Math.atan2(playerVel.x, playerVel.z) : yaw + Math.PI;
-        const targetBodyYaw = inPvpZone && combatReadyBlend > 0.15 ? aimBodyYaw : freeRunYaw;
+        const targetBodyYaw = armedLoopNow && combatReadyBlend > 0.15 ? aimBodyYaw : freeRunYaw;
 
         let diffBody = targetBodyYaw - bodyYaw;
         while (diffBody > Math.PI) diffBody -= Math.PI * 2;
@@ -2663,6 +3061,22 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
 
       if (isDead) {
         // Keep knocked-out pose while waiting for Hospital respawn
+      } else if (isAdminFlying) {
+        flyAnimTime += dt * (horizSpeed > 6 ? 1.35 : 1.0);
+        const flyFrame = evaluateAnimationFrame('fly', flyAnimTime, _zeroPose);
+        const forwardLean = THREE.MathUtils.clamp(horizSpeed / 26, 0, 1) * 0.28;
+        playerRig.applyPose(flyFrame.pose, flyFrame.rootOffsetY, dt, true, propsRef.current.hairPhysics, {
+          offsetX: flyFrame.rootOffsetX,
+          offsetZ: flyFrame.rootOffsetZ,
+          pitchX: (flyFrame.rootPitchX ?? 0) + forwardLean,
+          yawY: flyFrame.rootYawY,
+          directRootRotation: flyFrame.directRootRotation,
+        });
+        playerRig.updateAccessories('fly', flyAnimTime, true, dt);
+        playerStageProps.update('idle', elapsedTime, false, dt);
+        tppWeapons.surgeGun.group.visible = false;
+        tppWeapons.surgeBlaster.group.visible = false;
+        tppWeapons.scissors.group.visible = false;
       } else if (showcaseEmote) {
         showcaseTime += dt;
         const frame = evaluateAnimationFrame(showcaseEmote, showcaseTime, _zeroPose);
@@ -2705,7 +3119,7 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
         tppWeapons.surgeGun.group.visible = false;
         tppWeapons.surgeBlaster.group.visible = false;
         tppWeapons.scissors.group.visible = false;
-      } else if (!inPvpZone || isRidingMetro) {
+      } else if (!armedLoopNow) {
         playerStageProps.update('idle', elapsedTime, false, dt);
         // SAFE ZONE / SAKURA METRO: 100% UNARMED EXPLORATION (no weapons shown anywhere!)
         const safeAnim: AnimationName = isSeatedInMetro
@@ -2859,17 +3273,63 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
           meleeSwingProgress: meleeProgress,
           meleeComboIndex,
           isHeavyMelee,
-          visible: inPvpZone && !isRidingMetro && perspectiveBlend > 0.52 && !showcaseEmote,
+          visible: armedLoopNow && perspectiveBlend > 0.52 && !showcaseEmote,
         });
       }
 
-      // 8. Update Sakura World (graphics-aware LOD, PVP boost & shadow sync), VFX & Hospital Bots
+      // 8. Real-Time Day / Night Atmosphere & Sakura World Update
+      const desiredTimeMode: TimeOfDayMode = propsRef.current.timeOfDayMode ?? 'auto';
+      if (desiredTimeMode !== lastTimeOfDayMode || now - lastDnPollMs >= 2000) {
+        lastTimeOfDayMode = desiredTimeMode;
+        lastDnPollMs = now;
+        targetDn = evaluateDayNightState(desiredTimeMode);
+        _dnTargetSky.setHex(targetDn.skyBgHex);
+        _dnTargetFog.setHex(targetDn.fogHex);
+        _dnTargetHemiSky.setHex(targetDn.hemiSkyHex);
+        _dnTargetHemiGround.setHex(targetDn.hemiGroundHex);
+        _dnTargetAmb.setHex(targetDn.ambientHex);
+        _dnTargetSun.setHex(targetDn.sunHex);
+        _dnTargetRim.setHex(targetDn.rimHex);
+      }
+
+      const dnBlend = 1 - Math.exp(-3.4 * dt);
+      currentDayFactor = THREE.MathUtils.damp(currentDayFactor, targetDn.dayFactor, 3.4, dt);
+      currentFogDensityMult = THREE.MathUtils.damp(
+        currentFogDensityMult,
+        targetDn.fogDensityMult,
+        3.4,
+        dt,
+      );
+      skyBgColor.lerp(_dnTargetSky, dnBlend);
+      fog.color.lerp(_dnTargetFog, dnBlend);
+      fog.density = baseFogDensity * currentFogDensityMult;
+      hemiLight.color.lerp(_dnTargetHemiSky, dnBlend);
+      hemiLight.groundColor.lerp(_dnTargetHemiGround, dnBlend);
+      hemiLight.intensity = THREE.MathUtils.damp(hemiLight.intensity, targetDn.hemiIntensity, 3.4, dt);
+      ambLight.color.lerp(_dnTargetAmb, dnBlend);
+      ambLight.intensity = THREE.MathUtils.damp(ambLight.intensity, targetDn.ambientIntensity, 3.4, dt);
+      sunLight.color.lerp(_dnTargetSun, dnBlend);
+      sunLight.intensity = THREE.MathUtils.damp(sunLight.intensity, targetDn.sunIntensity, 3.4, dt);
+      rimLight.color.lerp(_dnTargetRim, dnBlend);
+      rimLight.intensity = THREE.MathUtils.damp(rimLight.intensity, targetDn.rimIntensity, 3.4, dt);
+      renderer.toneMappingExposure = THREE.MathUtils.damp(
+        renderer.toneMappingExposure,
+        targetDn.exposure,
+        3.4,
+        dt,
+      );
+      currentSunOffset.x = THREE.MathUtils.damp(currentSunOffset.x, targetDn.sunOffset.x, 3.4, dt);
+      currentSunOffset.y = THREE.MathUtils.damp(currentSunOffset.y, targetDn.sunOffset.y, 3.4, dt);
+      currentSunOffset.z = THREE.MathUtils.damp(currentSunOffset.z, targetDn.sunOffset.z, 3.4, dt);
+
       world.update(dt, elapsedTime, camera.position, sunLight, {
         worldAnimations: gfx.worldAnimations,
         inPvpZone,
         pvpBoost: gfx.pvpBoost,
         farDistance: appliedFar,
         shadowsEnabled: appliedShadows !== 'off',
+        dayFactor: currentDayFactor,
+        sunOffset: currentSunOffset,
       });
       vfx.update(dt);
 
@@ -2965,6 +3425,7 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
               document.exitPointerLock?.();
             }
             pushKillFeed(attackerBot.name, 'YOU', killerWeapon, false);
+            if (gtaNow) propsRef.current.onGtaPlayerDied?.();
           }
         },
         (firingBot) => {
@@ -3020,7 +3481,114 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
               document.exitPointerLock?.();
             }
             pushKillFeed(hit.attackerName, 'YOU', hit.weaponName, hit.isHeadshot);
+            if (gtaNow) propsRef.current.onGtaPlayerDied?.();
             break;
+          }
+        }
+      }
+
+      // 8A-2. GTA Mode Simulation Render, Vehicle Theft Mounts & Incoming Police/Rocket Damage
+      gtaRenderer.update(
+        dt,
+        elapsedTime,
+        propsRef.current.gtaSnapshotRef?.current ?? null,
+        gtaNow,
+        camera.position,
+        (gx, gz, fy) => world.getGroundHeightAt(gx, gz, fy ?? 0.5),
+      );
+
+      if (gtaNow) {
+        propsRef.current.onGtaSyncPosition?.(
+          playerPos.x,
+          playerPos.y,
+          playerPos.z,
+          yaw,
+          isDead,
+          activeVehicle,
+        );
+
+        // Mount stolen cycle/scooter confirmed by server
+        const stolenQueue = propsRef.current.gtaStolenVehicleQueueRef?.current;
+        if (stolenQueue && stolenQueue.length > 0) {
+          while (stolenQueue.length > 0) {
+            const ev = stolenQueue.shift();
+            if (!ev || isDead || inPvpZone) continue;
+            selectVehicle(ev.vehicleType);
+            showZoneToast(
+              `🔥 Stole ${ev.npcName}'s ${ev.vehicleType === 'scooter' ? 'Scooter' : 'Cycle'}! Press [F] to exit`,
+              3.2,
+            );
+          }
+        }
+
+        // Scan nearest stealable NPC rider at ~5Hz (only notifies React on change)
+        gtaScanTimer += dt;
+        if (gtaScanTimer >= 0.2) {
+          gtaScanTimer = 0;
+          const nearby =
+            !isDead && !activeVehicle && !isRidingMetro
+              ? gtaRenderer.findNearestStealableRider(playerPos, 8.6)
+              : null;
+          const sig = nearby ? `${nearby.npcId}:${nearby.vehicleType}` : '';
+          if (sig !== lastNearbyStealSig) {
+            lastNearbyStealSig = sig;
+            propsRef.current.onGtaNearbyStealChange?.(nearby);
+          }
+        }
+
+        // Process incoming police bullets, baton arrests & 5-star helicopter rockets
+        const gtaDmgQueue = propsRef.current.gtaIncomingDamageQueueRef?.current;
+        if (gtaDmgQueue && gtaDmgQueue.length > 0) {
+          while (gtaDmgQueue.length > 0) {
+            const dmgEv = gtaDmgQueue.shift();
+            if (!dmgEv || isDead) continue;
+            hp = Math.max(0, hp - dmgEv.amount);
+            timeSinceDamaged = 0;
+            damageFlash = Math.min(1, damageFlash + (dmgEv.sourceKind === 'heli_rocket' ? 1.0 : 0.6));
+            audio.playIncomingBulletImpact(dmgEv.sourceKind === 'heli_rocket');
+            if (
+              dmgEv.sourceKind === 'heli_rocket' &&
+              dmgEv.explosionX !== undefined &&
+              dmgEv.explosionY !== undefined &&
+              dmgEv.explosionZ !== undefined
+            ) {
+              _sparkPos.set(dmgEv.explosionX, dmgEv.explosionY, dmgEv.explosionZ);
+              vfx.spawnShockwave(_sparkPos, 0xf97316, 6.2, 0.5);
+              vfx.spawnSparks(_sparkPos, 24, 'gold', 12);
+            }
+            hudDirty = true;
+            if (hp <= 0) {
+              deaths++;
+              streak = 0;
+              isDead = true;
+              killedInGtaCity = !inPvpZone;
+              respawnTimer = RESPAWN_DELAY;
+              killerType = null;
+              killerUid = null;
+              killerBotId = null;
+              killerName = dmgEv.attackerName;
+              killerWeapon = dmgEv.weaponName;
+              killerWasHeadshot = false;
+              killerLastPos.copy(playerPos);
+              killerLastYaw = yaw;
+              spectateInitialized = false;
+              playerRig.root.visible = false;
+              isAimToggled = false;
+              isRightMouseHeld = false;
+              isLeftMouseHeld = false;
+              isReloading = false;
+              isSliding = false;
+              if (activeVehicle) {
+                activeVehicle = null;
+                vehicleManager.setActiveVehicle(null);
+              }
+              if (document.pointerLockElement === renderer.domElement) {
+                document.exitPointerLock?.();
+              }
+              pushKillFeed(dmgEv.attackerName, 'YOU', dmgEv.weaponName, false);
+              propsRef.current.onGtaPlayerDied?.();
+              break;
+            }
           }
         }
       }
@@ -3375,7 +3943,7 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
         z: playerPos.z,
         yaw,
         anim: localAnimState,
-        emote: showcaseEmote,
+        emote: isAdminFlying ? 'fly' : showcaseEmote,
         inPvpZone,
         weapon: activeWeapon,
         hp: Math.round(hp),
@@ -3451,6 +4019,7 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
           trainX: metroState.headX,
           trainZ: metroState.headZ,
           activeVehicle,
+          isAdminFlying,
         });
       }
 
@@ -3508,6 +4077,7 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
       Object.values(tppWeapons).forEach((w) => w.dispose());
       fppRig.dispose();
       botManager.dispose();
+      gtaRenderer.dispose();
       vfx.dispose();
       world.dispose();
       vehicleManager.dispose();

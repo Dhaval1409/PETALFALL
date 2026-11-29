@@ -6,9 +6,12 @@ import {
   Eye,
   Maximize2,
   Minimize2,
+  Moon,
   RotateCw,
   Shield,
+  ShoppingBag,
   SlidersHorizontal,
+  Sun,
   Swords,
 } from 'lucide-react';
 import type {
@@ -49,13 +52,25 @@ import { usePlayerEconomy } from './hooks/usePlayerEconomy';
 import { useSocialPipeline } from './hooks/useSocialPipeline';
 import { useFullscreenGame } from './hooks/useFullscreenGame';
 import { useAreaMultiplayer, type IncomingPvpHit } from './hooks/useAreaMultiplayer';
+import { useGtaMode } from './hooks/useGtaMode';
+import type { NearbyStealTarget } from './three/gtaWorldRenderer';
 import { restoreLegacyAccountForCurrentUser } from './lib/legacyMigration';
 import { Viewport3D } from './components/Viewport3D';
 import { ControlDock, type DockTab } from './components/ControlDock';
 import { BattleArenaViewport } from './components/BattleArenaViewport';
 import { ArenaHud } from './components/ArenaHud';
+import { GtaHudOverlay } from './components/GtaHudOverlay';
+import { AdminDashboardModal } from './components/AdminDashboardModal';
 import { DeadTdmViewport, DEAD_TDM_TARGET_KILLS } from './components/DeadTdmViewport';
 import { DeadTdmHud } from './components/DeadTdmHud';
+import {
+  VikikiViewport,
+  type VikikiCommandBridge,
+  type VikikiHudSnapshot,
+} from './components/VikikiViewport';
+import { VikikiHud } from './components/VikikiHud';
+import type { VikikiTimePreset } from './three/vikikiWorld';
+import { SakuraGrandMallExperience } from './components/SakuraGrandMallExperience';
 import { LobbyTopBar } from './components/LobbyTopBar';
 import { LobbyOverlay } from './components/LobbyOverlay';
 import { AboutGamePanel } from './components/AboutGamePanel';
@@ -76,6 +91,12 @@ import {
   saveGraphicsSettings,
   type GraphicsSettings,
 } from './types/graphics';
+import {
+  evaluateDayNightState,
+  loadTimeOfDayMode,
+  saveTimeOfDayMode,
+  type TimeOfDayMode,
+} from './three/dayNightCycle';
 
 const INITIAL_ARENA_HUD: ArenaHudSnapshot = {
   hp: 100,
@@ -177,6 +198,35 @@ function isDeadPathname(): boolean {
   return window.location.pathname.replace(/\/+$/, '') === '/dead';
 }
 
+function isVikikiPathname(): boolean {
+  if (typeof window === 'undefined') return false;
+  return window.location.pathname.replace(/\/+$/, '') === '/vikiki';
+}
+
+function isMallPathname(): boolean {
+  if (typeof window === 'undefined') return false;
+  return window.location.pathname.replace(/\/+$/, '') === '/mall';
+}
+
+const INITIAL_VIKIKI_HUD: VikikiHudSnapshot = {
+  zoneName: 'Shinkai Vista Slope',
+  phaseLabel: 'Summer Day',
+  perspective: 'tpp',
+  activeVehicle: null,
+  speedKmh: 0,
+  isRidingTrain: false,
+  isSitting: false,
+  onSkyDeck: false,
+  nearbyInteractable: null,
+  toastMessage: null,
+  playerX: 0,
+  playerY: 18,
+  playerZ: -282,
+  playerYaw: 0,
+  boostSecondsLeft: 0,
+  pointerLocked: false,
+};
+
 const CUSTOM_OUTFITS_STORAGE_KEY = 'r15-studio-custom-outfits-v1';
 const BODY_TYPE_STORAGE_KEY = 'r15-studio-body-type-v1';
 
@@ -215,8 +265,16 @@ export default function App() {
   const economy = usePlayerEconomy();
   const fullscreen = useFullscreenGame(economy.showToast);
 
-  // Default landing screen is the Battle Royale Game Lobby (or /dead Horror 40-Kill TDM if visited directly)
-  const [appMode, setAppMode] = useState<AppMode>(() => (isDeadPathname() ? 'dead' : 'lobby'));
+  // Default landing screen is the Battle Royale Game Lobby (or /dead, /vikiki, /mall if visited directly)
+  const [appMode, setAppMode] = useState<AppMode>(() =>
+    isDeadPathname()
+      ? 'dead'
+      : isVikikiPathname()
+        ? 'vikiki'
+        : isMallPathname()
+          ? 'mall'
+          : 'lobby',
+  );
   const [topUpInitialTab, setTopUpInitialTab] = useState<'topup' | 'membership' | 'event' | 'orders' | 'admin'>('topup');
   const [lobbyPerspective, setLobbyPerspective] = useState<CameraPerspective>('tpp');
 
@@ -231,19 +289,25 @@ export default function App() {
 
   const [arenaHud, setArenaHud] = useState<ArenaHudSnapshot>(INITIAL_ARENA_HUD);
   const [deadHud, setDeadHud] = useState<DeadTdmHudSnapshot>(INITIAL_DEAD_TDM_HUD);
+  const [vikikiHud, setVikikiHud] = useState<VikikiHudSnapshot>(INITIAL_VIKIKI_HUD);
+  const [vikikiTimePreset, setVikikiTimePreset] = useState<VikikiTimePreset>('day');
   const [arenaAudioMuted, setArenaAudioMuted] = useState(false);
   const [graphicsSettings, setGraphicsSettings] = useState<GraphicsSettings>(
     loadSavedGraphicsSettings,
   );
   const [graphicsModalOpen, setGraphicsModalOpen] = useState(false);
+  const [timeOfDayMode, setTimeOfDayMode] = useState<TimeOfDayMode>(loadTimeOfDayMode);
   const [lobbySceneReady, setLobbySceneReady] = useState(false);
   const [bootTimedOut, setBootTimedOut] = useState(false);
   const [arenaMounted, setArenaMounted] = useState(false);
   const [arenaSceneReady, setArenaSceneReady] = useState(false);
   const [deadMounted, setDeadMounted] = useState(false);
   const [deadSceneReady, setDeadSceneReady] = useState(false);
+  const [vikikiMounted, setVikikiMounted] = useState(false);
+  const [vikikiSceneReady, setVikikiSceneReady] = useState(false);
   const arenaCommandRef = useRef<ArenaCommandBridge | null>(null);
   const deadCommandRef = useRef<DeadTdmCommandBridge | null>(null);
+  const vikikiCommandRef = useRef<VikikiCommandBridge | null>(null);
   const lastArenaKillsRef = useRef(0);
 
   // Safety timeout so initial boot loading screen can never get stuck
@@ -304,10 +368,44 @@ export default function App() {
     };
   }, [appMode]);
 
-  // Keep browser Back/Forward synced with /dead route
+  // Paint loading screen first before mounting /vikiki 1.6 km Coastal Open World (Admin Only)
+  useEffect(() => {
+    if (appMode !== 'vikiki' || !economy.isAdmin) {
+      setVikikiMounted(false);
+      setVikikiSceneReady(false);
+      return;
+    }
+    setVikikiMounted(false);
+    setVikikiSceneReady(false);
+    let raf1 = 0;
+    let raf2 = 0;
+    raf1 = window.requestAnimationFrame(() => {
+      raf2 = window.requestAnimationFrame(() => {
+        setVikikiMounted(true);
+      });
+    });
+    const fallbackTimer = window.setTimeout(() => {
+      setVikikiSceneReady(true);
+    }, 6000);
+    return () => {
+      window.cancelAnimationFrame(raf1);
+      window.cancelAnimationFrame(raf2);
+      window.clearTimeout(fallbackTimer);
+    };
+  }, [appMode, economy.isAdmin]);
+
+  // Keep browser Back/Forward synced with /dead, /vikiki, and /mall routes
   useEffect(() => {
     const onPopState = () => {
-      setAppMode(isDeadPathname() ? 'dead' : 'lobby');
+      setAppMode(
+        isDeadPathname()
+          ? 'dead'
+          : isVikikiPathname()
+            ? 'vikiki'
+            : isMallPathname()
+              ? 'mall'
+              : 'lobby',
+      );
     };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
@@ -323,6 +421,16 @@ export default function App() {
 
   const handleDeadSceneReady = useCallback(() => {
     setDeadSceneReady(true);
+  }, []);
+
+  const handleVikikiSceneReady = useCallback(() => {
+    setVikikiSceneReady(true);
+  }, []);
+
+  const handleCycleVikikiTime = useCallback(() => {
+    setVikikiTimePreset((prev) =>
+      prev === 'day' ? 'sunset' : prev === 'sunset' ? 'night' : prev === 'night' ? 'auto' : 'day',
+    );
   }, []);
 
   const handleUpdateGraphics = useCallback((next: GraphicsSettings) => {
@@ -426,6 +534,67 @@ export default function App() {
     onIncomingPvpHit: handleIncomingPvpHit,
   });
 
+  // Admin-only GTA Mode hook (strictly OFF for regular players — Admin bike stealing only)
+  const gta = useGtaMode({
+    playerId: economy.user?.uid ?? null,
+    displayName: economy.profile.displayName || 'Player',
+    inArena: appMode === 'arena',
+    isAdmin: economy.isAdmin,
+  });
+  const effectiveGtaEnabled = economy.isAdmin && gta.gtaEnabled;
+  const [gtaNearbySteal, setGtaNearbySteal] = useState<NearbyStealTarget | null>(null);
+  const [adminDashboardOpen, setAdminDashboardOpen] = useState(false);
+
+  // Automatic authenticated check-in so Admin Dashboard always shows real Gmail, Photo, Game ID & Name
+  useEffect(() => {
+    const u = economy.user;
+    if (!u) return;
+    let cancelled = false;
+    const syncCheckIn = async () => {
+      try {
+        const token = await u.getIdToken();
+        if (cancelled) return;
+        await fetch('/api/players/checkin', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({
+            displayName: economy.profile.displayName || u.displayName || 'Player',
+            gameId: social.myPublicProfile.gameId || '',
+            avatarPhotoUrl: u.photoURL || social.myPublicProfile.avatarPhotoUrl || '',
+          }),
+        });
+      } catch {
+        // Ignore transient network errors
+      }
+    };
+    void syncCheckIn();
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    economy.user,
+    economy.profile.displayName,
+    social.myPublicProfile.gameId,
+    social.myPublicProfile.avatarPhotoUrl,
+  ]);
+
+  useEffect(() => {
+    if (!effectiveGtaEnabled || appMode !== 'arena') {
+      setGtaNearbySteal(null);
+    }
+  }, [effectiveGtaEnabled, appMode]);
+
+  const handleToggleGtaMode = useCallback(
+    async (nextEnabled: boolean) => {
+      const res = await gta.toggleGtaMode(nextEnabled);
+      economy.showToast(res.message);
+    },
+    [gta, economy],
+  );
+
   const handleOpenWorldChat = useCallback(() => {
     setChatModalTab('world');
     setChatTargetUid(null);
@@ -527,10 +696,24 @@ export default function App() {
     if (equippedItem !== 'none') {
       setEquippedItem('none');
     }
-    if (appMode === 'royale' || appMode === 'topup' || appMode === 'studio') {
+    if (appMode === 'royale' || appMode === 'topup' || appMode === 'studio' || appMode === 'vikiki') {
+      if (isVikikiPathname()) {
+        window.history.replaceState({}, '', '/');
+      }
       setAppMode('lobby');
     }
   }, [economy.user, economy.isAdmin, activeOutfitId, equippedItem, appMode]);
+
+  // Also kick guest/unauthenticated visitors out of /vikiki once auth resolves
+  useEffect(() => {
+    if (!economy.authReady) return;
+    if (!economy.isAdmin && appMode === 'vikiki') {
+      if (isVikikiPathname()) {
+        window.history.replaceState({}, '', '/');
+      }
+      setAppMode('lobby');
+    }
+  }, [economy.authReady, economy.isAdmin, appMode]);
 
   // Apply Lobby perspective when dropping into Battle Arena
   useEffect(() => {
@@ -835,8 +1018,10 @@ export default function App() {
 
   const handleNavigate = useCallback(
     (next: AppMode) => {
-      if (!economy.isAdmin && (next === 'royale' || next === 'topup' || next === 'studio')) {
-        economy.showToast('Coming Soon in Public Beta!');
+      if (!economy.isAdmin && (next === 'royale' || next === 'topup' || next === 'studio' || next === 'vikiki')) {
+        economy.showToast(
+          next === 'vikiki' ? 'Vikiki Coast City is Admin-only!' : 'Coming Soon in Public Beta!',
+        );
         return;
       }
       if (next === 'topup') {
@@ -854,7 +1039,15 @@ export default function App() {
         if (!isDeadPathname()) {
           window.history.pushState({}, '', '/dead');
         }
-      } else if (isDeadPathname()) {
+      } else if (next === 'vikiki') {
+        if (!isVikikiPathname()) {
+          window.history.pushState({}, '', '/vikiki');
+        }
+      } else if (next === 'mall') {
+        if (!isMallPathname()) {
+          window.history.pushState({}, '', '/mall');
+        }
+      } else if (isDeadPathname() || isVikikiPathname() || isMallPathname()) {
         window.history.pushState({}, '', '/');
       }
       setAppMode(next);
@@ -862,11 +1055,38 @@ export default function App() {
     [economy],
   );
 
+  const handleCycleTimeOfDay = useCallback(() => {
+    setTimeOfDayMode((prev) => {
+      const next: TimeOfDayMode =
+        prev === 'auto' ? 'day' : prev === 'day' ? 'night' : 'auto';
+      saveTimeOfDayMode(next);
+      const st = evaluateDayNightState(next);
+      economy.showToast(
+        next === 'auto'
+          ? `🕒 Real-Time Sky ON (${st.phaseLabel})`
+          : next === 'day'
+            ? '☀️ Day View ON (Sakura Daytime)'
+            : '🌙 Night View ON (Sakura Starlight)',
+      );
+      return next;
+    });
+  }, [economy]);
+
+  const activeDayNightPreview = evaluateDayNightState(timeOfDayMode);
+  const arenaTimeLabel =
+    timeOfDayMode === 'auto'
+      ? `Auto · ${activeDayNightPreview.phaseLabel}`
+      : timeOfDayMode === 'day'
+        ? 'Day'
+        : 'Night';
+
   useEffect(() => {
     const titles: Record<AppMode, string> = {
       lobby: 'PETALFALL — Free 3D Multiplayer Battle Arena Game',
       arena: 'PETALFALL Live Arena — Sakura Village & Hospital PVP',
       dead: 'PETALFALL /DEAD — Abandoned Hospital 40-Kill Horror TDM',
+      vikiki: 'VIKIKI — 1.6 km Interactive Japanese Coastal Open World',
+      mall: 'Sakura Grand Mall (₹) — Indian Rupees Shopping & Cashier Job',
       about: 'About PETALFALL — Free 3D Browser Multiplayer Battle Arena',
       character: 'PETALFALL Character Select — Boy & Girl R15 Customization',
       profile: 'PETALFALL Battle Profile — Stats & Game ID',
@@ -883,9 +1103,16 @@ export default function App() {
   const isRightStageOffset =
     (appMode === 'studio' && !dockCollapsed) || appMode === 'royale' || appMode === 'character';
 
-  const needsAuthGate = appMode !== 'dead' && economy.authReady && !economy.user;
+  const needsAuthGate =
+    appMode !== 'dead' &&
+    appMode !== 'vikiki' &&
+    appMode !== 'mall' &&
+    economy.authReady &&
+    !economy.user;
   const needsNameSetup =
     appMode !== 'dead' &&
+    appMode !== 'vikiki' &&
+    appMode !== 'mall' &&
     economy.authReady &&
     Boolean(economy.user) &&
     economy.userDocReady &&
@@ -914,6 +1141,17 @@ export default function App() {
               onSyncLocalPose={areaMp.publishLocalPose}
               onSendPvpHit={areaMp.sendPvpHit}
               incomingHitQueueRef={incomingPvpHitsRef}
+              gtaEnabled={effectiveGtaEnabled}
+              gtaSnapshotRef={gta.worldSnapshotRef}
+              gtaIncomingDamageQueueRef={gta.incomingDamageQueueRef}
+              gtaStolenVehicleQueueRef={gta.stolenVehicleQueueRef}
+              onGtaSyncPosition={gta.syncPosition}
+              onGtaStealVehicle={gta.stealVehicle}
+              onGtaAttackNpc={gta.attackNpc}
+              onGtaAttackPolice={gta.attackPolice}
+              onGtaPlayerDied={gta.reportDeath}
+              onGtaNearbyStealChange={setGtaNearbySteal}
+              timeOfDayMode={timeOfDayMode}
               onHudUpdate={setArenaHud}
               commandRef={arenaCommandRef}
               onReady={handleArenaSceneReady}
@@ -929,7 +1167,25 @@ export default function App() {
             maxPlayers={areaMp.maxPlayers}
             isAdmin={economy.isAdmin}
             playerLevel={social.myPublicProfile?.level ?? (economy.isAdmin ? 65 : 1)}
+            gtaEnabled={effectiveGtaEnabled}
           />
+          {effectiveGtaEnabled && (
+            <GtaHudOverlay
+              gtaEnabled={effectiveGtaEnabled}
+              wanted={gta.myWanted}
+              bagItems={gta.bagItems}
+              bagTotalValue={gta.bagTotalValue}
+              toasts={gta.toasts}
+              nearbySteal={gtaNearbySteal}
+              activeVehicle={arenaHud.activeVehicle ?? null}
+              isDead={arenaHud.isDead}
+              onStealVehicle={() => arenaCommandRef.current?.triggerGtaSteal?.()}
+              onMountStolenVehicle={(veh) => arenaCommandRef.current?.mountGtaStolenVehicle?.(veh)}
+              onDismountVehicle={() => arenaCommandRef.current?.selectVehicle?.(null)}
+              onDropBagItem={gta.dropBagItem}
+              onClearBag={gta.clearBag}
+            />
+          )}
           {!arenaHud.isDead && (
             <MobileControls
               onJump={() => arenaCommandRef.current?.triggerJump()}
@@ -938,7 +1194,7 @@ export default function App() {
               onStopAnimation={() => arenaCommandRef.current?.triggerShowcaseEmote(null)}
               activeAnimation={arenaHud.showcaseEmote}
               cameraMode={arenaHud.perspective}
-              inPvpZone={arenaHud.inPvpZone}
+              inPvpZone={arenaHud.inPvpZone && !arenaHud.activeVehicle && !arenaHud.isAdminFlying}
               activeWeapon={arenaHud.weapon}
               ammo={arenaHud.ammo}
               maxAmmo={arenaHud.maxAmmo}
@@ -1035,6 +1291,89 @@ export default function App() {
             />
           )}
         </>
+      ) : appMode === 'vikiki' && economy.isAdmin ? (
+        <>
+          {vikikiMounted && (
+            <VikikiViewport
+              bodyType={bodyType}
+              skinColor={skinColor}
+              hairStyle={hairStyle}
+              hairColor={hairColor}
+              faceExpression={faceExpression}
+              accessories={accessories}
+              shirtSrc={activeShirtSrc}
+              pantsSrc={activePantsSrc}
+              hairPhysics={hairPhysics && graphicsSettings.preset !== 'low'}
+              audioMuted={arenaAudioMuted}
+              timePreset={vikikiTimePreset}
+              graphics={graphicsSettings}
+              onHudUpdate={setVikikiHud}
+              commandRef={vikikiCommandRef}
+              onReady={handleVikikiSceneReady}
+            />
+          )}
+          <VikikiHud
+            hud={vikikiHud}
+            commands={vikikiCommandRef.current}
+            timePreset={vikikiTimePreset}
+            onCycleTimePreset={handleCycleVikikiTime}
+            audioMuted={arenaAudioMuted}
+            onToggleAudioMuted={() => setArenaAudioMuted((m) => !m)}
+            isFullscreen={fullscreen.isFullscreen}
+            onToggleFullscreen={() => void fullscreen.toggleFullscreen()}
+            onOpenGraphics={() => setGraphicsModalOpen(true)}
+            onExitToLobby={() => handleNavigate('lobby')}
+          />
+          <MobileControls
+            onJump={() => vikikiCommandRef.current?.triggerJump()}
+            onToggleCamera={() => vikikiCommandRef.current?.togglePerspective()}
+            onSelectAnimation={() => {}}
+            onStopAnimation={() => {}}
+            activeAnimation={null}
+            cameraMode={vikikiHud.perspective}
+            inPvpZone={false}
+            activeWeapon="surgeGun"
+            ammo={0}
+            maxAmmo={0}
+            isAiming={false}
+            isReloading={false}
+            abilityCooldown={0}
+            onFireHoldChange={(active) => vikikiCommandRef.current?.setBoostHeld(active)}
+            onToggleAim={() => vikikiCommandRef.current?.triggerInteract()}
+            onReload={() => vikikiCommandRef.current?.ringBikeBell()}
+            onSlide={() => {}}
+            onSurgeAbility={() => {}}
+            onSelectWeapon={() => {}}
+            chatOpen={false}
+            allowEmotes={false}
+            minimalMode={true}
+            showLayoutEditor={false}
+            onOpenGraphicsSettings={() => setGraphicsModalOpen(true)}
+          />
+        </>
+      ) : appMode === 'mall' ? (
+        <SakuraGrandMallExperience
+          playerId={economy.user?.uid || social.myPublicProfile.gameId || 'guest_mall'}
+          displayName={economy.profile.displayName || 'Sakura Shopper'}
+          outfit={
+            allOutfits.find((o) => o.id === activeOutfitId) || DEFAULT_OUTFITS[0]
+          }
+          bodyType={bodyType}
+          skinColor={skinColor}
+          hairStyle={hairStyle}
+          hairColor={hairColor}
+          face={faceExpression}
+          shirtSrc={activeShirtSrc}
+          pantsSrc={activePantsSrc}
+          accessories={accessories}
+          hairPhysics={hairPhysics && graphicsSettings.preset !== 'low'}
+          graphics={graphicsSettings}
+          onExitMall={() => handleNavigate('lobby')}
+          onShowToast={economy.showToast}
+          onGrantWalletRewards={(gold, tokens, shards, reason) => {
+            void economy.grantMallRewards(gold, tokens, shards, reason);
+          }}
+        />
       ) : (
         <Viewport3D
           animation={animation}
@@ -1060,6 +1399,7 @@ export default function App() {
           turntableSpin={turntableSpin || appMode === 'royale'}
           studioTheme={studioTheme}
           vaultOpen={isRightStageOffset}
+          timeOfDayMode={timeOfDayMode}
           graphics={graphicsSettings}
           onTemplatesComposited={({ shirtPreviewUrl: s, pantsPreviewUrl: p }) => {
             setShirtPreviewUrl(s);
@@ -1070,7 +1410,7 @@ export default function App() {
       )}
 
       {/* Persistent Battle Royale Top Bar (Lobby, Character, Vault, Luck Royale, Top-Up, Profile) */}
-      {appMode !== 'arena' && appMode !== 'dead' ? (
+      {appMode !== 'arena' && appMode !== 'dead' && appMode !== 'vikiki' && appMode !== 'mall' ? (
         !needsAuthGate && (
           <LobbyTopBar
           appMode={appMode}
@@ -1094,12 +1434,13 @@ export default function App() {
           isFullscreen={fullscreen.isFullscreen}
           onToggleFullscreen={() => void fullscreen.toggleFullscreen()}
           onOpenGraphics={() => setGraphicsModalOpen(true)}
+          timeOfDayMode={timeOfDayMode}
+          onCycleTimeOfDay={handleCycleTimeOfDay}
           onSignIn={() => void economy.signInWithGoogle()}
           onSignOut={() => void economy.signOutUser()}
           onOpenAdminPanel={() => {
             if (!economy.isAdmin) return;
-            setTopUpInitialTab('admin');
-            setAppMode('topup');
+            setAdminDashboardOpen(true);
           }}
         />
         )
@@ -1126,6 +1467,18 @@ export default function App() {
             >
               <ArrowLeft className="w-3.5 h-3.5" />
               {!isTouch && <span>Lobby</span>}
+            </GameButton>
+
+            <GameButton
+              variant="glass"
+              onClick={() => handleNavigate('mall')}
+              title="Enter Sakura Grand Mall (Indian Rupees ₹ Shopping + Cashier Job)"
+              className={`flex items-center gap-1 rounded-full font-bold whitespace-nowrap border-pink-400/60 text-pink-100 ${
+                isTouch ? 'px-2 h-7 text-[10px]' : 'px-3 h-8 text-xs'
+              }`}
+            >
+              <ShoppingBag className="w-3 h-3 text-amber-300 shrink-0" />
+              <span>Grand Mall ₹</span>
             </GameButton>
           </div>
 
@@ -1166,6 +1519,23 @@ export default function App() {
                 <Eye className="w-3 h-3" />
               )}
               <span>{arenaHud.perspective === 'fpp' ? 'FPP' : 'TPP'}</span>
+            </GameButton>
+
+            <GameButton
+              variant={timeOfDayMode === 'day' ? 'active' : 'glass'}
+              onClick={handleCycleTimeOfDay}
+              aria-label={`Sky mode: ${arenaTimeLabel}`}
+              title={`Sky: ${arenaTimeLabel} — Tap to switch Auto / Day / Night`}
+              className={`flex items-center gap-1 rounded-full font-bold whitespace-nowrap ${
+                isTouch ? 'px-2 h-7 text-[10px]' : 'px-2.5 h-8 text-xs'
+              }`}
+            >
+              {activeDayNightPreview.isDay ? (
+                <Sun className="w-3 h-3 text-amber-300 shrink-0" />
+              ) : (
+                <Moon className="w-3 h-3 text-sky-300 shrink-0" />
+              )}
+              <span>{isTouch ? (timeOfDayMode === 'auto' ? 'Auto' : timeOfDayMode === 'day' ? 'Day' : 'Night') : arenaTimeLabel}</span>
             </GameButton>
 
             <GameButton
@@ -1216,7 +1586,7 @@ export default function App() {
       )}
 
       {/* Auth Error Inline Notice */}
-      {economy.authError && appMode !== 'arena' && appMode !== 'dead' && (
+      {economy.authError && appMode !== 'arena' && appMode !== 'dead' && appMode !== 'vikiki' && appMode !== 'mall' && (
         <div className="fixed top-28 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-[4px] bg-rose-950/95 border border-rose-400/50 text-rose-100 text-xs">
           Sign-in notice: {economy.authError}
         </div>
@@ -1279,6 +1649,18 @@ export default function App() {
             setDeadMounted(false);
             setDeadSceneReady(false);
             handleNavigate('dead');
+          }}
+          onStartVikiki={() => {
+            if (!economy.isAdmin) {
+              economy.showToast('Vikiki Coast City is Admin-only!');
+              return;
+            }
+            setVikikiMounted(false);
+            setVikikiSceneReady(false);
+            handleNavigate('vikiki');
+          }}
+          onStartMall={() => {
+            handleNavigate('mall');
           }}
           lobbyPerspective={lobbyPerspective}
           onChangeLobbyPerspective={setLobbyPerspective}
@@ -1413,6 +1795,12 @@ export default function App() {
           onAdminGrantCurrency={economy.adminGrantCurrency}
           onAdminUnlockAll={economy.adminUnlockAllItems}
           onAdminResetInventory={economy.adminResetInventory}
+          gtaEnabled={gta.gtaEnabled}
+          gtaToggling={gta.toggling}
+          gtaWsConnected={gta.wsConnected}
+          gtaCounts={gta.counts}
+          gtaToggleError={gta.toggleError}
+          onToggleGtaMode={handleToggleGtaMode}
         />
       )}
 
@@ -1573,6 +1961,23 @@ export default function App() {
         onClose={() => setGraphicsModalOpen(false)}
       />
 
+      {/* Admin-Only Player Directory & GTA Mode Dashboard */}
+      {economy.isAdmin && (
+        <AdminDashboardModal
+          open={adminDashboardOpen}
+          onClose={() => setAdminDashboardOpen(false)}
+          user={economy.user}
+          isAdmin={economy.isAdmin}
+          gtaEnabled={gta.gtaEnabled}
+          gtaToggling={gta.toggling}
+          onToggleGtaMode={handleToggleGtaMode}
+          onOpenTreasury={() => {
+            setTopUpInitialTab('admin');
+            setAppMode('topup');
+          }}
+        />
+      )}
+
       {/* Verified Real Google/Gmail Sign-In Gate (Required for Public Beta Players) */}
       {needsAuthGate && (
         <AuthGateModal
@@ -1605,46 +2010,59 @@ export default function App() {
           }}
         />
       )}
-      {/* Branded PETALFALL Splash & Loading Overlay (initial boot + arena /dead entry) */}
+      {/* Branded PETALFALL Splash & Loading Overlay (initial boot + arena /dead /vikiki entry) */}
       <GameLoadingScreen
         visible={
           (!bootTimedOut &&
             appMode !== 'dead' &&
+            appMode !== 'vikiki' &&
+            appMode !== 'mall' &&
             (!economy.authReady || (!lobbySceneReady && appMode !== 'arena'))) ||
           (appMode === 'arena' && !arenaSceneReady) ||
-          (appMode === 'dead' && !deadSceneReady)
+          (appMode === 'dead' && !deadSceneReady) ||
+          (appMode === 'vikiki' && !vikikiSceneReady)
         }
         stageLabel={
-          appMode === 'dead'
-            ? deadMounted
-              ? 'Loading Abandoned Horror Hospital…'
-              : 'Entering /DEAD · 40-Kill TDM…'
-            : appMode === 'arena'
-              ? arenaMounted
-                ? 'Loading Sakura Village & Hospital…'
-                : 'Entering PETALFALL…'
-              : economy.authReady
-                ? 'Preparing 3D lobby…'
-                : 'Loading PETALFALL…'
+          appMode === 'vikiki'
+            ? vikikiMounted
+              ? 'Loading Vikiki Coastal City (1.6 km × 1.6 km)…'
+              : 'Entering /vikiki Coastal Open World…'
+            : appMode === 'dead'
+              ? deadMounted
+                ? 'Loading Abandoned Horror Hospital…'
+                : 'Entering /DEAD · 40-Kill TDM…'
+              : appMode === 'arena'
+                ? arenaMounted
+                  ? 'Loading Sakura Village & Hospital…'
+                  : 'Entering PETALFALL…'
+                : economy.authReady
+                  ? 'Preparing 3D lobby…'
+                  : 'Loading PETALFALL…'
         }
         progress={
-          appMode === 'dead'
-            ? deadSceneReady
+          appMode === 'vikiki'
+            ? vikikiSceneReady
               ? 100
-              : deadMounted
-                ? 78
-                : 35
-            : appMode === 'arena'
-              ? arenaSceneReady
+              : vikikiMounted
+                ? 82
+                : 36
+            : appMode === 'dead'
+              ? deadSceneReady
                 ? 100
-                : arenaMounted
-                  ? 76
-                  : 34
-              : bootTimedOut || (economy.authReady && lobbySceneReady)
-                ? 100
-                : economy.authReady
-                  ? 74
-                  : 38
+                : deadMounted
+                  ? 78
+                  : 35
+              : appMode === 'arena'
+                ? arenaSceneReady
+                  ? 100
+                  : arenaMounted
+                    ? 76
+                    : 34
+                : bootTimedOut || (economy.authReady && lobbySceneReady)
+                  ? 100
+                  : economy.authReady
+                    ? 74
+                    : 38
         }
       />
     </main>
