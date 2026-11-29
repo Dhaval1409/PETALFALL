@@ -1,6 +1,26 @@
 {
   "rewrites": [
     { "source": "/dead", "destination": "/index.html" },
-    { "source": "/dead/", "destination": "/index.html" }
+    { "source": "/dead/", "destination": "/index.html" },
+    { "source": "/mall", "destination": "/index.html" },
+    { "source": "/mall/", "destination": "/index.html" },
+    { "source": "/vikiki", "destination": "/index.html" },
+    { "source": "/vikiki/", "destination": "/index.html" }
+  ],
+  "headers": [
+    {
+      "source": "/sitemap.xml",
+      "headers": [
+        { "key": "Content-Type", "value": "application/xml; charset=utf-8" },
+        { "key": "Cache-Control", "value": "public, max-age=3600" }
+      ]
+    },
+    {
+      "source": "/robots.txt",
+      "headers": [
+        { "key": "Content-Type", "value": "text/plain; charset=utf-8" },
+        { "key": "Cache-Control", "value": "public, max-age=3600" }
+      ]
+    }
   ]
 }

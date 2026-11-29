@@ -431,13 +431,22 @@ async function startServer(): Promise<void> {
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(process.cwd(), 'dist');
+    const spaRoutes = new Set(['/', '/mall', '/mall/', '/dead', '/dead/', '/vikiki', '/vikiki/']);
     app.use(express.static(distDir));
-    app.get('*', (_req, res) => {
-      const indexFile = path.join(distDir, 'index.html');
-      if (fs.existsSync(indexFile)) {
-        res.sendFile(indexFile);
+    app.get('*', (req, res) => {
+      const normalizedPath = (req.path || '/').toLowerCase();
+      if (spaRoutes.has(normalizedPath)) {
+        const indexFile = path.join(distDir, 'index.html');
+        if (fs.existsSync(indexFile)) {
+          res.sendFile(indexFile);
+          return;
+        }
+      }
+      const notFoundFile = path.join(distDir, '404.html');
+      if (fs.existsSync(notFoundFile)) {
+        res.status(404).sendFile(notFoundFile);
       } else {
-        res.status(404).send('Build output missing. Run npm run build first.');
+        res.status(404).send('404 Not Found');
       }
     });
   }
