@@ -9,6 +9,15 @@ import type {
   MallPaymentMethod,
   MallPlayerProfileState,
 } from '../types/mall';
+import {
+  localCheckout,
+  localGetCatalog,
+  localGetState,
+  localRefillWallet,
+  localServeCashierOrder,
+  localStartCashierShift,
+  localSubmitQuest,
+} from '../lib/mallLocalEngine';
 
 const GUEST_MALL_ID_KEY = 'sakura-mall-guest-id-v1';
 
@@ -23,6 +32,31 @@ function getOrCreateGuestMallId(): string {
     return created;
   } catch {
     return `guest_session_${Date.now().toString(36)}`;
+  }
+}
+
+function getLocalPlayerId(): string {
+  return auth.currentUser?.uid || getOrCreateGuestMallId();
+}
+
+/**
+ * Fetches JSON safely and returns `null` if the endpoint does not exist or returns HTML
+ * (for example, SPA rewrites on static hosts like Vercel where `/api/mall/*` isn't hosted).
+ */
+async function tryFetchJson<T>(
+  url: string,
+  init?: RequestInit,
+): Promise<{ status: number; data: T } | null> {
+  try {
+    const res = await fetch(url, init);
+    const contentType = res.headers.get('content-type') || '';
+    if (!contentType.toLowerCase().includes('application/json')) {
+      return null;
+    }
+    const data = (await res.json()) as T;
+    return { status: res.status, data };
+  } catch {
+    return null;
   }
 }
 
@@ -78,14 +112,18 @@ export interface MallQuestSubmitResponse {
 export function useMallSession(
   onGrantWalletRewards?: (gold: number, eventTokens: number, shards: number, reason: string) => void,
 ) {
-  const [catalog, setCatalog] = useState<MallItem[]>([]);
-  const [profile, setProfile] = useState<MallPlayerProfileState | null>(null);
+  const [catalog, setCatalog] = useState<MallItem[]>(() => localGetCatalog());
+  const [profile, setProfile] = useState<MallPlayerProfileState | null>(() =>
+    localGetState(getLocalPlayerId()).profile,
+  );
   const [activeShift, setActiveShift] = useState<CashierShiftState | null>(null);
   const [trolley, setTrolley] = useState<Record<string, number>>({});
   const [activeChallengeId, setActiveChallengeId] = useState<string | null>('weekly_500');
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
 
+  // Remembers if `/api/mall/*` backend is unavailable (e.g. static Vercel deploy)
+  const useLocalFallbackRef = useRef(false);
   const rewardCbRef = useRef(onGrantWalletRewards);
   rewardCbRef.current = onGrantWalletRewards;
 
@@ -111,25 +149,36 @@ export function useMallSession(
     try {
       const headers = await getHeaders();
       const [catRes, stateRes] = await Promise.all([
-        fetch('/api/mall/catalog'),
-        fetch('/api/mall/state', { headers }),
-      ]);
-      if (catRes.ok) {
-        const catJson = (await catRes.json()) as { items?: MallItem[] };
-        if (Array.isArray(catJson.items)) {
-          setCatalog(catJson.items);
-        }
-      }
-      if (stateRes.ok) {
-        const stateJson = (await stateRes.json()) as {
+        tryFetchJson<{ items?: MallItem[] }>('/api/mall/catalog'),
+        tryFetchJson<{
           profile?: MallPlayerProfileState;
           activeShift?: CashierShiftState | null;
-        };
-        if (stateJson.profile) setProfile(stateJson.profile);
-        setActiveShift(stateJson.activeShift ?? null);
+        }>('/api/mall/state', { headers }),
+      ]);
+
+      if (catRes && catRes.status >= 200 && catRes.status < 300 && Array.isArray(catRes.data.items)) {
+        setCatalog(catRes.data.items);
+      } else {
+        setCatalog(localGetCatalog());
       }
-    } catch (err) {
-      console.error('[useMallSession] Refresh failed:', err);
+
+      if (stateRes && stateRes.status >= 200 && stateRes.status < 300 && stateRes.data.profile) {
+        useLocalFallbackRef.current = false;
+        setProfile(stateRes.data.profile);
+        setActiveShift(stateRes.data.activeShift ?? null);
+      } else {
+        // Static deployment or offline mode: seamlessly hydrate from local whole-Rupee engine
+        useLocalFallbackRef.current = true;
+        const local = localGetState(getLocalPlayerId());
+        setProfile(local.profile);
+        setActiveShift(local.activeShift);
+      }
+    } catch {
+      useLocalFallbackRef.current = true;
+      const local = localGetState(getLocalPlayerId());
+      setCatalog(localGetCatalog());
+      setProfile(local.profile);
+      setActiveShift(local.activeShift);
     } finally {
       setLoading(false);
     }
@@ -139,7 +188,6 @@ export function useMallSession(
     void refreshAll();
   }, [refreshAll]);
 
-  // Trolley helpers (pick up item, change qty, return to shelf)
   const addToTrolley = useCallback((itemId: string, delta = 1) => {
     setTrolley((prev) => {
       const nextQty = Math.max(0, Math.min(20, (prev[itemId] || 0) + delta));
@@ -174,25 +222,47 @@ export function useMallSession(
     }): Promise<MallCheckoutResponse> => {
       setBusy(true);
       try {
-        const headers = await getHeaders();
         const items = Object.entries(trolley)
           .filter(([, qty]) => qty > 0)
           .map(([itemId, qty]) => ({ itemId, qty }));
-        const res = await fetch('/api/mall/checkout', {
-          method: 'POST',
-          headers,
-          body: JSON.stringify({
+
+        let json: MallCheckoutResponse | null = null;
+        if (!useLocalFallbackRef.current) {
+          const headers = await getHeaders();
+          const res = await tryFetchJson<MallCheckoutResponse>('/api/mall/checkout', {
+            method: 'POST',
+            headers,
+            body: JSON.stringify({
+              items,
+              paymentMethod: params.paymentMethod,
+              tenderedTray: params.tenderedTray,
+              couponCode: params.couponCode || null,
+              includeGst: params.includeGst,
+              challengeId: activeChallengeId,
+            }),
+          });
+          if (res && res.status !== 404 && res.status < 500) {
+            json = res.status >= 200 && res.status < 300 && res.data.ok
+              ? res.data
+              : { ok: false, error: res.data.error || 'Checkout failed.' };
+          } else {
+            useLocalFallbackRef.current = true;
+          }
+        }
+
+        if (!json) {
+          json = localCheckout(getLocalPlayerId(), {
             items,
             paymentMethod: params.paymentMethod,
             tenderedTray: params.tenderedTray,
             couponCode: params.couponCode || null,
             includeGst: params.includeGst,
             challengeId: activeChallengeId,
-          }),
-        });
-        const json = (await res.json()) as MallCheckoutResponse;
-        if (!res.ok || !json.ok) {
-          return { ok: false, error: json.error || 'Checkout failed.' };
+          });
+        }
+
+        if (!json.ok) {
+          return json;
         }
         if (json.profile) setProfile(json.profile);
         setTrolley({});
@@ -205,8 +275,6 @@ export function useMallSession(
           );
         }
         return json;
-      } catch {
-        return { ok: false, error: 'Network error during checkout.' };
       } finally {
         setBusy(false);
       }
@@ -215,20 +283,35 @@ export function useMallSession(
   );
 
   const submitQuest = useCallback(
-    async (questId: string, answerOrTray: { answer?: string; tray?: DenomTrayMap }): Promise<MallQuestSubmitResponse> => {
+    async (
+      questId: string,
+      answerOrTray: { answer?: string; tray?: DenomTrayMap },
+    ): Promise<MallQuestSubmitResponse> => {
       setBusy(true);
       try {
-        const headers = await getHeaders();
-        const res = await fetch('/api/mall/quest/submit', {
-          method: 'POST',
-          headers,
-          body: JSON.stringify({
-            questId,
-            answer: answerOrTray.answer,
-            tray: answerOrTray.tray,
-          }),
-        });
-        const json = (await res.json()) as MallQuestSubmitResponse;
+        let json: MallQuestSubmitResponse | null = null;
+        if (!useLocalFallbackRef.current) {
+          const headers = await getHeaders();
+          const res = await tryFetchJson<MallQuestSubmitResponse>('/api/mall/quest/submit', {
+            method: 'POST',
+            headers,
+            body: JSON.stringify({
+              questId,
+              answer: answerOrTray.answer,
+              tray: answerOrTray.tray,
+            }),
+          });
+          if (res && res.status !== 404 && res.status < 500) {
+            json = res.data;
+          } else {
+            useLocalFallbackRef.current = true;
+          }
+        }
+
+        if (!json) {
+          json = localSubmitQuest(getLocalPlayerId(), questId, answerOrTray);
+        }
+
         if (json.profile) setProfile(json.profile);
         if (json.ok && json.correct && json.walletRewards && rewardCbRef.current) {
           rewardCbRef.current(
@@ -239,8 +322,6 @@ export function useMallSession(
           );
         }
         return json;
-      } catch {
-        return { ok: false, correct: false, error: 'Network error submitting quest.' };
       } finally {
         setBusy(false);
       }
@@ -252,20 +333,29 @@ export function useMallSession(
     async (difficulty: CashierDifficulty): Promise<CashierShiftState | null> => {
       setBusy(true);
       try {
-        const headers = await getHeaders();
-        const res = await fetch('/api/mall/cashier/start', {
-          method: 'POST',
-          headers,
-          body: JSON.stringify({ difficulty }),
-        });
-        const json = (await res.json()) as { ok?: boolean; shift?: CashierShiftState };
-        if (res.ok && json.ok && json.shift) {
-          setActiveShift(json.shift);
-          return json.shift;
+        if (!useLocalFallbackRef.current) {
+          const headers = await getHeaders();
+          const res = await tryFetchJson<{ ok?: boolean; shift?: CashierShiftState }>(
+            '/api/mall/cashier/start',
+            {
+              method: 'POST',
+              headers,
+              body: JSON.stringify({ difficulty }),
+            },
+          );
+          if (res && res.status >= 200 && res.status < 300 && res.data.ok && res.data.shift) {
+            setActiveShift(res.data.shift);
+            return res.data.shift;
+          }
+          if (!res || res.status === 404 || res.status >= 500) {
+            useLocalFallbackRef.current = true;
+          }
         }
-        return null;
-      } catch {
-        return null;
+
+        // Seamless local engine fallback so Start Shift ALWAYS works on Vercel / static hosting!
+        const localShift = localStartCashierShift(getLocalPlayerId(), difficulty);
+        setActiveShift(localShift);
+        return localShift;
       } finally {
         setBusy(false);
       }
@@ -282,18 +372,33 @@ export function useMallSession(
     }): Promise<(CashierServeResult & { error?: string }) | null> => {
       setBusy(true);
       try {
-        const headers = await getHeaders();
-        const res = await fetch('/api/mall/cashier/serve', {
-          method: 'POST',
-          headers,
-          body: JSON.stringify(payload),
-        });
-        const json = (await res.json()) as CashierServeResult & {
-          profile?: MallPlayerProfileState;
-          error?: string;
-        };
-        if (!res.ok || !json.ok) {
-          return { ...json, ok: false };
+        let json: (CashierServeResult & { profile?: MallPlayerProfileState; error?: string }) | null =
+          null;
+
+        if (!useLocalFallbackRef.current) {
+          const headers = await getHeaders();
+          const res = await tryFetchJson<
+            CashierServeResult & { profile?: MallPlayerProfileState; error?: string }
+          >('/api/mall/cashier/serve', {
+            method: 'POST',
+            headers,
+            body: JSON.stringify(payload),
+          });
+          if (res && res.status !== 404 && res.status < 500) {
+            json = res.status >= 200 && res.status < 300 && res.data.ok
+              ? res.data
+              : { ...res.data, ok: false };
+          } else {
+            useLocalFallbackRef.current = true;
+          }
+        }
+
+        if (!json) {
+          json = localServeCashierOrder(getLocalPlayerId(), payload);
+        }
+
+        if (!json.ok) {
+          return json;
         }
         if (json.profile) setProfile(json.profile);
         if (json.shift) setActiveShift(json.shift);
@@ -306,8 +411,6 @@ export function useMallSession(
           );
         }
         return json;
-      } catch {
-        return null;
       } finally {
         setBusy(false);
       }
@@ -318,19 +421,27 @@ export function useMallSession(
   const refillPracticeWallet = useCallback(async () => {
     setBusy(true);
     try {
-      const headers = await getHeaders();
-      const res = await fetch('/api/mall/wallet/refill', {
-        method: 'POST',
-        headers,
-      });
-      const json = (await res.json()) as { ok?: boolean; profile?: MallPlayerProfileState };
-      if (res.ok && json.ok && json.profile) {
-        setProfile(json.profile);
-        return true;
+      if (!useLocalFallbackRef.current) {
+        const headers = await getHeaders();
+        const res = await tryFetchJson<{ ok?: boolean; profile?: MallPlayerProfileState }>(
+          '/api/mall/wallet/refill',
+          {
+            method: 'POST',
+            headers,
+          },
+        );
+        if (res && res.status >= 200 && res.status < 300 && res.data.ok && res.data.profile) {
+          setProfile(res.data.profile);
+          return true;
+        }
+        if (!res || res.status === 404 || res.status >= 500) {
+          useLocalFallbackRef.current = true;
+        }
       }
-      return false;
-    } catch {
-      return false;
+
+      const updated = localRefillWallet(getLocalPlayerId());
+      setProfile(updated);
+      return true;
     } finally {
       setBusy(false);
     }

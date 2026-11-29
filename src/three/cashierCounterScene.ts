@@ -365,6 +365,7 @@ export class CashierCounterScene {
     this.customerRig.root.position.set(0.02, 0.0, -0.92);
     this.customerRig.root.rotation.set(0, 0, 0);
     this.scene.add(this.customerRig.root);
+    this.applyCustomerLook(this.customerRig, 0);
     this.buildCustomerPhone();
     this.scene.add(this.customerPhoneGroup);
 
