@@ -60,7 +60,7 @@ export function MallHud({
     }
   }, [bridge, hud.playerX, hud.playerZ, hud.playerYaw, hud.floor, hud.onlineShoppers]);
 
-  const floorBadge = hud.floor === 0 ? 'G · भूतल' : hud.floor === 1 ? 'F1 · पहली मंज़िल' : 'F2 · दूसरी मंज़िल';
+  const floorBadge = hud.floor === 0 ? 'Ground' : hud.floor === 1 ? 'Floor 1' : 'Floor 2';
 
   return (
     <div className="pointer-events-none fixed inset-0 z-30 select-none">
@@ -174,8 +174,7 @@ export function MallHud({
             </span>
             <div className="min-w-0">
               <div className="text-xs sm:text-sm font-black text-white leading-tight truncate">
-                {hud.nearbyInteractable.titleEn}{' '}
-                <span className="text-amber-300 font-bold">· {hud.nearbyInteractable.titleHi}</span>
+                {hud.nearbyInteractable.titleEn}
               </div>
               <div className="text-[10px] sm:text-[11px] text-white/75 truncate">{hud.nearbyInteractable.subtitle}</div>
             </div>
@@ -183,7 +182,7 @@ export function MallHud({
         </div>
       )}
 
-      {/* Bottom Action Bar: Single-Line Sleek Pills (Trolley + Cashier Job + Learn ₹) */}
+      {/* Bottom Action Bar: Single-Line Sleek Controls (Trolley + Cashier Job + Learn ₹) */}
       <div
         className="pointer-events-auto fixed bottom-2 left-1/2 -translate-x-1/2 flex items-center gap-1.5 px-1.5 py-1.5 rounded-2xl bg-slate-950/95 border border-white/20 shadow-2xl"
         style={{ marginBottom: 'env(safe-area-inset-bottom, 0px)' }}
@@ -195,7 +194,6 @@ export function MallHud({
         >
           <ShoppingCart className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
           <span>Trolley ({trolleyCount})</span>
-          <span className="hidden lg:inline text-pink-100 font-semibold">· ट्रॉली</span>
         </button>
 
         <button
@@ -205,7 +203,6 @@ export function MallHud({
         >
           <BadgeIndianRupee className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
           <span>Cashier Job</span>
-          <span className="hidden lg:inline text-teal-100 font-semibold">· कैशियर</span>
         </button>
 
         <button
@@ -215,7 +212,6 @@ export function MallHud({
         >
           <GraduationCap className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
           <span>Learn ₹</span>
-          <span className="hidden lg:inline text-indigo-100 font-semibold">· सीखो</span>
         </button>
       </div>
 
@@ -226,7 +222,7 @@ export function MallHud({
             <div className="flex items-center justify-between">
               <div className="font-black text-sm flex items-center gap-2 text-amber-300">
                 <Building2 className="w-4 h-4" />
-                <span>Panoramic Glass Lift · मॉल लिफ्ट</span>
+                <span>Panoramic Glass Lift</span>
               </div>
               <button type="button" onClick={onCloseLiftPicker} className="p-1 rounded bg-white/10">
                 <X className="w-4 h-4" />
@@ -234,9 +230,9 @@ export function MallHud({
             </div>
             <div className="space-y-2">
               {[
-                { fl: 2 as const, label: 'Floor 2 · दूसरी मंज़िल', sub: 'Sky Food Court & Money Academy' },
-                { fl: 1 as const, label: 'Floor 1 · पहली मंज़िल', sub: 'Clothing, Toys & Electronics' },
-                { fl: 0 as const, label: 'Ground Floor · भूतल', sub: 'Grocery, Pharmacy, Stationery & Cashier' },
+                { fl: 2 as const, label: 'Floor 2', sub: 'Sky Food Court & Money Academy' },
+                { fl: 1 as const, label: 'Floor 1', sub: 'Clothing, Toys & Electronics' },
+                { fl: 0 as const, label: 'Ground Floor', sub: 'Grocery, Pharmacy, Stationery & Cashier' },
               ].map((opt) => (
                 <button
                   key={opt.fl}
@@ -267,7 +263,7 @@ export function MallHud({
             <div className="flex items-center justify-between border-b border-white/15 pb-3">
               <div>
                 <h3 className="font-display text-base font-black text-white">
-                  SAKURA GRAND MALL DIRECTORY · मॉल डायरेक्टरी
+                  SAKURA GRAND MALL DIRECTORY
                 </h3>
                 <p className="text-xs text-white/65">
                   3 Floors + Entrance Plaza · Click any department or station to fast-travel immediately!
@@ -295,7 +291,6 @@ export function MallHud({
                 >
                   <div>
                     <div className="text-sm font-bold text-white">{spot.nameEn}</div>
-                    <div className="text-xs text-amber-200/85">{spot.nameHi}</div>
                   </div>
                   <span className="px-2 py-0.5 rounded-md bg-white/10 font-mono text-xs font-black text-pink-300 shrink-0">
                     {spot.badge}
@@ -309,7 +304,7 @@ export function MallHud({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-1">
                 {MALL_DEPARTMENTS.map((d) => (
                   <div key={d.id}>
-                    <strong style={{ color: d.colorHex }}>F{d.floor} {d.nameEn}</strong> ({d.nameHi}) — {d.description}
+                    <strong style={{ color: d.colorHex }}>F{d.floor} {d.nameEn}</strong> — {d.description}
                   </div>
                 ))}
               </div>

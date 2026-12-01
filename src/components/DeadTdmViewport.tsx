@@ -37,6 +37,15 @@ import {
 } from '../three/mobileInputBus';
 import { computeEffectivePixelRatio, type GraphicsSettings } from '../types/graphics';
 import { AdaptivePerfController } from '../three/adaptivePerf';
+import type {
+  DeadIncomingHit,
+  DeadLocalPose,
+  DeadMatchKillEvent,
+  DeadOutgoingHit,
+  DeadOutgoingKill,
+  DeadRemotePlayer,
+  DeadSharedScores,
+} from '../hooks/useDeadMatchmaking';
 
 export const DEAD_TDM_TARGET_KILLS = 40;
 const AVATAR_SCALE = 0.38;
@@ -46,6 +55,19 @@ const SLIDE_DURATION = 1.05;
 const ABILITY_MAX_COOLDOWN = 5.0;
 
 export interface DeadTdmViewportProps {
+  localUid: string;
+  localTeam: DeadTdmTeam;
+  isMultiplayerMatch: boolean;
+  isMatchHost: boolean;
+  blueRealCount: number;
+  redRealCount: number;
+  sharedScoresRef: MutableRefObject<DeadSharedScores>;
+  remotePlayersRef: MutableRefObject<DeadRemotePlayer[]>;
+  registerIncomingHitHandler: (fn: ((hit: DeadIncomingHit) => void) | null) => void;
+  registerRemoteKillHandler: (fn: ((kill: DeadMatchKillEvent) => void) | null) => void;
+  onPublishLocalPose?: (pose: DeadLocalPose) => void;
+  onSendPlayerHit?: (hit: DeadOutgoingHit) => void;
+  onReportMatchKill?: (kill: DeadOutgoingKill) => void;
   playerName: string;
   bodyType: BodyType;
   skinColor: string;
@@ -174,12 +196,40 @@ interface BotRosterSpec {
   outfitIdx: number;
 }
 
-const BOT_ROSTER: BotRosterSpec[] = [
-  // 3 Blue Phantom AI Teammates (with Local Player = 4v4!)
+interface RemoteTdmAvatar {
+  uid: string;
+  team: DeadTdmTeam;
+  displayName: string;
+  root: THREE.Group;
+  rig: RobloxCharacterRig;
+  weapons: Record<ArenaWeaponId, ArenaWeaponModelHandle>;
+  ringMesh: THREE.Mesh;
+  nameplate: TdmNameplate;
+  pos: THREE.Vector3;
+  targetPos: THREE.Vector3;
+  yaw: number;
+  targetYaw: number;
+  pitch: number;
+  anim: 'idle' | 'walk' | 'run' | 'jump';
+  weapon: ArenaWeaponId;
+  hp: number;
+  lastDrawnHp: number;
+  lastDrawnName: string;
+  isDead: boolean;
+  lastShotMs: number;
+  recoil: number;
+  flash: number;
+  lookSig: string;
+}
+
+const BLUE_BOT_POOL: BotRosterSpec[] = [
   { id: 'blue-1', name: 'Warden-07', team: 'blue', weapon: 'surgeGun', hair: 'messyAnime', hairColor: '#0ea5e9', skin: '#f2d3bc', outfitIdx: 0 },
   { id: 'blue-2', name: 'Ghost-Med', team: 'blue', weapon: 'surgeBlaster', hair: 'longWavy', hairColor: '#e2e8f0', skin: '#e8c4ab', outfitIdx: 2 },
   { id: 'blue-3', name: 'Valkyrie-X', team: 'blue', weapon: 'surgeSmg', hair: 'twinTails', hairColor: '#38bdf8', skin: '#d7a98a', outfitIdx: 1 },
-  // 4 Red Crimson AI Enemies (diverse arsenal -> drop SMG, Shotgun, Sniper, AR on death!)
+  { id: 'blue-4', name: 'Cipher-88', team: 'blue', weapon: 'surgeShotgun', hair: 'spiky', hairColor: '#0284c7', skin: '#e6c1a8', outfitIdx: 5 },
+];
+
+const RED_BOT_POOL: BotRosterSpec[] = [
   { id: 'red-1', name: 'Reaper-404', team: 'red', weapon: 'surgeSmg', hair: 'spiky', hairColor: '#991b1b', skin: '#e2c5b5', outfitIdx: 3 },
   { id: 'red-2', name: 'Butcher-09', team: 'red', weapon: 'surgeShotgun', hair: 'spiky', hairColor: '#1f2937', skin: '#cfa68d', outfitIdx: 4 },
   { id: 'red-3', name: 'Hollow-66', team: 'red', weapon: 'surgeBlaster', hair: 'messyAnime', hairColor: '#dc2626', skin: '#e7d2c4', outfitIdx: 5 },
@@ -441,7 +491,19 @@ export function DeadTdmViewport(props: DeadTdmViewportProps) {
       opacity: 0.78,
     });
 
-    const bots: TdmBotUnit[] = BOT_ROSTER.map((spec, idx) => {
+    const localTeam: DeadTdmTeam = propsRef.current.localTeam;
+    const enemyTeam: DeadTdmTeam = localTeam === 'blue' ? 'red' : 'blue';
+    const mySpawns = localTeam === 'blue' ? world.blueSpawns : world.redSpawns;
+    const spawnFacingYaw = localTeam === 'blue' ? 0 : Math.PI;
+
+    const blueBotSlots = Math.max(0, 4 - propsRef.current.blueRealCount);
+    const redBotSlots = Math.max(0, 4 - propsRef.current.redRealCount);
+    const activeBotRoster: BotRosterSpec[] = [
+      ...BLUE_BOT_POOL.slice(0, blueBotSlots),
+      ...RED_BOT_POOL.slice(0, redBotSlots),
+    ];
+
+    const bots: TdmBotUnit[] = activeBotRoster.map((spec, idx) => {
       const rig = new RobloxCharacterRig();
       const outfit = DEFAULT_OUTFITS[spec.outfitIdx % DEFAULT_OUTFITS.length];
       rig.applyAppearance(
@@ -503,18 +565,37 @@ export function DeadTdmViewport(props: DeadTdmViewportProps) {
     });
 
     // =========================================================================
+    // LIVE REMOTE REAL-PLAYER AVATARS (UP TO 7 OTHER REAL PLAYERS IN 4v4)
+    // =========================================================================
+    const remoteAvatars = new Map<string, RemoteTdmAvatar>();
+
+    const disposeRemoteAvatar = (avatar: RemoteTdmAvatar) => {
+      scene.remove(avatar.root);
+      Object.values(avatar.weapons).forEach((w) => w.dispose());
+      avatar.rig.dispose();
+      avatar.nameplate.texture.dispose();
+      (avatar.nameplate.sprite.material as THREE.SpriteMaterial).dispose();
+    };
+
+    // =========================================================================
     // MATCH & PLAYER COMBAT STATE
     // =========================================================================
-    let blueScore = 0;
-    let redScore = 0;
-    let winner: DeadTdmTeam | null = null;
+    let blueScore = propsRef.current.isMultiplayerMatch
+      ? propsRef.current.sharedScoresRef.current.blueScore
+      : 0;
+    let redScore = propsRef.current.isMultiplayerMatch
+      ? propsRef.current.sharedScoresRef.current.redScore
+      : 0;
+    let winner: DeadTdmTeam | null = propsRef.current.isMultiplayerMatch
+      ? propsRef.current.sharedScoresRef.current.winner
+      : null;
     let matchElapsedSec = 0;
 
-    const playerPos = world.blueSpawns[1].clone();
+    const playerPos = mySpawns[1 % mySpawns.length].clone();
     const playerVel = new THREE.Vector3();
-    let camYaw = 0; // Looking south (+Z) toward center atrium & Red Morgue
+    let camYaw = spawnFacingYaw;
     let camPitch = -0.05;
-    let targetCamYaw = 0;
+    let targetCamYaw = spawnFacingYaw;
     let targetCamPitch = -0.05;
     let coyoteTimer = 0;
     let hudDirty = true;
@@ -528,9 +609,11 @@ export function DeadTdmViewport(props: DeadTdmViewportProps) {
     let isDead = false;
     let respawnTimer = 0;
     let killerBotId: string | null = null;
+    let killerPlayerUid: string | null = null;
     let killerName: string | null = null;
     let killerWeapon: string | null = null;
     let killerWasHeadshot = false;
+    let lastLocalShotMs = 0;
 
     let primarySlotWeapon: ArenaWeaponId = 'surgeGun';
     let secondarySlotWeapon: ArenaWeaponId = 'surgeBlaster';
@@ -709,12 +792,12 @@ export function DeadTdmViewport(props: DeadTdmViewportProps) {
     };
 
     const respawnPlayer = () => {
-      const sp = world.blueSpawns[Math.floor(Math.random() * world.blueSpawns.length)];
+      const sp = mySpawns[Math.floor(Math.random() * mySpawns.length)];
       playerPos.copy(sp);
       playerVel.set(0, 0, 0);
-      camYaw = 0;
+      camYaw = spawnFacingYaw;
       camPitch = -0.05;
-      targetCamYaw = 0;
+      targetCamYaw = spawnFacingYaw;
       targetCamPitch = -0.05;
       playerHp = 100;
       hudDirty = true;
@@ -722,6 +805,7 @@ export function DeadTdmViewport(props: DeadTdmViewportProps) {
       isDead = false;
       respawnTimer = 0;
       killerBotId = null;
+      killerPlayerUid = null;
       killerName = null;
       killerWeapon = null;
       killerWasHeadshot = false;
@@ -892,9 +976,10 @@ export function DeadTdmViewport(props: DeadTdmViewportProps) {
         explosionShake = Math.max(explosionShake, (1 - dist / 18) * 0.55);
       }
 
-      // Blast damage to all Red enemies within 8.0m radius (multi-kills count toward 40-kill TDM!)
+      // Blast damage to all enemy bots & enemy real players within 8.0m radius
+      let hitAnyRemote = false;
       for (const b of bots) {
-        if (!b.alive || b.team !== 'red') continue;
+        if (!b.alive || b.team !== enemyTeam) continue;
         const d = b.pos.distanceTo(pos);
         if (d <= GRENADE_BLAST_RADIUS) {
           const falloff = 1 - d / GRENADE_BLAST_RADIUS;
@@ -904,11 +989,31 @@ export function DeadTdmViewport(props: DeadTdmViewportProps) {
             dmg,
             false,
             propsRef.current.playerName || 'You',
-            'blue',
+            localTeam,
             'FRAG',
             true,
           );
         }
+      }
+      remoteAvatars.forEach((r) => {
+        if (r.isDead || r.team !== enemyTeam) return;
+        const d = r.pos.distanceTo(pos);
+        if (d <= GRENADE_BLAST_RADIUS) {
+          const falloff = 1 - d / GRENADE_BLAST_RADIUS;
+          const dmg = Math.round(35 + 120 * Math.pow(falloff, 0.72));
+          propsRef.current.onSendPlayerHit?.({
+            targetUid: r.uid,
+            damage: dmg,
+            weaponName: 'FRAG',
+            isHeadshot: false,
+          });
+          hitAnyRemote = true;
+        }
+      });
+      if (hitAnyRemote) {
+        hitMarker = 'body';
+        hitMarkerTimer = 0.16;
+        audio.playHitMarker('body');
       }
 
       // Gentle self-shockwave if player is standing right on top of their own grenade
@@ -1006,13 +1111,40 @@ export function DeadTdmViewport(props: DeadTdmViewportProps) {
       audio.playSurgeAbility();
       _shockOrigin.set(playerPos.x, playerPos.y + 0.35, playerPos.z);
       vfx.spawnShockwave(_shockOrigin, 0x38bdf8, 8.5, 0.5);
-      // Damage & knockback nearby Red enemies within 8.5m
+      // Damage & knockback nearby enemies (bots + real opponents) within 8.5m
+      let hitRemoteNova = false;
       for (const b of bots) {
-        if (!b.alive || b.team !== 'red') continue;
+        if (!b.alive || b.team !== enemyTeam) continue;
         const dist = b.pos.distanceTo(playerPos);
         if (dist <= 8.5) {
-          applyDamageToBot(b, 55, false, propsRef.current.playerName || 'Phantom', 'blue', 'Surge Nova', true);
+          applyDamageToBot(
+            b,
+            55,
+            false,
+            propsRef.current.playerName || 'Player',
+            localTeam,
+            'Surge Nova',
+            true,
+          );
         }
+      }
+      remoteAvatars.forEach((r) => {
+        if (r.isDead || r.team !== enemyTeam) return;
+        const dist = r.pos.distanceTo(playerPos);
+        if (dist <= 8.5) {
+          propsRef.current.onSendPlayerHit?.({
+            targetUid: r.uid,
+            damage: 55,
+            weaponName: 'Surge Nova',
+            isHeadshot: false,
+          });
+          hitRemoteNova = true;
+        }
+      });
+      if (hitRemoteNova) {
+        hitMarker = 'body';
+        hitMarkerTimer = 0.16;
+        audio.playHitMarker('body');
       }
     };
 
@@ -1037,15 +1169,32 @@ export function DeadTdmViewport(props: DeadTdmViewportProps) {
         _sparkPos.set(bot.pos.x, bot.pos.y + 1.2, bot.pos.z);
         vfx.spawnSparks(_sparkPos, 14, bot.team === 'red' ? 'crimson' : 'cyan', 9);
         // Enemies drop their gun (+ 50% chance for a Frag Grenade!) right where they fell!
-        if (bot.team === 'red') {
+        if (bot.team === enemyTeam) {
           spawnLootDrop(bot.pos, 'weapon', bot.weapon);
           if (Math.random() < 0.5) {
             _sparkPos.set(bot.pos.x + 0.95, bot.pos.y, bot.pos.z + 0.45);
             spawnLootDrop(_sparkPos, 'grenade');
           }
         }
-        awardTeamKill(attackerTeam);
-        pushKillFeed(attackerName, attackerTeam, bot.name, bot.team, weaponLabel, isHeadshot);
+
+        if (propsRef.current.isMultiplayerMatch) {
+          // Local player kills & host-authoritative bot-vs-bot kills sync to shared 40-kill match
+          if (fromLocalPlayer || propsRef.current.isMatchHost) {
+            propsRef.current.onReportMatchKill?.({
+              killerUid: fromLocalPlayer ? propsRef.current.localUid || 'local_player' : `bot_${attackerTeam}`,
+              killerName: attackerName,
+              killerTeam: attackerTeam,
+              victimUid: `bot_${bot.id}`,
+              victimName: bot.name,
+              victimTeam: bot.team,
+              weapon: weaponLabel,
+              isHeadshot,
+            });
+          }
+        } else {
+          awardTeamKill(attackerTeam);
+          pushKillFeed(attackerName, attackerTeam, bot.name, bot.team, weaponLabel, isHeadshot);
+        }
 
         if (fromLocalPlayer) {
           kills += 1;
@@ -1080,21 +1229,102 @@ export function DeadTdmViewport(props: DeadTdmViewportProps) {
         respawnTimer = RESPAWN_DELAY;
         fireHeld = false;
         isAiming = false;
+        killerPlayerUid = null;
         killerBotId = attacker.id;
         killerName = attacker.name;
         killerWeapon = ARENA_WEAPONS[attacker.weapon].shortName;
         killerWasHeadshot = isHeadshot;
-        awardTeamKill('red');
-        pushKillFeed(
-          attacker.name,
-          'red',
-          propsRef.current.playerName || 'You',
-          'blue',
-          ARENA_WEAPONS[attacker.weapon].shortName,
-          isHeadshot,
-        );
+        if (propsRef.current.isMultiplayerMatch) {
+          propsRef.current.onReportMatchKill?.({
+            killerUid: `bot_${attacker.id}`,
+            killerName: attacker.name,
+            killerTeam: attacker.team,
+            victimUid: propsRef.current.localUid || 'local_player',
+            victimName: propsRef.current.playerName || 'You',
+            victimTeam: localTeam,
+            weapon: ARENA_WEAPONS[attacker.weapon].shortName,
+            isHeadshot,
+          });
+        } else {
+          awardTeamKill(attacker.team);
+          pushKillFeed(
+            attacker.name,
+            attacker.team,
+            propsRef.current.playerName || 'You',
+            localTeam,
+            ARENA_WEAPONS[attacker.weapon].shortName,
+            isHeadshot,
+          );
+        }
       }
     };
+
+    // Real-time incoming hits from opposing real players!
+    propsRef.current.registerIncomingHitHandler((hit) => {
+      if (isDead || winner || hit.attackerTeam === localTeam) return;
+      playerHp = Math.max(0, playerHp - hit.damage);
+      damageFlash = Math.min(1, damageFlash + 0.72);
+      audio.playIncomingBulletImpact(hit.isHeadshot);
+      hudDirty = true;
+
+      if (playerHp <= 0) {
+        isDead = true;
+        deaths += 1;
+        streak = 0;
+        respawnTimer = RESPAWN_DELAY;
+        fireHeld = false;
+        isAiming = false;
+        killerBotId = null;
+        killerPlayerUid = hit.attackerUid;
+        killerName = hit.attackerName;
+        killerWeapon = hit.weaponName;
+        killerWasHeadshot = hit.isHeadshot;
+        propsRef.current.onReportMatchKill?.({
+          killerUid: hit.attackerUid,
+          killerName: hit.attackerName,
+          killerTeam: hit.attackerTeam,
+          victimUid: propsRef.current.localUid || 'local_player',
+          victimName: propsRef.current.playerName || 'You',
+          victimTeam: localTeam,
+          weapon: hit.weaponName,
+          isHeadshot: hit.isHeadshot,
+        });
+      }
+    });
+
+    // Real-time shared kill feed + kill confirmation when we eliminate a real opponent!
+    propsRef.current.registerRemoteKillHandler((kill) => {
+      pushKillFeed(
+        kill.killerName,
+        kill.killerTeam,
+        kill.victimName,
+        kill.victimTeam,
+        kill.weapon,
+        kill.isHeadshot,
+      );
+      if (
+        kill.killerUid === propsRef.current.localUid &&
+        kill.victimUid !== propsRef.current.localUid &&
+        !kill.victimUid.startsWith('bot_')
+      ) {
+        kills += 1;
+        streak += 1;
+        if (streak > bestStreak) bestStreak = streak;
+        if (kill.isHeadshot) headshots += 1;
+        hitMarker = 'kill';
+        hitMarkerTimer = 0.28;
+        audio.playHitMarker('kill');
+        const victimAvatar = remoteAvatars.get(kill.victimUid);
+        if (victimAvatar) {
+          _sparkPos.set(victimAvatar.pos.x, victimAvatar.pos.y + 1.2, victimAvatar.pos.z);
+          vfx.spawnSparks(_sparkPos, 16, victimAvatar.team === 'red' ? 'crimson' : 'cyan', 9);
+          if (victimAvatar.weapon !== 'scissors') {
+            spawnLootDrop(victimAvatar.pos, 'weapon', victimAvatar.weapon);
+          }
+        }
+      }
+      hudDirty = true;
+    });
 
     const computeSpatialShot = (sourcePos: THREE.Vector3): { dist: number; pan: number } => {
       const dx = sourcePos.x - camera.position.x;
@@ -1116,10 +1346,11 @@ export function DeadTdmViewport(props: DeadTdmViewportProps) {
         fireCooldown = spec.fireInterval;
         meleeSwingTimer = 0.28;
         meleeCombo = (meleeCombo + 1) % 3;
+        lastLocalShotMs = Date.now();
         audio.playScissorsSnip(meleeCombo === 2);
         camera.getWorldDirection(_camFwd);
         for (const b of bots) {
-          if (!b.alive || b.team !== 'red') continue;
+          if (!b.alive || b.team !== enemyTeam) continue;
           const dist = b.pos.distanceTo(playerPos);
           if (dist <= spec.range + 0.7) {
             _toTarget.subVectors(b.pos, playerPos).normalize();
@@ -1129,12 +1360,34 @@ export function DeadTdmViewport(props: DeadTdmViewportProps) {
                 spec.damage,
                 false,
                 propsRef.current.playerName || 'You',
-                'blue',
+                localTeam,
                 spec.shortName,
                 true,
               );
             }
           }
+        }
+        let hitRemoteMelee = false;
+        remoteAvatars.forEach((r) => {
+          if (r.isDead || r.team !== enemyTeam) return;
+          const dist = r.pos.distanceTo(playerPos);
+          if (dist <= spec.range + 0.85) {
+            _toTarget.subVectors(r.pos, playerPos).normalize();
+            if (_toTarget.dot(_camFwd) > 0.32) {
+              propsRef.current.onSendPlayerHit?.({
+                targetUid: r.uid,
+                damage: spec.damage,
+                weaponName: spec.shortName,
+                isHeadshot: false,
+              });
+              hitRemoteMelee = true;
+            }
+          }
+        });
+        if (hitRemoteMelee) {
+          hitMarker = 'body';
+          hitMarkerTimer = 0.16;
+          audio.playHitMarker('body');
         }
         return;
       }
@@ -1146,6 +1399,7 @@ export function DeadTdmViewport(props: DeadTdmViewportProps) {
 
       ammoByWeapon[activeWeapon] -= 1;
       fireCooldown = spec.fireInterval;
+      lastLocalShotMs = Date.now();
       recoil =
         activeWeapon === 'surgeBlaster'
           ? 1.0
@@ -1198,6 +1452,7 @@ export function DeadTdmViewport(props: DeadTdmViewportProps) {
       const beamDur = activeWeapon === 'surgeBlaster' ? 0.14 : 0.075;
 
       const pelletDamageByBot = new Map<TdmBotUnit, { dmg: number; head: boolean }>();
+      const pelletDamageByRemote = new Map<RemoteTdmAvatar, { dmg: number; head: boolean }>();
 
       for (let p = 0; p < pellets; p++) {
         _shotDir.copy(_rayDir);
@@ -1210,15 +1465,17 @@ export function DeadTdmViewport(props: DeadTdmViewportProps) {
         const worldHitDist = world.raycastWorldDistance(_rayOrigin, _shotDir, spec.range);
         let bestDist = worldHitDist;
         let hitBot: TdmBotUnit | null = null;
+        let hitRemote: RemoteTdmAvatar | null = null;
         let isHeadshot = false;
 
         for (const b of bots) {
-          if (!b.alive || b.team !== 'red') continue;
+          if (!b.alive || b.team !== enemyTeam) continue;
           _targetEye.set(b.pos.x, b.pos.y + 1.66, b.pos.z);
           const tHead = rayIntersectsSphere(_rayOrigin, _shotDir, _targetEye, 0.34);
           if (tHead !== null && tHead < bestDist) {
             bestDist = tHead;
             hitBot = b;
+            hitRemote = null;
             isHeadshot = true;
           }
           _targetEye.set(b.pos.x, b.pos.y + 1.02, b.pos.z);
@@ -1226,14 +1483,41 @@ export function DeadTdmViewport(props: DeadTdmViewportProps) {
           if (tBody !== null && tBody < bestDist) {
             bestDist = tBody;
             hitBot = b;
+            hitRemote = null;
             isHeadshot = false;
           }
         }
 
+        // Also raycast live enemy REAL PLAYERS!
+        remoteAvatars.forEach((r) => {
+          if (r.isDead || r.team !== enemyTeam) return;
+          _targetEye.set(r.pos.x, r.pos.y + 1.66, r.pos.z);
+          const tHead = rayIntersectsSphere(_rayOrigin, _shotDir, _targetEye, 0.36);
+          if (tHead !== null && tHead < bestDist) {
+            bestDist = tHead;
+            hitRemote = r;
+            hitBot = null;
+            isHeadshot = true;
+          }
+          _targetEye.set(r.pos.x, r.pos.y + 1.02, r.pos.z);
+          const tBody = rayIntersectsSphere(_rayOrigin, _shotDir, _targetEye, 0.55);
+          if (tBody !== null && tBody < bestDist) {
+            bestDist = tBody;
+            hitRemote = r;
+            hitBot = null;
+            isHeadshot = false;
+          }
+        });
+
         _beamEnd.copy(_rayOrigin).addScaledVector(_shotDir, bestDist);
         vfx.spawnBeam(_muzzlePos, _beamEnd, beamColor, beamRadius, beamDur);
         if (p < 3) {
-          vfx.spawnSparks(_beamEnd, hitBot ? 6 : 3, hitBot ? 'crimson' : 'gold', 7);
+          vfx.spawnSparks(
+            _beamEnd,
+            hitBot || hitRemote ? 6 : 3,
+            hitBot || hitRemote ? 'crimson' : 'gold',
+            7,
+          );
         }
 
         if (hitBot) {
@@ -1245,6 +1529,15 @@ export function DeadTdmViewport(props: DeadTdmViewportProps) {
           } else {
             pelletDamageByBot.set(hitBot, { dmg: pelletDmg, head: isHeadshot });
           }
+        } else if (hitRemote) {
+          const pelletDmg = Math.round(spec.damage * (isHeadshot ? spec.headMultiplier : 1));
+          const prev = pelletDamageByRemote.get(hitRemote);
+          if (prev) {
+            prev.dmg += pelletDmg;
+            if (isHeadshot) prev.head = true;
+          } else {
+            pelletDamageByRemote.set(hitRemote, { dmg: pelletDmg, head: isHeadshot });
+          }
         }
       }
 
@@ -1254,10 +1547,21 @@ export function DeadTdmViewport(props: DeadTdmViewportProps) {
           info.dmg,
           info.head,
           propsRef.current.playerName || 'You',
-          'blue',
+          localTeam,
           spec.shortName,
           true,
         );
+      });
+      pelletDamageByRemote.forEach((info, remote) => {
+        propsRef.current.onSendPlayerHit?.({
+          targetUid: remote.uid,
+          damage: info.dmg,
+          weaponName: spec.shortName,
+          isHeadshot: info.head,
+        });
+        hitMarker = info.head ? 'head' : 'body';
+        hitMarkerTimer = 0.16;
+        audio.playHitMarker(info.head ? 'head' : 'body');
       });
       hudDirty = true;
 
@@ -1555,6 +1859,19 @@ export function DeadTdmViewport(props: DeadTdmViewportProps) {
       const dt = Math.min(0.05, Math.max(0.001, rawFrameMs / 1000));
       lastTime = nowMs;
       elapsed += dt;
+
+      // Sync shared 40-kill scoreboard from Firestore in live multiplayer matches
+      if (propsRef.current.isMultiplayerMatch) {
+        const shared = propsRef.current.sharedScoresRef.current;
+        blueScore = shared.blueScore;
+        redScore = shared.redScore;
+        if (!winner && shared.winner) {
+          winner = shared.winner;
+          fireHeld = false;
+          if (document.pointerLockElement) document.exitPointerLock?.();
+          hudDirty = true;
+        }
+      }
       if (!winner) matchElapsedSec += dt;
 
       audio.setMuted(propsRef.current.audioMuted);
@@ -1772,6 +2089,258 @@ export function DeadTdmViewport(props: DeadTdmViewportProps) {
       }
 
       // -----------------------------------------------------------------------
+      // PUBLISH LOCAL POSE & SYNC LIVE REMOTE REAL-PLAYER AVATARS
+      // -----------------------------------------------------------------------
+      if (propsRef.current.isMultiplayerMatch && propsRef.current.onPublishLocalPose) {
+        const animState: 'idle' | 'walk' | 'run' | 'jump' = !isGrounded
+          ? 'jump'
+          : moveSpeedNorm > 0.72
+            ? 'run'
+            : moveSpeedNorm > 0.14
+              ? 'walk'
+              : 'idle';
+        propsRef.current.onPublishLocalPose({
+          x: playerPos.x,
+          y: playerPos.y,
+          z: playerPos.z,
+          yaw: camYaw,
+          pitch: camPitch,
+          anim: animState,
+          weapon: activeWeapon,
+          hp: playerHp,
+          isDead,
+          kills,
+          deaths,
+          lastShotMs: lastLocalShotMs,
+        });
+      }
+
+      // Sync remote real players from Firestore snapshot ref (zero React re-renders)
+      const latestRemotes = propsRef.current.remotePlayersRef.current;
+      const seenRemoteUids = new Set<string>();
+      for (let ri = 0; ri < latestRemotes.length; ri++) {
+        const rp = latestRemotes[ri];
+        seenRemoteUids.add(rp.uid);
+        let avatar = remoteAvatars.get(rp.uid);
+        const lookSig = `${rp.bodyType}|${rp.skinColor}|${rp.hairStyle}|${rp.hairColor}|${rp.faceExpression}|${rp.outfitId}`;
+
+        if (!avatar) {
+          const rig = new RobloxCharacterRig();
+          const outfit =
+            DEFAULT_OUTFITS.find((o) => o.id === rp.outfitId) ??
+            DEFAULT_OUTFITS.find((o) => o.id === 'squid-game-green') ??
+            DEFAULT_OUTFITS[0];
+          rig.applyAppearance(
+            {
+              bodyType: rp.bodyType,
+              skinColor: rp.skinColor,
+              hairStyle: rp.hairStyle,
+              hairColor: rp.hairColor,
+              faceExpression: rp.faceExpression,
+              shirtSrc: outfit?.shirtSrc ?? null,
+              pantsSrc: outfit?.pantsSrc ?? null,
+            },
+            maxAniso,
+          );
+          rig.root.scale.setScalar(AVATAR_SCALE);
+
+          const hand = rig.getHandMount('right');
+          const weapons: Record<ArenaWeaponId, ArenaWeaponModelHandle> = {
+            surgeGun: createArenaWeaponModel('surgeGun'),
+            surgeBlaster: createArenaWeaponModel('surgeBlaster'),
+            surgeSmg: createArenaWeaponModel('surgeSmg'),
+            surgeShotgun: createArenaWeaponModel('surgeShotgun'),
+            scissors: createArenaWeaponModel('scissors'),
+          };
+          Object.values(weapons).forEach((w) => hand.add(w.group));
+
+          const root = new THREE.Group();
+          root.add(rig.root);
+
+          const ringMesh = new THREE.Mesh(ringGeo, rp.team === 'blue' ? blueRingMat : redRingMat);
+          ringMesh.position.y = 0.04;
+          root.add(ringMesh);
+
+          const nameplate = createTdmNameplate(rp.displayName, rp.team);
+          root.add(nameplate.sprite);
+
+          scene.add(root);
+
+          avatar = {
+            uid: rp.uid,
+            team: rp.team,
+            displayName: rp.displayName,
+            root,
+            rig,
+            weapons,
+            ringMesh,
+            nameplate,
+            pos: new THREE.Vector3(rp.x, rp.y, rp.z),
+            targetPos: new THREE.Vector3(rp.x, rp.y, rp.z),
+            yaw: rp.yaw,
+            targetYaw: rp.yaw,
+            pitch: rp.pitch,
+            anim: rp.anim,
+            weapon: rp.weapon,
+            hp: rp.hp,
+            lastDrawnHp: rp.hp,
+            lastDrawnName: rp.displayName,
+            isDead: rp.isDead,
+            lastShotMs: rp.lastShotMs,
+            recoil: 0,
+            flash: 0,
+            lookSig,
+          };
+          drawTdmNameplate(nameplate, rp.displayName, rp.team, rp.hp);
+          remoteAvatars.set(rp.uid, avatar);
+        } else {
+          if (avatar.lookSig !== lookSig) {
+            const outfit =
+              DEFAULT_OUTFITS.find((o) => o.id === rp.outfitId) ??
+              DEFAULT_OUTFITS.find((o) => o.id === 'squid-game-green') ??
+              DEFAULT_OUTFITS[0];
+            avatar.rig.applyAppearance(
+              {
+                bodyType: rp.bodyType,
+                skinColor: rp.skinColor,
+                hairStyle: rp.hairStyle,
+                hairColor: rp.hairColor,
+                faceExpression: rp.faceExpression,
+                shirtSrc: outfit?.shirtSrc ?? null,
+                pantsSrc: outfit?.pantsSrc ?? null,
+              },
+              maxAniso,
+            );
+            avatar.lookSig = lookSig;
+          }
+
+          // Detect live remote gunshot!
+          if (rp.lastShotMs > avatar.lastShotMs && avatar.lastShotMs > 0 && !rp.isDead) {
+            avatar.recoil = rp.weapon === 'surgeBlaster' || rp.weapon === 'surgeShotgun' ? 0.95 : 0.45;
+            avatar.flash = 1.0;
+            if (rp.weapon !== 'scissors') {
+              const activeWep = avatar.weapons[rp.weapon] ?? avatar.weapons.surgeGun;
+              activeWep.muzzleAnchor.getWorldPosition(_muzzlePos);
+              _shotDir
+                .set(
+                  Math.sin(rp.yaw) * Math.cos(rp.pitch),
+                  Math.sin(rp.pitch),
+                  Math.cos(rp.yaw) * Math.cos(rp.pitch),
+                )
+                .normalize();
+              const shotDist = world.raycastWorldDistance(_muzzlePos, _shotDir, 90);
+              _beamEnd.copy(_muzzlePos).addScaledVector(_shotDir, shotDist);
+              vfx.spawnBeam(
+                _muzzlePos,
+                _beamEnd,
+                rp.team === 'red' ? 0xf87171 : 0x38bdf8,
+                rp.weapon === 'surgeBlaster' ? 0.044 : 0.024,
+                rp.weapon === 'surgeBlaster' ? 0.13 : 0.075,
+              );
+              const { dist, pan } = computeSpatialShot(avatar.pos);
+              const isSpectatedRealKiller = isDead && killerPlayerUid === avatar.uid;
+              audio.playRemoteWeaponShot(
+                rp.weapon as BotFirearmId,
+                dist,
+                pan,
+                isSpectatedRealKiller,
+              );
+            }
+          }
+
+          avatar.targetPos.set(rp.x, rp.y, rp.z);
+          avatar.targetYaw = rp.yaw;
+          avatar.pitch = rp.pitch;
+          avatar.anim = rp.anim;
+          avatar.weapon = rp.weapon;
+          avatar.hp = rp.hp;
+          avatar.isDead = rp.isDead;
+          avatar.displayName = rp.displayName;
+          avatar.lastShotMs = rp.lastShotMs;
+
+          if (avatar.hp !== avatar.lastDrawnHp || avatar.displayName !== avatar.lastDrawnName) {
+            drawTdmNameplate(avatar.nameplate, avatar.displayName, avatar.team, avatar.hp);
+            avatar.lastDrawnHp = avatar.hp;
+            avatar.lastDrawnName = avatar.displayName;
+          }
+        }
+      }
+
+      // Remove disconnected remote players cleanly
+      remoteAvatars.forEach((avatar, uidKey) => {
+        if (!seenRemoteUids.has(uidKey)) {
+          disposeRemoteAvatar(avatar);
+          remoteAvatars.delete(uidKey);
+        }
+      });
+
+      // Interpolate & animate all live remote real players
+      const remoteLerp = 1 - Math.exp(-16 * dt);
+      remoteAvatars.forEach((avatar) => {
+        if (avatar.recoil > 0) avatar.recoil = Math.max(0, avatar.recoil - dt * 6);
+        if (avatar.flash > 0) avatar.flash = Math.max(0, avatar.flash - dt * 16);
+
+        if (avatar.pos.distanceToSquared(avatar.targetPos) > 100) {
+          avatar.pos.copy(avatar.targetPos);
+        } else {
+          avatar.pos.lerp(avatar.targetPos, remoteLerp);
+        }
+        const yawDiff = Math.atan2(
+          Math.sin(avatar.targetYaw - avatar.yaw),
+          Math.cos(avatar.targetYaw - avatar.yaw),
+        );
+        avatar.yaw += yawDiff * remoteLerp;
+
+        const isSpectatedRealKiller = isDead && killerPlayerUid === avatar.uid;
+        avatar.root.visible = !avatar.isDead && !isSpectatedRealKiller;
+        avatar.root.position.copy(avatar.pos);
+        avatar.root.rotation.y = avatar.yaw;
+
+        if (!avatar.isDead) {
+          const rSpeed =
+            avatar.anim === 'run' ? 0.95 : avatar.anim === 'walk' ? 0.55 : avatar.anim === 'jump' ? 0.5 : 0;
+          const rPose = composeCombatPose({
+            time: elapsed,
+            weapon: avatar.weapon,
+            moveSpeedNorm: rSpeed,
+            strafeNorm: 0,
+            forwardNorm: rSpeed > 0 ? 1 : 0,
+            isAirborne: avatar.anim === 'jump',
+            velY: 0,
+            isSliding: false,
+            aimPitchDeg: THREE.MathUtils.radToDeg(avatar.pitch),
+            isAiming: false,
+            recoil: avatar.recoil,
+            isReloading: false,
+            reloadProgress: 0,
+            meleeSwingProgress: 0,
+            meleeComboIndex: 0,
+            isHeavyMelee: false,
+            abilityBurst: 0,
+          });
+          avatar.rig.applyPose(rPose.pose, rPose.rootOffsetY, dt, false, false, {
+            pitchX: rPose.rootPitchX,
+            yawY: rPose.rootYawY,
+          });
+          for (const [wid, model] of Object.entries(avatar.weapons)) {
+            model.group.visible = wid === avatar.weapon;
+            if (wid === avatar.weapon) {
+              model.updateLive({
+                time: elapsed,
+                recoil: avatar.recoil,
+                flash: avatar.flash,
+                reloadProgress: 0,
+                isReloading: false,
+                meleeSwingProgress: 0,
+                meleeComboIndex: 0,
+                isHeavyMelee: false,
+              });
+            }
+          }
+        }
+      });
+
+      // -----------------------------------------------------------------------
       // 4v4 AI TEAMMATES & ENEMY BOTS SIMULATION
       // -----------------------------------------------------------------------
       for (const bot of bots) {
@@ -1798,7 +2367,7 @@ export function DeadTdmViewport(props: DeadTdmViewportProps) {
 
         if (winner) continue;
 
-        // Find nearest visible opposing target (Blue bots hunt Red bots; Red bots hunt Player + Blue bots)
+        // Find nearest visible opposing target (enemy bots hunt Local Player + opposing bots + opposing real players)
         let bestTargetPos: THREE.Vector3 | null = null;
         let bestTargetBot: TdmBotUnit | null = null;
         let bestTargetIsPlayer = false;
@@ -1807,8 +2376,8 @@ export function DeadTdmViewport(props: DeadTdmViewportProps) {
 
         _botEye.set(bot.pos.x, bot.pos.y + 1.55, bot.pos.z);
 
-        // Candidate: Local Player (only if bot is Red team and player is alive)
-        if (bot.team === 'red' && !isDead) {
+        // Candidate: Local Player (only if bot is on the opposing team and player is alive)
+        if (bot.team !== localTeam && !isDead) {
           const d = bot.pos.distanceTo(playerPos);
           if (d < bestDist) {
             _targetEye.set(playerPos.x, playerPos.y + 1.45, playerPos.z);
@@ -1841,6 +2410,24 @@ export function DeadTdmViewport(props: DeadTdmViewportProps) {
             }
           }
         }
+
+        // Candidate: Opposing live real players (visual engagement so bots pressure real opponents)
+        remoteAvatars.forEach((remote) => {
+          if (remote.isDead || remote.team === bot.team) return;
+          const d = bot.pos.distanceTo(remote.pos);
+          if (d < bestDist) {
+            _targetEye.set(remote.pos.x, remote.pos.y + 1.45, remote.pos.z);
+            _toTarget.subVectors(_targetEye, _botEye).normalize();
+            const wallD = world.raycastWorldDistance(_botEye, _toTarget, d);
+            if (wallD >= d - 0.85) {
+              bestDist = d;
+              bestTargetPos = remote.pos;
+              bestTargetBot = null;
+              bestTargetIsPlayer = false;
+              hasLos = true;
+            }
+          }
+        });
 
         let botMoveSpeed = 0;
         let botStrafe = 0;
@@ -2064,24 +2651,56 @@ export function DeadTdmViewport(props: DeadTdmViewportProps) {
       }
 
       if (isDead) {
-        // Authentic FPP Killer POV Killcam!
-        const killer = bots.find((b) => b.id === killerBotId && b.alive);
-        if (killer) {
-          camera.position.set(killer.pos.x, killer.pos.y + 1.62, killer.pos.z);
-          _killerFwd.set(Math.sin(killer.yaw), -0.04, Math.cos(killer.yaw)).normalize();
+        // Authentic FPP Killer POV Killcam (supports both real-player killers & bot killers!)
+        const killerPlayer = killerPlayerUid ? remoteAvatars.get(killerPlayerUid) : undefined;
+        const killerBot = !killerPlayer ? bots.find((b) => b.id === killerBotId && b.alive) : undefined;
+        if (killerPlayer && !killerPlayer.isDead) {
+          camera.position.set(killerPlayer.pos.x, killerPlayer.pos.y + 1.62, killerPlayer.pos.z);
+          _killerFwd
+            .set(
+              Math.sin(killerPlayer.yaw) * Math.cos(killerPlayer.pitch),
+              Math.sin(killerPlayer.pitch),
+              Math.cos(killerPlayer.yaw) * Math.cos(killerPlayer.pitch),
+            )
+            .normalize();
           _lookPt.copy(camera.position).addScaledVector(_killerFwd, 18);
           camera.lookAt(_lookPt);
           fppRig.root.visible = true;
           fppRig.update({
-            weapon: killer.weapon,
+            weapon: killerPlayer.weapon,
+            visible: true,
+            time: elapsed,
+            delta: dt,
+            moveSpeedNorm: killerPlayer.anim === 'idle' ? 0.1 : 0.65,
+            aimBlend: 0.25,
+            scopeBlend: 0,
+            recoil: killerPlayer.recoil,
+            flash: killerPlayer.flash,
+            isReloading: false,
+            reloadProgress: 0,
+            isSliding: false,
+            isAirborne: killerPlayer.anim === 'jump',
+            equipProgress: 1,
+            meleeSwingProgress: 0,
+            meleeComboIndex: 0,
+            isHeavyMelee: false,
+          });
+        } else if (killerBot) {
+          camera.position.set(killerBot.pos.x, killerBot.pos.y + 1.62, killerBot.pos.z);
+          _killerFwd.set(Math.sin(killerBot.yaw), -0.04, Math.cos(killerBot.yaw)).normalize();
+          _lookPt.copy(camera.position).addScaledVector(_killerFwd, 18);
+          camera.lookAt(_lookPt);
+          fppRig.root.visible = true;
+          fppRig.update({
+            weapon: killerBot.weapon,
             visible: true,
             time: elapsed,
             delta: dt,
             moveSpeedNorm: 0.65,
             aimBlend: 0.25,
             scopeBlend: 0,
-            recoil: killer.recoil,
-            flash: killer.flash,
+            recoil: killerBot.recoil,
+            flash: killerBot.flash,
             isReloading: false,
             reloadProgress: 0,
             isSliding: false,
@@ -2298,11 +2917,11 @@ export function DeadTdmViewport(props: DeadTdmViewportProps) {
         const blinkOn = Math.sin(g.age * blinkFreq) > 0;
         g.model.blinkMat.color.setHex(blinkOn ? 0xff2222 : 0x450a0a);
 
-        // Proximity impact detonation if it hits right near a live enemy after 0.25s!
+        // Proximity impact detonation if it hits right near a live enemy (bot or real player) after 0.25s!
         let proximityHit = false;
         if (g.age > 0.25) {
           for (const b of bots) {
-            if (!b.alive || b.team !== 'red') continue;
+            if (!b.alive || b.team !== enemyTeam) continue;
             const dx = b.pos.x - g.pos.x;
             const dy = b.pos.y + 0.9 - g.pos.y;
             const dz = b.pos.z - g.pos.z;
@@ -2310,6 +2929,17 @@ export function DeadTdmViewport(props: DeadTdmViewportProps) {
               proximityHit = true;
               break;
             }
+          }
+          if (!proximityHit) {
+            remoteAvatars.forEach((r) => {
+              if (proximityHit || r.isDead || r.team !== enemyTeam) return;
+              const dx = r.pos.x - g.pos.x;
+              const dy = r.pos.y + 0.9 - g.pos.y;
+              const dz = r.pos.z - g.pos.z;
+              if (dx * dx + dy * dy + dz * dz < 1.45 * 1.45) {
+                proximityHit = true;
+              }
+            });
           }
         }
 
@@ -2365,6 +2995,10 @@ export function DeadTdmViewport(props: DeadTdmViewportProps) {
         hudEmitAccum = 0;
         hudDirty = false;
         propsRef.current.onHudUpdate({
+          localTeam,
+          realPlayerCount: propsRef.current.blueRealCount + propsRef.current.redRealCount,
+          blueRealCount: propsRef.current.blueRealCount,
+          redRealCount: propsRef.current.redRealCount,
           blueScore,
           redScore,
           targetKills: DEAD_TDM_TARGET_KILLS,
@@ -2416,6 +3050,8 @@ export function DeadTdmViewport(props: DeadTdmViewportProps) {
 
     return () => {
       window.cancelAnimationFrame(rafId);
+      propsRef.current.registerIncomingHitHandler(null);
+      propsRef.current.registerRemoteKillHandler(null);
       propsRef.current.commandRef.current = null;
       document.removeEventListener('pointerlockchange', onPointerLockChange);
       window.removeEventListener('mousemove', onMouseMove);
@@ -2472,9 +3108,15 @@ export function DeadTdmViewport(props: DeadTdmViewportProps) {
         b.nameplate.texture.dispose();
         (b.nameplate.sprite.material as THREE.SpriteMaterial).dispose();
       });
+      remoteAvatars.forEach((avatar) => disposeRemoteAvatar(avatar));
+      remoteAvatars.clear();
       renderer.dispose();
     };
   }, [
+    props.localTeam,
+    props.isMultiplayerMatch,
+    props.blueRealCount,
+    props.redRealCount,
     props.bodyType,
     props.skinColor,
     props.hairStyle,

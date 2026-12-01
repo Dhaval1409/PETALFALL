@@ -15,7 +15,7 @@ export type AppMode =
 
 export type ArenaWeaponId = 'surgeGun' | 'surgeBlaster' | 'surgeSmg' | 'surgeShotgun' | 'scissors';
 
-export type SakuraVehicleId = 'cycle' | 'scooter' | 'hoverboard' | 'supercar';
+export type SakuraVehicleId = 'cycle' | 'scooter' | 'hoverboard' | 'gtr' | 'mustang' | 'supercar';
 
 export interface SakuraVehicleSpec {
   id: SakuraVehicleId;
@@ -30,6 +30,8 @@ export interface SakuraVehicleSpec {
   collisionRadius: number;
   accentHex: string;
   tagline: string;
+  /** True for realistic closed-cabin coupes where the player drives from inside the tinted cabin */
+  hideDriver?: boolean;
 }
 
 export const SAKURA_VEHICLES: Record<SakuraVehicleId, SakuraVehicleSpec> = {
@@ -75,16 +77,46 @@ export const SAKURA_VEHICLES: Record<SakuraVehicleId, SakuraVehicleSpec> = {
     accentHex: '#a855f7',
     tagline: 'Anti-gravity plasma glider',
   },
+  gtr: {
+    id: 'gtr',
+    name: 'Nissan Skyline R34 GT-R',
+    shortName: 'GT-R R34',
+    unlockLevel: 25,
+    maxSpeed: 45.0,
+    boostSpeed: 57.0,
+    accel: 11.8,
+    turnRate: 10.2,
+    cameraDist: 6.5,
+    collisionRadius: 1.16,
+    accentHex: '#1462e8',
+    tagline: 'F&F Silver & Cobalt Blue JDM Coupe',
+    hideDriver: true,
+  },
+  mustang: {
+    id: 'mustang',
+    name: 'Mustang · Muscle GT',
+    shortName: 'Mustang',
+    unlockLevel: 30,
+    maxSpeed: 46.0,
+    boostSpeed: 58.0,
+    accel: 11.6,
+    turnRate: 9.8,
+    cameraDist: 6.7,
+    collisionRadius: 1.18,
+    accentHex: '#f5b82e',
+    tagline: '3 Changeable Skins · Yellow / White SRT / Acid-Lime',
+    hideDriver: true,
+  },
   supercar: {
     id: 'supercar',
     name: 'Sakura Apex Supercar',
-    shortName: 'Supercar',
+    shortName: 'Apex V12',
     unlockLevel: 35,
     maxSpeed: 44.0,
     boostSpeed: 55.0,
     accel: 11.0,
     turnRate: 9.5,
-    cameraDist: 7.4,
+    cameraDist: 7.2,
     collisionRadius: 1.15,
     accentHex: '#f43f5e',
     tagline: 'Widebody open-top V12 hypercar',
@@ -95,8 +127,220 @@ export const SAKURA_VEHICLE_LIST: SakuraVehicleSpec[] = [
   SAKURA_VEHICLES.cycle,
   SAKURA_VEHICLES.scooter,
   SAKURA_VEHICLES.hoverboard,
+  SAKURA_VEHICLES.gtr,
+  SAKURA_VEHICLES.mustang,
   SAKURA_VEHICLES.supercar,
 ];
+
+export type CarModelFamily = 'skyline_r34' | 'muscle_gt' | 'apex';
+
+export type CarSkinId =
+  | 'skyline_ff_silver_blue'
+  | 'muscle_bumblebee_yellow'
+  | 'muscle_srt_white_red'
+  | 'muscle_srt_acid_lime'
+  | 'apex_crimson';
+
+export type MustangSkinId =
+  | 'muscle_bumblebee_yellow'
+  | 'muscle_srt_white_red'
+  | 'muscle_srt_acid_lime';
+
+export interface CarSkinSpec {
+  id: CarSkinId;
+  vehicleId: Extract<SakuraVehicleId, 'gtr' | 'mustang' | 'supercar'>;
+  family: CarModelFamily;
+  familyLabel: string;
+  name: string;
+  shortName: string;
+  tagline: string;
+  primaryHex: string;
+  secondaryHex: string;
+  accentHex: string;
+  headlightHex: string;
+  outerHeadlightHex?: string;
+  rimHex: string;
+  caliperHex: string;
+  underglowHex: string;
+  hasSplitterStruts: boolean;
+}
+
+export const CAR_SKINS: Record<CarSkinId, CarSkinSpec> = {
+  skyline_ff_silver_blue: {
+    id: 'skyline_ff_silver_blue',
+    vehicleId: 'gtr',
+    family: 'skyline_r34',
+    familyLabel: 'Nissan Skyline R34 GT-R',
+    name: 'Skyline R34 · F&F Silver Blue',
+    shortName: 'R34 Silver Blue',
+    tagline: 'Metallic silver with twin cobalt hood stripes, intercooler & white GT wing',
+    primaryHex: '#cfd7e2',
+    secondaryHex: '#0f5ae6',
+    accentHex: '#38bdf8',
+    headlightHex: '#e0f2fe',
+    rimHex: '#334155',
+    caliperHex: '#f59e0b',
+    underglowHex: '#1d6ef2',
+    hasSplitterStruts: false,
+  },
+  muscle_bumblebee_yellow: {
+    id: 'muscle_bumblebee_yellow',
+    vehicleId: 'mustang',
+    family: 'muscle_gt',
+    familyLabel: 'Mustang · Muscle GT (3 Skins)',
+    name: 'Mustang · Bumblebee Yellow',
+    shortName: 'Bumblebee Yellow',
+    tagline: 'Rally golden yellow with twin matte-black hood stripes & white halo rings',
+    primaryHex: '#f3b124',
+    secondaryHex: '#181b22',
+    accentHex: '#fde047',
+    headlightHex: '#ffffff',
+    outerHeadlightHex: '#ffffff',
+    rimHex: '#d8e0ea',
+    caliperHex: '#d97706',
+    underglowHex: '#f59e0b',
+    hasSplitterStruts: false,
+  },
+  muscle_srt_white_red: {
+    id: 'muscle_srt_white_red',
+    vehicleId: 'mustang',
+    family: 'muscle_gt',
+    familyLabel: 'Mustang · Muscle GT (3 Skins)',
+    name: 'Mustang · White Carbon SRT',
+    shortName: 'White Red SRT',
+    tagline: 'Pearl white with black/crimson band, amber+white quad halos & red carbon splitter',
+    primaryHex: '#eef3f8',
+    secondaryHex: '#10131a',
+    accentHex: '#e11d48',
+    headlightHex: '#ff7a18',
+    outerHeadlightHex: '#f8fafc',
+    rimHex: '#141821',
+    caliperHex: '#e11d48',
+    underglowHex: '#e11d48',
+    hasSplitterStruts: true,
+  },
+  muscle_srt_acid_lime: {
+    id: 'muscle_srt_acid_lime',
+    vehicleId: 'mustang',
+    family: 'muscle_gt',
+    familyLabel: 'Mustang · Muscle GT (3 Skins)',
+    name: 'Mustang · Acid-Lime Toxic SRT',
+    shortName: 'Acid-Lime SRT',
+    tagline: 'Neon acid-lime with black camo-splatter wrap, neon-green quad halos & carbon splitter',
+    primaryHex: '#c5ff00',
+    secondaryHex: '#0f1608',
+    accentHex: '#4ade80',
+    headlightHex: '#4ade80',
+    outerHeadlightHex: '#4ade80',
+    rimHex: '#12151b',
+    caliperHex: '#a3e635',
+    underglowHex: '#84cc16',
+    hasSplitterStruts: true,
+  },
+  apex_crimson: {
+    id: 'apex_crimson',
+    vehicleId: 'supercar',
+    family: 'apex',
+    familyLabel: 'Sakura Apex V12',
+    name: 'Sakura Apex · Crimson V12',
+    shortName: 'Apex Crimson',
+    tagline: 'Widebody open-top midnight-crimson hypercar with cyan pinstripes',
+    primaryHex: '#e11d48',
+    secondaryHex: '#0f172a',
+    accentHex: '#38bdf8',
+    headlightHex: '#38bdf8',
+    rimHex: '#e2e8f0',
+    caliperHex: '#ef4444',
+    underglowHex: '#f43f5e',
+    hasSplitterStruts: false,
+  },
+};
+
+export const CAR_SKIN_LIST: CarSkinSpec[] = [
+  CAR_SKINS.skyline_ff_silver_blue,
+  CAR_SKINS.muscle_bumblebee_yellow,
+  CAR_SKINS.muscle_srt_white_red,
+  CAR_SKINS.muscle_srt_acid_lime,
+  CAR_SKINS.apex_crimson,
+];
+
+export const MUSTANG_SKIN_LIST: CarSkinSpec[] = CAR_SKIN_LIST.filter(
+  (s) => s.vehicleId === 'mustang',
+);
+
+export const GTR_SKIN_LIST: CarSkinSpec[] = CAR_SKIN_LIST.filter(
+  (s) => s.vehicleId === 'gtr',
+);
+
+export const CAR_MODEL_FAMILIES: Array<{
+  family: CarModelFamily;
+  vehicleId: Extract<SakuraVehicleId, 'gtr' | 'mustang' | 'supercar'>;
+  label: string;
+  skins: CarSkinSpec[];
+}> = [
+  {
+    family: 'skyline_r34',
+    vehicleId: 'gtr',
+    label: 'Nissan Skyline R34 GT-R',
+    skins: GTR_SKIN_LIST,
+  },
+  {
+    family: 'muscle_gt',
+    vehicleId: 'mustang',
+    label: 'Mustang · Muscle GT (3 Skins)',
+    skins: MUSTANG_SKIN_LIST,
+  },
+  {
+    family: 'apex',
+    vehicleId: 'supercar',
+    label: 'Sakura Apex V12',
+    skins: CAR_SKIN_LIST.filter((s) => s.family === 'apex'),
+  },
+];
+
+const CAR_SKIN_STORAGE_KEY = 'petalfall-car-skin-v1';
+const MUSTANG_SKIN_STORAGE_KEY = 'petalfall-mustang-skin-v1';
+
+export function loadSavedCarSkin(): CarSkinId {
+  try {
+    const raw = window.localStorage.getItem(CAR_SKIN_STORAGE_KEY);
+    if (raw && raw in CAR_SKINS) return raw as CarSkinId;
+  } catch {
+    // ignore storage errors
+  }
+  return 'muscle_srt_white_red';
+}
+
+export function loadSavedMustangSkin(): MustangSkinId {
+  try {
+    const raw = window.localStorage.getItem(MUSTANG_SKIN_STORAGE_KEY);
+    if (
+      raw === 'muscle_bumblebee_yellow' ||
+      raw === 'muscle_srt_white_red' ||
+      raw === 'muscle_srt_acid_lime'
+    ) {
+      return raw;
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return 'muscle_bumblebee_yellow';
+}
+
+export function saveCarSkin(skinId: CarSkinId): void {
+  try {
+    window.localStorage.setItem(CAR_SKIN_STORAGE_KEY, skinId);
+    if (
+      skinId === 'muscle_bumblebee_yellow' ||
+      skinId === 'muscle_srt_white_red' ||
+      skinId === 'muscle_srt_acid_lime'
+    ) {
+      window.localStorage.setItem(MUSTANG_SKIN_STORAGE_KEY, skinId);
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
 
 export type CameraPerspective = 'tpp' | 'fpp';
 
@@ -289,6 +533,7 @@ export interface ArenaHudSnapshot {
   isSeatedInMetro: boolean;
   metroPrompt: string | null;
   activeVehicle?: SakuraVehicleId | null;
+  activeCarSkin?: CarSkinId;
   vehicleSpeedKmh?: number;
   vehicleBoosting?: boolean;
   isAdminFlying?: boolean;
@@ -318,6 +563,7 @@ export interface ArenaCommandBridge {
   triggerSurgeAbility: () => void;
   triggerShowcaseEmote: (anim: AnimationName | null) => void;
   selectVehicle?: (vehicle: SakuraVehicleId | null) => void;
+  selectCarSkin?: (skin: CarSkinId) => void;
   setVehicleBoostHeld?: (active: boolean) => void;
   triggerGtaSteal?: () => void;
   mountGtaStolenVehicle?: (vehicle: 'cycle' | 'scooter') => void;
@@ -353,6 +599,10 @@ export interface DeadTdmNearbyPickup {
 }
 
 export interface DeadTdmHudSnapshot {
+  localTeam: DeadTdmTeam;
+  realPlayerCount: number;
+  blueRealCount: number;
+  redRealCount: number;
   blueScore: number;
   redScore: number;
   targetKills: number;

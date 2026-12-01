@@ -32,7 +32,6 @@ export function MallCurrencyTray({
   onChange,
   targetAmount,
   targetLabelEn = 'Payment Tray',
-  targetLabelHi = 'रुपये यहाँ रखें (Drag / Tap)',
   blockedTokenIds = [],
   compact = false,
   readOnly = false,
@@ -102,7 +101,6 @@ export function MallCurrencyTray({
             <div className="text-xs font-bold text-white flex items-center gap-1.5">
               <Sparkles className="w-3.5 h-3.5 text-amber-300" />
               <span>{targetLabelEn}</span>
-              <span className="text-white/60 font-normal">· {targetLabelHi}</span>
             </div>
             <div className="text-[11px] font-mono text-amber-200/90 mt-0.5">
               {formatDenomBreakdown(tray)} ({totalPieces} pcs)
@@ -125,10 +123,10 @@ export function MallCurrencyTray({
                   }`}
                 >
                   {diff === 0
-                    ? 'Exact Match · बिलकुल सही!'
+                    ? 'Exact Match!'
                     : diff! > 0
                       ? `+₹${diff} extra (Change: ₹${diff})`
-                      : `Need ₹${Math.abs(diff!)} more · ₹${Math.abs(diff!)} कम हैं`}
+                      : `Need ₹${Math.abs(diff!)} more`}
                 </div>
               )}
             </div>
@@ -149,7 +147,7 @@ export function MallCurrencyTray({
         {/* Visual Active Placed Notes & Coins Chips (click any chip to remove 1) */}
         {totalPieces === 0 ? (
           <div className="text-center py-2.5 text-[11px] text-white/50">
-            Drag &amp; drop notes/coins here, or tap any note/coin below · नीचे से नोट/सिक्के ड्रैग या टैप करें
+            Drag &amp; drop notes or coins here, or tap any denomination below
           </div>
         ) : (
           <div className="flex flex-wrap gap-1.5 pt-1">
@@ -186,7 +184,7 @@ export function MallCurrencyTray({
         <div className="space-y-2.5">
           <div>
             <div className="text-[10px] font-bold uppercase tracking-wider text-white/60 mb-1.5">
-              Practice Notes · प्रैक्टिस नोट (Drag or Tap to Add)
+              Practice Notes (Drag or Tap to Add)
             </div>
             <div className={`grid gap-2 ${compact ? 'grid-cols-3' : 'grid-cols-2 sm:grid-cols-3'}`}>
               {notes.map((note) => {
@@ -242,7 +240,7 @@ export function MallCurrencyTray({
           {/* Stylized Practice Coins Bank */}
           <div>
             <div className="text-[10px] font-bold uppercase tracking-wider text-white/60 mb-1.5">
-              Practice Coins · प्रैक्टिस सिक्के (₹1, ₹2, ₹5, ₹10)
+              Practice Coins (₹1, ₹2, ₹5, ₹10)
             </div>
             <div className="flex flex-wrap items-center gap-2.5">
               {coins.map((coin) => {

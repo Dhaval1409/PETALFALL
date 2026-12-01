@@ -818,5 +818,401 @@ service cloud.firestore {
       allow delete: if isSignedIn() && isValidId(roomId) && isValidId(hitId) &&
         (existing().targetUid == request.auth.uid || isAdmin());
     }
+
+    // --- /DEAD Hospital TDM Matchmaking, Squads & Live PvP Validators ---
+    function isDeadMatchParticipant(matchId, uid) {
+      let matchDoc = get(/databases/$(database)/documents/deadMatches/$(matchId));
+      return matchDoc != null &&
+        (uid in matchDoc.data.blueUids || uid in matchDoc.data.redUids);
+    }
+
+    function isValidDeadSquad(data, squadId) {
+      return data.keys().hasAll([
+          'squadId', 'leaderUid', 'leaderName', 'memberUids', 'memberNames',
+          'status', 'activeMatchId', 'updatedAtMs', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'squadId', 'leaderUid', 'leaderName', 'memberUids', 'memberNames',
+          'status', 'activeMatchId', 'updatedAtMs', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.squadId) && data.squadId == squadId && data.squadId.size() <= 64 &&
+        isValidId(data.leaderUid) &&
+        data.leaderName is string && data.leaderName.size() >= 1 && data.leaderName.size() <= 64 &&
+        data.memberUids is list && data.memberUids.size() >= 1 && data.memberUids.size() <= 4 &&
+        data.memberUids[0] is string &&
+        data.memberNames is list && data.memberNames.size() == data.memberUids.size() &&
+        data.memberNames[0] is string &&
+        data.leaderUid in data.memberUids &&
+        data.status in ['forming', 'queuing', 'in_match'] &&
+        data.activeMatchId is string && data.activeMatchId.size() <= 64 &&
+        data.updatedAtMs is number && data.updatedAtMs >= 0 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidDeadSquadInvite(data, inviteId) {
+      return data.keys().hasAll([
+          'inviteId', 'squadId', 'fromUid', 'fromName', 'fromGameId',
+          'toUid', 'toName', 'mode', 'status', 'createdAtMs', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'inviteId', 'squadId', 'fromUid', 'fromName', 'fromGameId',
+          'toUid', 'toName', 'mode', 'status', 'createdAtMs', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.inviteId) && data.inviteId == inviteId &&
+        isValidId(data.squadId) && data.squadId.size() <= 64 &&
+        isValidId(data.fromUid) &&
+        data.fromName is string && data.fromName.size() >= 1 && data.fromName.size() <= 64 &&
+        isValidGameId(data.fromGameId) &&
+        isValidId(data.toUid) && data.toUid != data.fromUid &&
+        data.toName is string && data.toName.size() >= 1 && data.toName.size() <= 64 &&
+        data.mode == 'dead_tdm' &&
+        data.status in ['pending', 'accepted', 'declined'] &&
+        data.createdAtMs is number && data.createdAtMs >= 0 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidDeadMatch(data, matchId) {
+      return data.keys().hasAll([
+          'matchId', 'hostUid', 'status', 'maxPlayers', 'targetKills',
+          'blueUids', 'redUids', 'queueExpiresAtMs', 'startedAtMs',
+          'blueScore', 'redScore', 'winner', 'createdAtMs', 'updatedAtMs', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'matchId', 'hostUid', 'status', 'maxPlayers', 'targetKills',
+          'blueUids', 'redUids', 'queueExpiresAtMs', 'startedAtMs',
+          'blueScore', 'redScore', 'winner', 'createdAtMs', 'updatedAtMs', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.matchId) && data.matchId == matchId && data.matchId.size() <= 64 &&
+        isValidId(data.hostUid) &&
+        data.status in ['waiting', 'playing', 'finished'] &&
+        data.maxPlayers == 8 &&
+        data.targetKills == 40 &&
+        isBoundedStringList(data.blueUids, 4) &&
+        isBoundedStringList(data.redUids, 4) &&
+        data.blueUids.size() + data.redUids.size() <= 8 &&
+        data.queueExpiresAtMs is number && data.queueExpiresAtMs >= 0 &&
+        data.startedAtMs is number && data.startedAtMs >= 0 &&
+        data.blueScore is number && data.blueScore >= 0 && data.blueScore <= 40 &&
+        data.redScore is number && data.redScore >= 0 && data.redScore <= 40 &&
+        data.winner in ['none', 'blue', 'red'] &&
+        data.createdAtMs is number && data.createdAtMs >= 0 &&
+        data.updatedAtMs is number && data.updatedAtMs >= 0 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidDeadMatchPlayer(data, matchId, userId) {
+      return data.keys().hasAll([
+          'uid', 'matchId', 'team', 'displayName', 'bodyType', 'skinColor', 'hairStyle',
+          'hairColor', 'faceExpression', 'outfitId', 'x', 'y', 'z', 'yaw', 'pitch',
+          'anim', 'weapon', 'hp', 'isDead', 'kills', 'deaths', 'lastShotMs', 'updatedAtMs', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid', 'matchId', 'team', 'displayName', 'bodyType', 'skinColor', 'hairStyle',
+          'hairColor', 'faceExpression', 'outfitId', 'x', 'y', 'z', 'yaw', 'pitch',
+          'anim', 'weapon', 'hp', 'isDead', 'kills', 'deaths', 'lastShotMs', 'updatedAtMs', 'updatedAt'
+        ]) &&
+        isValidId(data.uid) && data.uid == userId && data.uid == request.auth.uid &&
+        isValidId(data.matchId) && data.matchId == matchId && data.matchId.size() <= 64 &&
+        data.team in ['blue', 'red'] &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 64 &&
+        data.bodyType in ['boy', 'girl'] &&
+        data.skinColor is string && data.skinColor.size() >= 1 && data.skinColor.size() <= 16 &&
+        data.hairStyle is string && data.hairStyle.size() >= 1 && data.hairStyle.size() <= 32 &&
+        data.hairColor is string && data.hairColor.size() >= 1 && data.hairColor.size() <= 16 &&
+        data.faceExpression is string && data.faceExpression.size() >= 1 && data.faceExpression.size() <= 32 &&
+        data.outfitId is string && data.outfitId.size() >= 1 && data.outfitId.size() <= 64 &&
+        data.x is number && data.x >= -200 && data.x <= 200 &&
+        data.y is number && data.y >= -20 && data.y <= 80 &&
+        data.z is number && data.z >= -200 && data.z <= 200 &&
+        data.yaw is number && data.yaw >= -100 && data.yaw <= 100 &&
+        data.pitch is number && data.pitch >= -4 && data.pitch <= 4 &&
+        data.anim in ['idle', 'walk', 'run', 'jump'] &&
+        data.weapon in ['surgeGun', 'surgeBlaster', 'surgeSmg', 'surgeShotgun', 'scissors'] &&
+        data.hp is number && data.hp >= 0 && data.hp <= 100 &&
+        data.isDead is bool &&
+        data.kills is number && data.kills >= 0 && data.kills <= 100 &&
+        data.deaths is number && data.deaths >= 0 && data.deaths <= 200 &&
+        data.lastShotMs is number && data.lastShotMs >= 0 &&
+        data.updatedAtMs is number && data.updatedAtMs >= 0 &&
+        data.updatedAt is timestamp && data.updatedAt == request.time;
+    }
+
+    function isValidDeadMatchHit(data, matchId, hitId) {
+      return data.keys().hasAll([
+          'hitId', 'matchId', 'attackerUid', 'attackerName', 'attackerTeam',
+          'targetUid', 'damage', 'weaponName', 'isHeadshot', 'createdAtMs', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'hitId', 'matchId', 'attackerUid', 'attackerName', 'attackerTeam',
+          'targetUid', 'damage', 'weaponName', 'isHeadshot', 'createdAtMs', 'createdAt'
+        ]) &&
+        isValidId(data.hitId) && data.hitId == hitId && data.hitId.size() <= 64 &&
+        isValidId(data.matchId) && data.matchId == matchId && data.matchId.size() <= 64 &&
+        isValidId(data.attackerUid) && data.attackerUid == request.auth.uid &&
+        data.attackerName is string && data.attackerName.size() >= 1 && data.attackerName.size() <= 64 &&
+        data.attackerTeam in ['blue', 'red'] &&
+        isValidId(data.targetUid) && data.targetUid != data.attackerUid &&
+        data.damage is number && data.damage >= 1 && data.damage <= 250 &&
+        data.weaponName is string && data.weaponName.size() >= 1 && data.weaponName.size() <= 32 &&
+        data.isHeadshot is bool &&
+        data.createdAtMs is number && data.createdAtMs >= 0 &&
+        data.createdAt is timestamp && data.createdAt == request.time;
+    }
+
+    function isValidDeadMatchKill(data, matchId, killId) {
+      return data.keys().hasAll([
+          'killId', 'matchId', 'reporterUid', 'killerUid', 'killerName', 'killerTeam',
+          'victimUid', 'victimName', 'victimTeam', 'weapon', 'isHeadshot', 'createdAtMs', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'killId', 'matchId', 'reporterUid', 'killerUid', 'killerName', 'killerTeam',
+          'victimUid', 'victimName', 'victimTeam', 'weapon', 'isHeadshot', 'createdAtMs', 'createdAt'
+        ]) &&
+        isValidId(data.killId) && data.killId == killId && data.killId.size() <= 64 &&
+        isValidId(data.matchId) && data.matchId == matchId && data.matchId.size() <= 64 &&
+        isValidId(data.reporterUid) && data.reporterUid == request.auth.uid &&
+        isValidId(data.killerUid) &&
+        data.killerName is string && data.killerName.size() >= 1 && data.killerName.size() <= 64 &&
+        data.killerTeam in ['blue', 'red'] &&
+        isValidId(data.victimUid) &&
+        data.victimName is string && data.victimName.size() >= 1 && data.victimName.size() <= 64 &&
+        data.victimTeam in ['blue', 'red'] &&
+        data.killerTeam != data.victimTeam &&
+        data.weapon is string && data.weapon.size() >= 1 && data.weapon.size() <= 32 &&
+        data.isHeadshot is bool &&
+        data.createdAtMs is number && data.createdAtMs >= 0 &&
+        data.createdAt is timestamp && data.createdAt == request.time;
+    }
+
+    // --- Collection: /deadSquads/{squadId} (Same-Team Friend Party for /DEAD TDM) ---
+    match /deadSquads/{squadId} {
+      allow get: if isSignedIn() && isValidId(squadId);
+      allow list: if isSignedIn() &&
+        (request.auth.uid in resource.data.memberUids || resource.data.leaderUid == request.auth.uid || isAdmin());
+
+      allow create: if isVerified() &&
+        isValidId(squadId) &&
+        isValidDeadSquad(incoming(), squadId) &&
+        incoming().leaderUid == request.auth.uid &&
+        incoming().memberUids.size() == 1 &&
+        incoming().memberUids[0] == request.auth.uid &&
+        incoming().status == 'forming' &&
+        incoming().activeMatchId == '' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isVerified() &&
+        isValidId(squadId) &&
+        isValidDeadSquad(incoming(), squadId) &&
+        incoming().squadId == existing().squadId &&
+        incoming().leaderUid == existing().leaderUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          (
+            existing().leaderUid == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'leaderName', 'memberUids', 'memberNames', 'status', 'activeMatchId', 'updatedAtMs', 'updatedAt'
+            ])
+          ) ||
+          (
+            !(request.auth.uid in existing().memberUids) &&
+            request.auth.uid in incoming().memberUids &&
+            incoming().memberUids.size() == existing().memberUids.size() + 1 &&
+            incoming().status == existing().status &&
+            incoming().activeMatchId == existing().activeMatchId &&
+            exists(/databases/$(database)/documents/deadSquadInvites/$(existing().leaderUid + '_' + request.auth.uid)) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'memberNames', 'updatedAtMs', 'updatedAt'])
+          ) ||
+          (
+            request.auth.uid in existing().memberUids &&
+            !(request.auth.uid in incoming().memberUids) &&
+            existing().leaderUid != request.auth.uid &&
+            incoming().memberUids.size() == existing().memberUids.size() - 1 &&
+            incoming().status == existing().status &&
+            incoming().activeMatchId == existing().activeMatchId &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'memberNames', 'updatedAtMs', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isVerified() && isValidId(squadId) &&
+        (existing().leaderUid == request.auth.uid || isAdmin());
+    }
+
+    // --- Collection: /deadSquadInvites/{inviteId} (Friend Invites for /DEAD TDM) ---
+    match /deadSquadInvites/{inviteId} {
+      allow get: if isSignedIn() && isValidId(inviteId) &&
+        (existing().fromUid == request.auth.uid || existing().toUid == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() &&
+        (resource.data.fromUid == request.auth.uid || resource.data.toUid == request.auth.uid || isAdmin());
+
+      allow create: if isVerified() &&
+        isValidId(inviteId) &&
+        isValidDeadSquadInvite(incoming(), inviteId) &&
+        inviteId == incoming().fromUid + '_' + incoming().toUid &&
+        incoming().fromUid == request.auth.uid &&
+        incoming().status == 'pending' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        exists(/databases/$(database)/documents/deadSquads/$(incoming().squadId));
+
+      allow update: if isVerified() &&
+        isValidId(inviteId) &&
+        isValidDeadSquadInvite(incoming(), inviteId) &&
+        incoming().inviteId == existing().inviteId &&
+        incoming().fromUid == existing().fromUid &&
+        incoming().toUid == existing().toUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          (
+            existing().toUid == request.auth.uid &&
+            existing().status == 'pending' &&
+            incoming().status in ['accepted', 'declined'] &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          ) ||
+          (
+            existing().fromUid == request.auth.uid &&
+            incoming().status == 'pending' &&
+            exists(/databases/$(database)/documents/deadSquads/$(incoming().squadId)) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['squadId', 'fromName', 'status', 'createdAtMs', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isVerified() && isValidId(inviteId) &&
+        (existing().fromUid == request.auth.uid || existing().toUid == request.auth.uid || isAdmin());
+    }
+
+    // --- Collection: /deadMatches/{matchId} (15-Second Matchmaking & 40-Kill TDM State) ---
+    match /deadMatches/{matchId} {
+      allow get: if isSignedIn() && isValidId(matchId);
+      allow list: if isSignedIn() && resource.data.status == 'waiting';
+
+      allow create: if isVerified() &&
+        isValidId(matchId) &&
+        isValidDeadMatch(incoming(), matchId) &&
+        incoming().hostUid == request.auth.uid &&
+        incoming().status == 'waiting' &&
+        incoming().blueScore == 0 &&
+        incoming().redScore == 0 &&
+        incoming().winner == 'none' &&
+        (request.auth.uid in incoming().blueUids || request.auth.uid in incoming().redUids) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isVerified() &&
+        isValidId(matchId) &&
+        isValidDeadMatch(incoming(), matchId) &&
+        incoming().matchId == existing().matchId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          (
+            existing().status == 'waiting' &&
+            (request.auth.uid in incoming().blueUids || request.auth.uid in incoming().redUids) &&
+            incoming().blueScore == 0 &&
+            incoming().redScore == 0 &&
+            incoming().winner == 'none' &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'blueUids', 'redUids', 'status', 'startedAtMs', 'updatedAtMs', 'updatedAt'
+            ])
+          ) ||
+          (
+            existing().status == 'waiting' &&
+            (request.auth.uid in existing().blueUids || request.auth.uid in existing().redUids) &&
+            incoming().blueScore == 0 &&
+            incoming().redScore == 0 &&
+            incoming().winner == 'none' &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'blueUids', 'redUids', 'hostUid', 'status', 'updatedAtMs', 'updatedAt'
+            ])
+          ) ||
+          (
+            (request.auth.uid in existing().blueUids || request.auth.uid in existing().redUids) &&
+            incoming().blueUids == existing().blueUids &&
+            incoming().redUids == existing().redUids &&
+            incoming().blueScore >= existing().blueScore &&
+            incoming().redScore >= existing().redScore &&
+            incoming().blueScore <= existing().blueScore + 1 &&
+            incoming().redScore <= existing().redScore + 1 &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'startedAtMs', 'blueScore', 'redScore', 'winner', 'updatedAtMs', 'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isVerified() && isValidId(matchId) &&
+        (existing().hostUid == request.auth.uid || isAdmin());
+
+      // Subcollection: /deadMatches/{matchId}/players/{userId}
+      match /players/{userId} {
+        allow get: if isSignedIn() && isValidId(matchId) && isValidId(userId) &&
+          isDeadMatchParticipant(matchId, request.auth.uid);
+        allow list: if isSignedIn() && isValidId(matchId) &&
+          resource.data.matchId == matchId &&
+          isDeadMatchParticipant(matchId, request.auth.uid);
+
+        allow create: if isVerified() &&
+          isValidId(matchId) &&
+          isValidId(userId) &&
+          isOwner(userId) &&
+          isDeadMatchParticipant(matchId, request.auth.uid) &&
+          isValidDeadMatchPlayer(incoming(), matchId, userId);
+
+        allow update: if isVerified() &&
+          isValidId(matchId) &&
+          isValidId(userId) &&
+          isOwner(userId) &&
+          isDeadMatchParticipant(matchId, request.auth.uid) &&
+          isValidDeadMatchPlayer(incoming(), matchId, userId) &&
+          incoming().uid == existing().uid &&
+          incoming().matchId == existing().matchId &&
+          incoming().team == existing().team;
+
+        allow delete: if isSignedIn() && isValidId(matchId) && isValidId(userId) &&
+          (isOwner(userId) || isAdmin());
+      }
+
+      // Subcollection: /deadMatches/{matchId}/hits/{hitId}
+      match /hits/{hitId} {
+        allow get: if isSignedIn() && isValidId(matchId) && isValidId(hitId) &&
+          (existing().targetUid == request.auth.uid || existing().attackerUid == request.auth.uid || isAdmin());
+        allow list: if isSignedIn() && isValidId(matchId) &&
+          (resource.data.targetUid == request.auth.uid || isAdmin());
+
+        allow create: if isVerified() &&
+          isValidId(matchId) &&
+          isValidId(hitId) &&
+          isDeadMatchParticipant(matchId, request.auth.uid) &&
+          isValidDeadMatchHit(incoming(), matchId, hitId);
+
+        allow update: if false;
+
+        allow delete: if isSignedIn() && isValidId(matchId) && isValidId(hitId) &&
+          (existing().targetUid == request.auth.uid || isAdmin());
+      }
+
+      // Subcollection: /deadMatches/{matchId}/kills/{killId}
+      match /kills/{killId} {
+        allow get: if isSignedIn() && isValidId(matchId) && isValidId(killId) &&
+          isDeadMatchParticipant(matchId, request.auth.uid);
+        allow list: if isSignedIn() && isValidId(matchId) &&
+          resource.data.matchId == matchId &&
+          isDeadMatchParticipant(matchId, request.auth.uid);
+
+        allow create: if isVerified() &&
+          isValidId(matchId) &&
+          isValidId(killId) &&
+          isDeadMatchParticipant(matchId, request.auth.uid) &&
+          isValidDeadMatchKill(incoming(), matchId, killId);
+
+        allow update: if false;
+
+        allow delete: if isAdmin() && isValidId(matchId) && isValidId(killId);
+      }
+    }
   }
 }

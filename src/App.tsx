@@ -43,7 +43,7 @@ import type {
   DeadTdmCommandBridge,
   DeadTdmHudSnapshot,
 } from './types/arena';
-import { ARENA_WEAPONS } from './types/arena';
+import { ARENA_WEAPONS, loadSavedCarSkin } from './types/arena';
 import { DEFAULT_BETA_OUTFIT_ID, type RoyalePrize } from './types/economy';
 import { createZeroPose, EMOTE_CATALOG, JOINT_META_MAP } from './types/rig';
 import { DEFAULT_OUTFITS } from './three/robloxClothing';
@@ -52,6 +52,7 @@ import { usePlayerEconomy } from './hooks/usePlayerEconomy';
 import { useSocialPipeline } from './hooks/useSocialPipeline';
 import { useFullscreenGame } from './hooks/useFullscreenGame';
 import { useAreaMultiplayer, type IncomingPvpHit } from './hooks/useAreaMultiplayer';
+import { useDeadMatchmaking } from './hooks/useDeadMatchmaking';
 import { useGtaMode } from './hooks/useGtaMode';
 import type { NearbyStealTarget } from './three/gtaWorldRenderer';
 import { restoreLegacyAccountForCurrentUser } from './lib/legacyMigration';
@@ -63,6 +64,7 @@ import { GtaHudOverlay } from './components/GtaHudOverlay';
 import { AdminDashboardModal } from './components/AdminDashboardModal';
 import { DeadTdmViewport, DEAD_TDM_TARGET_KILLS } from './components/DeadTdmViewport';
 import { DeadTdmHud } from './components/DeadTdmHud';
+import { DeadMatchmakingModal, DeadSquadInviteBanner } from './components/DeadMatchmakingModal';
 import {
   VikikiViewport,
   type VikikiCommandBridge,
@@ -145,9 +147,14 @@ const INITIAL_ARENA_HUD: ArenaHudSnapshot = {
   playerYaw: Math.PI,
   trainX: 0,
   trainZ: 0,
+  activeCarSkin: loadSavedCarSkin(),
 };
 
 const INITIAL_DEAD_TDM_HUD: DeadTdmHudSnapshot = {
+  localTeam: 'blue',
+  realPlayerCount: 1,
+  blueRealCount: 1,
+  redRealCount: 0,
   blueScore: 0,
   redScore: 0,
   targetKills: DEAD_TDM_TARGET_KILLS,
@@ -213,6 +220,7 @@ const INITIAL_VIKIKI_HUD: VikikiHudSnapshot = {
   phaseLabel: 'Summer Day',
   perspective: 'tpp',
   activeVehicle: null,
+  activeCarSkin: loadSavedCarSkin(),
   speedKmh: 0,
   isRidingTrain: false,
   isSitting: false,
@@ -533,6 +541,56 @@ export default function App() {
     outfitId: activeOutfitId,
     onIncomingPvpHit: handleIncomingPvpHit,
   });
+
+  // /DEAD Hospital 15-Second Live Matchmaking + Same-Team Friend Squads + PvP Sync
+  const [deadMatchmakingOpen, setDeadMatchmakingOpen] = useState(false);
+  const deadMp = useDeadMatchmaking({
+    user: economy.user,
+    displayName: economy.profile.displayName || 'Player',
+    gameId: social.myPublicProfile.gameId || '100001',
+    bodyType,
+    skinColor,
+    hairStyle,
+    hairColor,
+    faceExpression,
+    outfitId: activeOutfitId,
+    onToast: economy.showToast,
+  });
+
+  // Auto-open matchmaking modal if squad leader starts queuing while squadmate is in Lobby
+  useEffect(() => {
+    if (deadMp.phase === 'queuing' && appMode !== 'dead') {
+      setDeadMatchmakingOpen(true);
+    }
+  }, [deadMp.phase, appMode]);
+
+  // Auto-launch into /DEAD 3D viewport the moment matchmaking flips to 'playing'
+  useEffect(() => {
+    if (deadMp.phase === 'playing' && appMode !== 'dead') {
+      setDeadMatchmakingOpen(false);
+      setDeadMounted(false);
+      setDeadSceneReady(false);
+      setDeadHud({
+        ...INITIAL_DEAD_TDM_HUD,
+        localTeam: deadMp.localTeam,
+        realPlayerCount: deadMp.blueRealCount + deadMp.redRealCount,
+        blueRealCount: deadMp.blueRealCount,
+        redRealCount: deadMp.redRealCount,
+      });
+      setAppMode('dead');
+      if (!isDeadPathname()) {
+        window.history.pushState({}, '', '/dead');
+      }
+    }
+  }, [deadMp.phase, deadMp.localTeam, deadMp.blueRealCount, deadMp.redRealCount, appMode]);
+
+  // If user landed directly on /dead URL without an active match, show the matchmaking modal
+  useEffect(() => {
+    if (appMode === 'dead' && deadMp.phase === 'idle') {
+      setAppMode('lobby');
+      setDeadMatchmakingOpen(true);
+    }
+  }, [appMode, deadMp.phase]);
 
   // Admin-only GTA Mode hook (strictly OFF for regular players — Admin bike stealing only)
   const gta = useGtaMode({
@@ -1225,6 +1283,20 @@ export default function App() {
         <>
           {deadMounted && (
             <DeadTdmViewport
+              key={deadMp.activeMatch?.matchId ?? (deadMp.isOfflineSolo ? 'offline-solo' : 'dead-match')}
+              localUid={economy.user?.uid ?? 'local_player'}
+              localTeam={deadMp.localTeam}
+              isMultiplayerMatch={!deadMp.isOfflineSolo && Boolean(deadMp.activeMatch)}
+              isMatchHost={deadMp.isMatchHost}
+              blueRealCount={deadMp.blueRealCount}
+              redRealCount={deadMp.redRealCount}
+              sharedScoresRef={deadMp.sharedScoresRef}
+              remotePlayersRef={deadMp.remotePlayersRef}
+              registerIncomingHitHandler={deadMp.registerIncomingHitHandler}
+              registerRemoteKillHandler={deadMp.registerRemoteKillHandler}
+              onPublishLocalPose={deadMp.publishLocalPose}
+              onSendPlayerHit={deadMp.sendPlayerHit}
+              onReportMatchKill={deadMp.reportMatchKill}
               playerName={economy.profile.displayName || 'Phantom'}
               bodyType={bodyType}
               skinColor={skinColor}
@@ -1253,7 +1325,16 @@ export default function App() {
               }
               setGraphicsModalOpen(true);
             }}
-            onExitToLobby={() => handleNavigate('lobby')}
+            onExitToLobby={() => {
+              void deadMp.leaveMatch();
+              handleNavigate('lobby');
+            }}
+            onPlayAgain={() => {
+              void deadMp.leaveMatch().then(() => {
+                handleNavigate('lobby');
+                setDeadMatchmakingOpen(true);
+              });
+            }}
           />
           {!deadHud.isDead && !deadHud.winner && (
             <MobileControls
@@ -1609,6 +1690,10 @@ export default function App() {
           onOpenDirectChat={handleOpenDirectChat}
           onInspectProfile={handleInspectProfile}
           onOpenSendGift={handleOpenSendGift}
+          onInviteToDeadSquad={(friendUid, friendName) => {
+            void deadMp.inviteFriend(friendUid, friendName);
+          }}
+          deadSquadMemberUids={deadMp.squad?.memberUids}
           onSignIn={() => void economy.signInWithGoogle()}
           onToast={economy.showToast}
           onPlayLobbyEmote={(anim) => {
@@ -1646,9 +1731,7 @@ export default function App() {
             if (isMobileTouch && !fullscreen.isFullscreen) {
               void fullscreen.enterFullscreen(true);
             }
-            setDeadMounted(false);
-            setDeadSceneReady(false);
-            handleNavigate('dead');
+            setDeadMatchmakingOpen(true);
           }}
           onStartVikiki={() => {
             if (!economy.isAdmin) {
@@ -1975,6 +2058,35 @@ export default function App() {
             setTopUpInitialTab('admin');
             setAppMode('topup');
           }}
+        />
+      )}
+
+      {/* /DEAD 15-Second Matchmaking & Same-Team Friend Squad Modal */}
+      {appMode !== 'dead' && !needsAuthGate && (
+        <DeadMatchmakingModal
+          open={deadMatchmakingOpen}
+          onClose={() => setDeadMatchmakingOpen(false)}
+          deadMp={deadMp}
+          social={social}
+          localUid={economy.user?.uid ?? ''}
+          localDisplayName={economy.profile.displayName || 'Player'}
+          onOpenFriendsDrawer={() => {
+            setDeadMatchmakingOpen(false);
+            setFriendsDrawerOpen(true);
+          }}
+          onSignIn={() => void economy.signInWithGoogle()}
+        />
+      )}
+
+      {/* Floating Incoming /DEAD Same-Team Squad Invite Banner */}
+      {appMode !== 'dead' && !needsAuthGate && deadMp.incomingInvites.length > 0 && (
+        <DeadSquadInviteBanner
+          invites={deadMp.incomingInvites}
+          onAccept={(invite) => {
+            void deadMp.acceptInvite(invite);
+            setDeadMatchmakingOpen(true);
+          }}
+          onDecline={(invite) => void deadMp.declineInvite(invite)}
         />
       )}
 

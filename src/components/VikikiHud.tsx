@@ -23,7 +23,8 @@ import {
   Wind,
   X,
 } from 'lucide-react';
-import type { SakuraVehicleId } from '../types/arena';
+import type { CarSkinId, SakuraVehicleId } from '../types/arena';
+import { CAR_SKIN_LIST } from '../types/arena';
 import {
   VIKIKI_FAST_TRAVEL_SPOTS,
   type VikikiTimePreset,
@@ -271,6 +272,38 @@ export function VikikiHud({
             </>
           )}
         </button>
+
+        {!dockCollapsed && !hud.isRidingTrain && hud.activeVehicle === 'supercar' && (
+          <div className="flex items-center gap-1 px-2 py-1 rounded-xl bg-[#0d1626]/94 border border-sky-400/35 shadow-xl max-w-[94vw] overflow-x-auto">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-sky-300/90 px-1.5 shrink-0">
+              Car Skin
+            </span>
+            {CAR_SKIN_LIST.map((skin) => {
+              const active = (hud.activeCarSkin as CarSkinId) === skin.id;
+              return (
+                <button
+                  key={skin.id}
+                  type="button"
+                  onClick={() => commands?.selectCarSkin(skin.id)}
+                  title={`${skin.name} — ${skin.tagline}`}
+                  className={`flex items-center gap-1.5 px-2.5 h-7 rounded-md text-[11px] font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    active
+                      ? 'bg-sky-500 text-slate-950 font-bold'
+                      : 'bg-white/[0.06] text-slate-200 hover:bg-white/[0.15] hover:text-white'
+                  }`}
+                >
+                  <span
+                    className="w-2.5 h-2.5 rounded-full border border-white/50 shrink-0"
+                    style={{
+                      background: `linear-gradient(135deg, ${skin.primaryHex} 50%, ${skin.secondaryHex} 50%)`,
+                    }}
+                  />
+                  <span>{skin.shortName}</span>
+                </button>
+              );
+            })}
+          </div>
+        )}
 
         {!dockCollapsed && (
           <div className="flex flex-wrap items-center justify-center gap-1.5 px-2.5 py-2 rounded-xl bg-[#0d1626]/94 border border-white/15 shadow-2xl">

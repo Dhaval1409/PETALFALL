@@ -27,9 +27,18 @@ import type {
   ArenaCommandBridge,
   ArenaHudSnapshot,
   ArenaWeaponId,
+  CarSkinId,
   SakuraVehicleId,
 } from '../types/arena';
-import { ARENA_WEAPON_LIST, ARENA_WEAPONS, SAKURA_VEHICLE_LIST, SAKURA_VEHICLES } from '../types/arena';
+import {
+  ARENA_WEAPON_LIST,
+  ARENA_WEAPONS,
+  CAR_MODEL_FAMILIES,
+  CAR_SKIN_LIST,
+  CAR_SKINS,
+  SAKURA_VEHICLE_LIST,
+  SAKURA_VEHICLES,
+} from '../types/arena';
 import type { AnimationName } from '../types/rig';
 import { FAST_TRAVEL_SPOTS } from '../three/sakuraTextures';
 
@@ -849,8 +858,16 @@ export function ArenaHud({
                           <Icon className="w-4 h-4" />
                         </div>
                         <div className="min-w-0">
-                          <div className="text-xs font-bold text-white truncate">{v.name}</div>
-                          <div className="text-[10.5px] text-slate-400 truncate">{v.tagline}</div>
+                          <div className="text-xs font-bold text-white truncate">
+                            {v.id === 'supercar'
+                              ? CAR_SKINS[hud.activeCarSkin ?? 'skyline_ff_silver_blue'].name
+                              : v.name}
+                          </div>
+                          <div className="text-[10.5px] text-slate-400 truncate">
+                            {v.id === 'supercar'
+                              ? CAR_SKINS[hud.activeCarSkin ?? 'skyline_ff_silver_blue'].tagline
+                              : v.tagline}
+                          </div>
                         </div>
                       </div>
                       <span
@@ -899,7 +916,117 @@ export function ArenaHud({
                 );
               })}
             </div>
+
+            {/* Changeable Car Skins Collection (Skyline R34, Muscle GT 3-Pack, Sakura Apex) */}
+            <div className="mt-5 pt-4 border-t border-white/10">
+              <div className="flex items-center justify-between gap-2 mb-3">
+                <div>
+                  <h4 className="font-display text-xs font-bold tracking-wider uppercase text-white">
+                    Car Skins · Changeable Garage
+                  </h4>
+                  <p className="text-[11px] text-slate-400">
+                    Swap car body &amp; livery anytime — Skyline R34 GT-R, 3 Muscle GT skins &amp; Sakura Apex
+                  </p>
+                </div>
+                <span className="text-[10px] font-mono-num px-2 py-0.5 rounded bg-sky-500/15 border border-sky-400/30 text-sky-300">
+                  {CAR_SKIN_LIST.length} Skins
+                </span>
+              </div>
+
+              <div className="space-y-3">
+                {CAR_MODEL_FAMILIES.map((group) => (
+                  <div key={group.family} className="space-y-1.5">
+                    <div className="text-[10.5px] font-bold uppercase tracking-wider text-slate-400">
+                      {group.label}
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                      {group.skins.map((skin) => {
+                        const activeSkinId: CarSkinId = hud.activeCarSkin ?? 'skyline_ff_silver_blue';
+                        const isSelected = activeSkinId === skin.id;
+                        return (
+                          <button
+                            key={skin.id}
+                            type="button"
+                            onClick={() => {
+                              commands?.selectCarSkin?.(skin.id);
+                              if (hud.activeVehicle !== 'supercar') {
+                                commands?.selectVehicle?.('supercar');
+                              }
+                            }}
+                            className={`text-left rounded-xl border p-2.5 transition cursor-pointer flex flex-col gap-1.5 ${
+                              isSelected
+                                ? 'bg-sky-500/18 border-sky-400 shadow-[0_0_18px_rgba(56,189,248,0.22)]'
+                                : 'bg-white/[0.03] border-white/10 hover:bg-white/[0.08] hover:border-white/25'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <div className="flex items-center gap-1">
+                                <span
+                                  className="w-4 h-4 rounded-sm border border-white/30 shadow-xs"
+                                  style={{ backgroundColor: skin.primaryHex }}
+                                />
+                                <span
+                                  className="w-3 h-4 rounded-sm border border-white/25"
+                                  style={{ backgroundColor: skin.secondaryHex }}
+                                />
+                                <span
+                                  className="w-2 h-4 rounded-sm border border-white/25"
+                                  style={{ backgroundColor: skin.accentHex }}
+                                />
+                              </div>
+                              {isSelected && (
+                                <span className="text-[9.5px] font-bold uppercase tracking-wider text-sky-300">
+                                  Active
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-[11.5px] font-bold text-white leading-tight truncate">
+                              {skin.shortName}
+                            </div>
+                            <div className="text-[10px] text-slate-400 leading-snug line-clamp-2">
+                              {skin.tagline}
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
           </div>
+        </div>
+      )}
+
+      {/* 7C. Live Car Skin Quick-Switcher when driving Supercar in Sakura Safe Zone */}
+      {hud.activeVehicle === 'supercar' && !hud.inPvpZone && !hud.isDead && !garageOpen && (
+        <div className="fixed bottom-20 lg:bottom-20 left-1/2 -translate-x-1/2 z-20 pointer-events-auto max-w-[94vw] flex items-center gap-1 px-2 py-1 rounded-xl bg-black/72 border border-white/20 shadow-xl overflow-x-auto">
+          <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 px-1.5 shrink-0">
+            Skin
+          </span>
+          {CAR_SKIN_LIST.map((skin) => {
+            const isSelected = (hud.activeCarSkin ?? 'skyline_ff_silver_blue') === skin.id;
+            return (
+              <button
+                key={skin.id}
+                type="button"
+                onClick={() => commands?.selectCarSkin?.(skin.id)}
+                className={`flex items-center gap-1.5 px-2 py-1 rounded-lg text-[11px] font-semibold transition whitespace-nowrap shrink-0 cursor-pointer ${
+                  isSelected
+                    ? 'bg-sky-500 text-slate-950 font-bold'
+                    : 'bg-white/[0.06] text-slate-200 hover:bg-white/[0.15]'
+                }`}
+              >
+                <span
+                  className="w-2.5 h-2.5 rounded-full border border-white/50 shrink-0"
+                  style={{
+                    background: `linear-gradient(135deg, ${skin.primaryHex} 50%, ${skin.secondaryHex} 50%)`,
+                  }}
+                />
+                <span>{skin.shortName}</span>
+              </button>
+            );
+          })}
         </div>
       )}
 

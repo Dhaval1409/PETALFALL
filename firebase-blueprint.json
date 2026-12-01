@@ -330,6 +330,160 @@
         "hitId", "roomId", "attackerUid", "attackerName", "targetUid",
         "damage", "weaponName", "isHeadshot", "createdAtMs", "createdAt"
       ]
+    },
+    "DeadSquad": {
+      "title": "DeadSquad",
+      "description": "Pre-match party squad (up to 4 friends) queued together onto the same team in /DEAD Hospital TDM.",
+      "type": "object",
+      "properties": {
+        "squadId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "leaderUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "leaderName": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "memberUids": { "type": "array" },
+        "memberNames": { "type": "array" },
+        "status": { "type": "string", "enum": ["forming", "queuing", "in_match"] },
+        "activeMatchId": { "type": "string", "minLength": 0, "maxLength": 64 },
+        "updatedAtMs": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "squadId", "leaderUid", "leaderName", "memberUids", "memberNames",
+        "status", "activeMatchId", "updatedAtMs", "createdAt", "updatedAt"
+      ]
+    },
+    "DeadSquadInvite": {
+      "title": "DeadSquadInvite",
+      "description": "Real-time friend invitation to join a /DEAD Hospital TDM same-team squad.",
+      "type": "object",
+      "properties": {
+        "inviteId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "squadId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fromUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fromName": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "fromGameId": { "type": "string", "minLength": 6, "maxLength": 12, "pattern": "^[0-9]+$" },
+        "toUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "toName": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "mode": { "type": "string", "enum": ["dead_tdm"] },
+        "status": { "type": "string", "enum": ["pending", "accepted", "declined"] },
+        "createdAtMs": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "inviteId", "squadId", "fromUid", "fromName", "fromGameId",
+        "toUid", "toName", "mode", "status", "createdAtMs", "createdAt", "updatedAt"
+      ]
+    },
+    "DeadMatch": {
+      "title": "DeadMatch",
+      "description": "15-second matchmaking lobby and live 40-kill 4v4 /DEAD Hospital TDM match document.",
+      "type": "object",
+      "properties": {
+        "matchId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "hostUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "status": { "type": "string", "enum": ["waiting", "playing", "finished"] },
+        "maxPlayers": { "type": "number" },
+        "targetKills": { "type": "number" },
+        "blueUids": { "type": "array" },
+        "redUids": { "type": "array" },
+        "queueExpiresAtMs": { "type": "number" },
+        "startedAtMs": { "type": "number" },
+        "blueScore": { "type": "number" },
+        "redScore": { "type": "number" },
+        "winner": { "type": "string", "enum": ["none", "blue", "red"] },
+        "createdAtMs": { "type": "number" },
+        "updatedAtMs": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "matchId", "hostUid", "status", "maxPlayers", "targetKills",
+        "blueUids", "redUids", "queueExpiresAtMs", "startedAtMs",
+        "blueScore", "redScore", "winner", "createdAtMs", "updatedAtMs", "createdAt", "updatedAt"
+      ]
+    },
+    "DeadMatchPlayer": {
+      "title": "DeadMatchPlayer",
+      "description": "Real-time 3D pose, team, weapon, HP, and stats for a live player inside a /DEAD Hospital TDM match.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "matchId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "team": { "type": "string", "enum": ["blue", "red"] },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "bodyType": { "type": "string", "enum": ["boy", "girl"] },
+        "skinColor": { "type": "string", "minLength": 1, "maxLength": 16 },
+        "hairStyle": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "hairColor": { "type": "string", "minLength": 1, "maxLength": 16 },
+        "faceExpression": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "outfitId": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "x": { "type": "number" },
+        "y": { "type": "number" },
+        "z": { "type": "number" },
+        "yaw": { "type": "number" },
+        "pitch": { "type": "number" },
+        "anim": { "type": "string", "enum": ["idle", "walk", "run", "jump"] },
+        "weapon": { "type": "string", "enum": ["surgeGun", "surgeBlaster", "surgeSmg", "surgeShotgun", "scissors"] },
+        "hp": { "type": "number" },
+        "isDead": { "type": "boolean" },
+        "kills": { "type": "number" },
+        "deaths": { "type": "number" },
+        "lastShotMs": { "type": "number" },
+        "updatedAtMs": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "uid", "matchId", "team", "displayName", "bodyType", "skinColor", "hairStyle",
+        "hairColor", "faceExpression", "outfitId", "x", "y", "z", "yaw", "pitch",
+        "anim", "weapon", "hp", "isDead", "kills", "deaths", "lastShotMs", "updatedAtMs", "updatedAt"
+      ]
+    },
+    "DeadMatchHit": {
+      "title": "DeadMatchHit",
+      "description": "Real-time PvP damage event fired by an attacker onto an opposing real player in /DEAD Hospital TDM.",
+      "type": "object",
+      "properties": {
+        "hitId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "matchId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "attackerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "attackerName": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "attackerTeam": { "type": "string", "enum": ["blue", "red"] },
+        "targetUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "damage": { "type": "number" },
+        "weaponName": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "isHeadshot": { "type": "boolean" },
+        "createdAtMs": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "hitId", "matchId", "attackerUid", "attackerName", "attackerTeam",
+        "targetUid", "damage", "weaponName", "isHeadshot", "createdAtMs", "createdAt"
+      ]
+    },
+    "DeadMatchKill": {
+      "title": "DeadMatchKill",
+      "description": "Real-time confirmed kill feed record broadcast to all participants in a /DEAD Hospital TDM match.",
+      "type": "object",
+      "properties": {
+        "killId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "matchId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "reporterUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "killerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "killerName": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "killerTeam": { "type": "string", "enum": ["blue", "red"] },
+        "victimUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "victimName": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "victimTeam": { "type": "string", "enum": ["blue", "red"] },
+        "weapon": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "isHeadshot": { "type": "boolean" },
+        "createdAtMs": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "killId", "matchId", "reporterUid", "killerUid", "killerName", "killerTeam",
+        "victimUid", "victimName", "victimTeam", "weapon", "isHeadshot", "createdAtMs", "createdAt"
+      ]
     }
   },
   "firestore": {
@@ -392,6 +546,30 @@
     "/areaRooms/{roomId}/pvpHits/{hitId}": {
       "schema": { "$ref": "#/entities/PvpHitEvent" },
       "description": "Real-time PvP hit damage events between players fighting in Sakura Hospital PVP."
+    },
+    "/deadSquads/{squadId}": {
+      "schema": { "$ref": "#/entities/DeadSquad" },
+      "description": "Active pre-match same-team squads (max 4 players) for /DEAD Hospital TDM."
+    },
+    "/deadSquadInvites/{inviteId}": {
+      "schema": { "$ref": "#/entities/DeadSquadInvite" },
+      "description": "Real-time friend invitations to join a /DEAD Hospital TDM squad."
+    },
+    "/deadMatches/{matchId}": {
+      "schema": { "$ref": "#/entities/DeadMatch" },
+      "description": "15-second matchmaking lobby and live 4v4 /DEAD Hospital TDM match state."
+    },
+    "/deadMatches/{matchId}/players/{userId}": {
+      "schema": { "$ref": "#/entities/DeadMatchPlayer" },
+      "description": "Real-time 3D player position, weapon, HP, and team sync inside a /DEAD match."
+    },
+    "/deadMatches/{matchId}/hits/{hitId}": {
+      "schema": { "$ref": "#/entities/DeadMatchHit" },
+      "description": "Real-time PvP hit events fired between opposing real players inside a /DEAD match."
+    },
+    "/deadMatches/{matchId}/kills/{killId}": {
+      "schema": { "$ref": "#/entities/DeadMatchKill" },
+      "description": "Real-time confirmed kill feed broadcasts inside a /DEAD match."
     }
   }
 }

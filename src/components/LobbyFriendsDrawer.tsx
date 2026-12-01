@@ -9,6 +9,7 @@ import {
   MessageSquare,
   Search,
   Shield,
+  Skull,
   Trophy,
   UserCheck,
   UserMinus,
@@ -30,6 +31,8 @@ interface LobbyFriendsDrawerProps {
   onOpenDirectChat: (targetUid: string) => void;
   onInspectProfile: (uid: string) => void;
   onOpenSendGift: (targetGameId: string) => void;
+  onInviteToDeadSquad?: (friendUid: string, friendName: string) => void;
+  deadSquadMemberUids?: string[];
   onSignIn: () => void;
   onToast: (msg: string) => void;
 }
@@ -43,6 +46,8 @@ export function LobbyFriendsDrawer({
   onOpenDirectChat,
   onInspectProfile,
   onOpenSendGift,
+  onInviteToDeadSquad,
+  deadSquadMemberUids,
   onSignIn,
   onToast,
 }: LobbyFriendsDrawerProps) {
@@ -366,6 +371,24 @@ export function LobbyFriendsDrawer({
                     </button>
 
                     <div className="flex items-center gap-1 shrink-0">
+                      {onInviteToDeadSquad && (
+                        <button
+                          type="button"
+                          onClick={() => onInviteToDeadSquad(friend.friendUid, friend.friendName)}
+                          title={
+                            deadSquadMemberUids?.includes(friend.friendUid)
+                              ? 'In your /DEAD Same-Team Squad'
+                              : 'Invite to /DEAD Same-Team Squad'
+                          }
+                          className={`w-7 h-7 rounded-[3px] border flex items-center justify-center cursor-pointer transition-colors ${
+                            deadSquadMemberUids?.includes(friend.friendUid)
+                              ? 'bg-emerald-500/25 border-emerald-400/50 text-emerald-300'
+                              : 'bg-rose-500/20 hover:bg-rose-500 hover:text-white text-rose-300 border-rose-400/40'
+                          }`}
+                        >
+                          <Skull className="w-3.5 h-3.5" />
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={() => onOpenDirectChat(friend.friendUid)}

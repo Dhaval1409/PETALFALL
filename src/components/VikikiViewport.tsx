@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState, type MutableRefObject } from 'react';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import type { CameraPerspective, SakuraVehicleId } from '../types/arena';
-import { SAKURA_VEHICLES } from '../types/arena';
+import type { CameraPerspective, CarSkinId, SakuraVehicleId } from '../types/arena';
+import { CAR_SKINS, SAKURA_VEHICLES, saveCarSkin } from '../types/arena';
 import type {
   AccessoriesState,
   BodyType,
@@ -34,6 +34,7 @@ export interface VikikiHudSnapshot {
   phaseLabel: 'Summer Day' | 'Golden Sunset' | 'Coastal Night';
   perspective: CameraPerspective;
   activeVehicle: SakuraVehicleId | null;
+  activeCarSkin: CarSkinId;
   speedKmh: number;
   isRidingTrain: boolean;
   isSitting: boolean;
@@ -50,6 +51,7 @@ export interface VikikiHudSnapshot {
 
 export interface VikikiCommandBridge {
   selectVehicle: (vehicle: SakuraVehicleId | null) => void;
+  selectCarSkin: (skin: CarSkinId) => void;
   togglePerspective: () => void;
   triggerJump: () => void;
   triggerInteract: () => void;
@@ -387,6 +389,7 @@ export function VikikiViewport(props: VikikiViewportProps) {
     let bodyYaw = yaw;
     let perspective: CameraPerspective = 'tpp';
     let activeVehicle: SakuraVehicleId | null = null;
+    let activeCarSkin: CarSkinId = vehicleManager.getCarSkin();
     let vehicleSpeed = 0;
     let vehicleSteerVisual = 0;
     let vehicleWheelAngle = 0;
@@ -452,11 +455,23 @@ export function VikikiViewport(props: VikikiViewportProps) {
       vehicleSpeed = 0;
       vehicleManager.setActiveVehicle(activeVehicle);
       if (activeVehicle) {
+        const displayName =
+          activeVehicle === 'supercar'
+            ? CAR_SKINS[activeCarSkin].name
+            : SAKURA_VEHICLES[activeVehicle].name;
         sound.playBell(1320, false);
-        showToast(`Mounted ${SAKURA_VEHICLES[activeVehicle].name} — Shift to boost, B for bell`, 2.8);
+        showToast(`Mounted ${displayName} — Shift to boost, B for bell`, 2.8);
       } else {
         showToast('Walking on foot', 1.8);
       }
+    };
+
+    const selectCarSkin = (skinId: CarSkinId) => {
+      if (!(skinId in CAR_SKINS)) return;
+      activeCarSkin = skinId;
+      vehicleManager.setCarSkin(skinId);
+      saveCarSkin(skinId);
+      showToast(`Car skin: ${CAR_SKINS[skinId].name}`, 2.4);
     };
 
     const performInteract = () => {
@@ -589,6 +604,7 @@ export function VikikiViewport(props: VikikiViewportProps) {
     // Expose live Command Bridge to VikikiHud
     propsRef.current.commandRef.current = {
       selectVehicle,
+      selectCarSkin,
       togglePerspective: () => {
         perspective = perspective === 'tpp' ? 'fpp' : 'tpp';
       },
@@ -947,6 +963,7 @@ export function VikikiViewport(props: VikikiViewportProps) {
           phaseLabel: targetAtmo.phaseLabel,
           perspective,
           activeVehicle,
+          activeCarSkin,
           speedKmh: Math.round(speedMps * 3.6),
           isRidingTrain,
           isSitting,

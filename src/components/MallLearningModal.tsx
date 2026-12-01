@@ -124,7 +124,7 @@ export function MallLearningModal({
             </div>
             <div>
               <h2 className="font-display text-sm sm:text-base font-black tracking-wide">
-                MONEY ACADEMY · पैसे गिनना व क्वेस्ट सीखो (₹)
+                MONEY ACADEMY (₹)
               </h2>
               <p className="text-[11px] text-white/70 flex items-center gap-2">
                 <span>
@@ -156,7 +156,7 @@ export function MallLearningModal({
               tab === 'tutorial' ? 'bg-indigo-500 text-white' : 'bg-white/10 text-white/75 hover:bg-white/15'
             }`}
           >
-            <BookOpen className="w-3.5 h-3.5" /> Tutorial · नोट-सिक्के पहचानो
+            <BookOpen className="w-3.5 h-3.5" /> Tutorial
           </button>
           <button
             type="button"
@@ -165,7 +165,7 @@ export function MallLearningModal({
               tab === 'quests' ? 'bg-indigo-500 text-white' : 'bg-white/10 text-white/75 hover:bg-white/15'
             }`}
           >
-            <Trophy className="w-3.5 h-3.5" /> Money Quests (Easy→Hard) · क्वेस्ट
+            <Trophy className="w-3.5 h-3.5" /> Money Quests (Easy→Hard)
           </button>
           <button
             type="button"
@@ -174,7 +174,7 @@ export function MallLearningModal({
               tab === 'ledger' ? 'bg-indigo-500 text-white' : 'bg-white/10 text-white/75 hover:bg-white/15'
             }`}
           >
-            <History className="w-3.5 h-3.5" /> Ledger &amp; Bag · खाता-बही
+            <History className="w-3.5 h-3.5" /> Ledger &amp; Bag
           </button>
         </div>
 
@@ -185,7 +185,7 @@ export function MallLearningModal({
               {/* Visual Currency Guide */}
               <div className="rounded-xl border border-white/15 bg-slate-900/70 p-3.5">
                 <h3 className="text-xs font-black uppercase tracking-wider text-amber-300 mb-2">
-                  Whole Indian Rupees Guide · पूरे रुपये पहचानें (कोई दशमलव नहीं)
+                  Whole Indian Rupees Guide (No Decimals)
                 </h3>
                 <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
                   {PRACTICE_CURRENCY_TOKENS.map((t) => (
@@ -204,7 +204,7 @@ export function MallLearningModal({
                       </div>
                       <div className="min-w-0">
                         <div className="text-xs font-bold text-white truncate">{t.labelEn}</div>
-                        <div className="text-[10px] text-white/65 truncate">{t.labelHi}</div>
+                        <div className="text-[10px] text-white/65 truncate capitalize">{t.kind}</div>
                       </div>
                     </div>
                   ))}
@@ -216,7 +216,7 @@ export function MallLearningModal({
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <h3 className="text-sm font-black text-white">
-                      Practice Counting Sandbox · गिनती अभ्यास: Make{' '}
+                      Practice Counting Sandbox: Make{' '}
                       <span className="text-amber-300 font-mono text-base">
                         {formatRupees(tutorialTarget)}
                       </span>
@@ -249,7 +249,6 @@ export function MallLearningModal({
                   onChange={setTutorialTray}
                   targetAmount={tutorialTarget}
                   targetLabelEn={`Build ${formatRupees(tutorialTarget)}`}
-                  targetLabelHi={`ठीक ${formatRupees(tutorialTarget)} बनाओ`}
                 />
               </div>
             </div>
@@ -297,7 +296,6 @@ export function MallLearningModal({
                           <span className="text-xs font-bold text-white truncate">{q.titleEn}</span>
                           {done && <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />}
                         </div>
-                        <div className="text-[11px] text-white/65 truncate">{q.titleHi}</div>
                         <div className="text-[10px] font-mono text-amber-300 mt-1">
                           +{formatRupees(q.rewardRupees)} · +{q.rewardGold} Gold
                         </div>
@@ -317,7 +315,7 @@ export function MallLearningModal({
                           {activeQuest.level} QUEST
                         </span>
                         <h3 className="text-base font-black text-white mt-1">
-                          {activeQuest.titleEn} · {activeQuest.titleHi}
+                          {activeQuest.titleEn}
                         </h3>
                       </div>
                       <div className="text-right text-[11px] font-mono text-amber-300">
@@ -328,9 +326,8 @@ export function MallLearningModal({
                       </div>
                     </div>
 
-                    <div className="rounded-xl bg-slate-950/90 border border-white/10 p-3 space-y-1">
+                    <div className="rounded-xl bg-slate-950/90 border border-white/10 p-3">
                       <p className="text-sm text-white font-medium">{activeQuest.promptEn}</p>
-                      <p className="text-xs text-amber-200/90">{activeQuest.promptHi}</p>
                     </div>
 
                     {/* Answer Input Mode */}
@@ -340,7 +337,6 @@ export function MallLearningModal({
                         onChange={setQuestTrayAns}
                         compact
                         targetLabelEn="Your Answer Tray"
-                        targetLabelHi="अपना जवाब नोट/सिक्कों से बनाएं"
                       />
                     ) : activeQuest.mode === 'choice' && activeQuest.choices ? (
                       <div className="space-y-2">
@@ -356,14 +352,13 @@ export function MallLearningModal({
                             }`}
                           >
                             <div className="text-sm font-bold">{ch.labelEn}</div>
-                            <div className="text-xs text-white/70">{ch.labelHi}</div>
                           </button>
                         ))}
                       </div>
                     ) : (
                       <div>
                         <label className="block text-xs font-bold text-white/75 mb-1">
-                          Enter Whole Rupee Answer (₹) · पूरे रुपये में उत्तर लिखें:
+                          Enter Whole Rupee Answer (₹):
                         </label>
                         <input
                           type="number"
@@ -389,26 +384,22 @@ export function MallLearningModal({
                           <>
                             <div className="font-black text-emerald-300 flex items-center gap-1.5">
                               <Sparkles className="w-4 h-4" />
-                              Correct! · बिलकुल सही! (+{formatRupees(questFeedback.rewardRupees || 0)} Practice ₹
+                              Correct! (+{formatRupees(questFeedback.rewardRupees || 0)} Practice ₹
                               {questFeedback.walletRewards
                                 ? `, +${questFeedback.walletRewards.gold} Gold, +${questFeedback.walletRewards.eventTokens} Tokens`
                                 : ''}
                               )
                             </div>
                             <div>{questFeedback.explanationEn}</div>
-                            <div className="text-emerald-200/90">{questFeedback.explanationHi}</div>
                           </>
                         ) : (
                           <>
                             <div className="font-black text-amber-300 flex items-center gap-1.5">
                               <HelpCircle className="w-4 h-4" />
-                              Not quite! Try again with this Hint · फिर कोशिश करें:
+                              Not quite! Try again with this hint:
                             </div>
                             <div>
                               <strong>Hint:</strong> {questFeedback.hintEn}
-                            </div>
-                            <div className="text-amber-200/90">
-                              <strong>संकेत:</strong> {questFeedback.hintHi}
                             </div>
                           </>
                         )}
@@ -421,7 +412,7 @@ export function MallLearningModal({
                       onClick={() => void handleVerifyQuest()}
                       className="w-full py-2.5 rounded-xl bg-gradient-to-r from-indigo-500 to-violet-500 hover:brightness-110 disabled:opacity-45 text-white font-black text-sm shadow-lg"
                     >
-                      {busy ? 'Checking Answer...' : 'CHECK ANSWER · उत्तर जाँचें'}
+                      {busy ? 'Checking Answer...' : 'CHECK ANSWER'}
                     </button>
                   </div>
                 )}
@@ -432,7 +423,7 @@ export function MallLearningModal({
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
               <div className="rounded-xl border border-white/15 bg-slate-900/75 p-3.5 space-y-2">
                 <h3 className="text-xs font-black uppercase tracking-wider text-emerald-300">
-                  Recent Rupee Transactions · लेन-देन का खाता
+                  Recent Rupee Transactions
                 </h3>
                 <div className="space-y-1.5 max-h-80 overflow-y-auto pr-1">
                   {(profile?.recentTransactions || []).length === 0 ? (
@@ -467,7 +458,7 @@ export function MallLearningModal({
 
               <div className="rounded-xl border border-white/15 bg-slate-900/75 p-3.5 space-y-2">
                 <h3 className="text-xs font-black uppercase tracking-wider text-pink-300">
-                  My Purchased Mall Items · खरीदा हुआ सामान
+                  My Purchased Mall Items
                 </h3>
                 <div className="grid grid-cols-2 gap-2 max-h-80 overflow-y-auto pr-1">
                   {Object.entries(profile?.purchasedInventory || {}).filter(([, c]) => c > 0).length === 0 ? (

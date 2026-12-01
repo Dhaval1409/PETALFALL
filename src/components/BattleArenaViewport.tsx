@@ -6,10 +6,11 @@ import type {
   ArenaWeaponId,
   BotBehaviorMode,
   CameraPerspective,
+  CarSkinId,
   KillFeedEntry,
   SakuraVehicleId,
 } from '../types/arena';
-import { ARENA_WEAPONS, SAKURA_VEHICLES } from '../types/arena';
+import { ARENA_WEAPONS, CAR_SKINS, SAKURA_VEHICLES, saveCarSkin } from '../types/arena';
 import type {
   AccessoriesState,
   AnimationName,
@@ -492,6 +493,7 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
     const vehicleManager = new SakuraVehicleManager();
     scene.add(vehicleManager.group);
     let activeVehicle: SakuraVehicleId | null = null;
+    let activeCarSkin: CarSkinId = vehicleManager.getCarSkin();
     let vehicleSteerInput = 0;
     let isVehicleBoosting = false;
 
@@ -937,8 +939,9 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
         isAimToggled = false;
         isSliding = false;
         const specV = SAKURA_VEHICLES[vehicle];
+        const displayName = vehicle === 'supercar' ? CAR_SKINS[activeCarSkin].name : specV.name;
         audio.playJump(false);
-        showZoneToast(`🏎️ ${specV.name} summoned! Hold Shift to Boost`, 2.6);
+        showZoneToast(`🏎️ ${displayName} summoned! Hold Shift to Boost`, 2.6);
       } else if (activeVehicle) {
         activeVehicle = null;
         vehicleManager.setActiveVehicle(null);
@@ -946,6 +949,15 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
         isVehicleBoosting = false;
         showZoneToast('🚶 Dismounted vehicle', 1.6);
       }
+      hudDirty = true;
+    };
+
+    const selectCarSkin = (skinId: CarSkinId) => {
+      if (!(skinId in CAR_SKINS)) return;
+      activeCarSkin = skinId;
+      vehicleManager.setCarSkin(skinId);
+      saveCarSkin(skinId);
+      showZoneToast(`🎨 Car skin: ${CAR_SKINS[skinId].name}`, 2.4);
       hudDirty = true;
     };
 
@@ -1869,6 +1881,7 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
         if (!propsRef.current.isAdmin && id !== null) return;
         selectVehicle(id);
       },
+      selectCarSkin,
       triggerGtaSteal: stealNearbyGtaVehicle,
       mountGtaStolenVehicle(vehicle: 'cycle' | 'scooter') {
         if (!isGtaActive()) return;
@@ -4019,6 +4032,7 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
           trainX: metroState.headX,
           trainZ: metroState.headZ,
           activeVehicle,
+          activeCarSkin,
           isAdminFlying,
         });
       }

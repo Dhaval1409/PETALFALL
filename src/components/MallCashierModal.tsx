@@ -203,7 +203,7 @@ export function MallCashierModal({
   const handleSubmitCustomer = async () => {
     if (!currentOrder) return;
     if (!allScanned) {
-      setErrorMsg('Scan all items first · पहले सभी सामान स्कैन करें');
+      setErrorMsg('Please scan all items on the belt first.');
       return;
     }
     setErrorMsg(null);
@@ -370,7 +370,7 @@ export function MallCashierModal({
                 {currentOrder.paymentMethod === 'upi' ? 'UPI' : 'Cash'}
               </span>
             </div>
-            <div className="text-amber-200 leading-tight mt-0.5">{currentOrder.dialogueHi}</div>
+            <div className="text-amber-200 leading-tight mt-0.5">{currentOrder.dialogueEn}</div>
             <div className="mt-1 h-1 w-full rounded-full bg-slate-800 overflow-hidden">
               <div
                 className={`h-full transition-all duration-500 ${
@@ -387,10 +387,10 @@ export function MallCashierModal({
         </div>
       )}
 
-      {/* Compact Chhutta Alert (only when a slot is empty) */}
+      {/* Compact Empty Slot Alert (only when a drawer slot is empty) */}
       {isPlayingShift && currentOrder?.blockedNoticeEn && (
         <div className="pointer-events-none fixed top-11 left-1/2 -translate-x-1/2 z-20 px-2.5 py-1 rounded-lg bg-rose-950/95 border border-rose-400/50 text-[11px] font-semibold text-rose-100 whitespace-nowrap">
-          {currentOrder.blockedNoticeHi}
+          {currentOrder.blockedNoticeEn}
         </div>
       )}
 
@@ -411,7 +411,7 @@ export function MallCashierModal({
                 <Award className="w-9 h-9 text-amber-300 mx-auto" />
                 <div>
                   <h3 className="text-lg font-bold text-amber-200">
-                    Shift Complete · शिफ्ट पूरी हुई
+                    Shift Complete
                   </h3>
                   <div className="text-xs text-slate-300 mt-1 tabular-nums">
                     Accuracy {activeShift.accuracyHits}/{activeShift.totalCustomers} · Mood {activeShift.satisfactionAvg}% · Earned +{formatRupees(activeShift.earnedRupees)} · Penalties −{formatRupees(activeShift.penaltiesRupees)}
@@ -430,7 +430,7 @@ export function MallCashierModal({
 
             <div>
               <h2 className="text-lg sm:text-xl font-bold text-white">
-                Step Behind the Checkout Counter · कैशियर काउंटर
+                Step Behind the Checkout Counter
               </h2>
               <p className="text-xs sm:text-sm text-slate-300 mt-1 leading-relaxed">
                 Drag or tap items across the red laser scanner, take the customer&apos;s cash to open the register, and tap exact notes &amp; coins straight inside the 3D drawer box.
@@ -442,22 +442,22 @@ export function MallCashierModal({
                 {
                   id: 'easy' as const,
                   titleEn: 'Easy Shift',
-                  titleHi: 'आसान (गोल रकम)',
+                  subtitle: 'Round Amounts',
                   desc: 'Round ₹ prices, 1–2 items, simple notes (₹50 / ₹100 / ₹200).',
                   pay: '₹60+ / customer',
                 },
                 {
                   id: 'medium' as const,
                   titleEn: 'Medium Shift',
-                  titleHi: 'मध्यम (चेंज + कूपन)',
+                  subtitle: 'Exact Change & Coupons',
                   desc: 'Exact change like ₹500 − ₹347 = ₹153, coupons & UPI checks.',
                   pay: '₹90+ / customer',
                 },
                 {
                   id: 'hard' as const,
                   titleEn: 'Hard Shift',
-                  titleHi: 'कठिन (GST + छुट्टा अलर्ट)',
-                  desc: 'GST rounding, coupons, UPI + empty drawer slots ("Chhutta nahi hai").',
+                  subtitle: 'GST & Low-Change Slots',
+                  desc: 'GST rounding, coupons, UPI + empty drawer slots (no small change).',
                   pay: '₹120+ / customer',
                 },
               ].map((tier) => (
@@ -472,7 +472,7 @@ export function MallCashierModal({
                   }`}
                 >
                   <div className="font-bold text-sm text-white">{tier.titleEn}</div>
-                  <div className="text-xs text-teal-300 mt-0.5">{tier.titleHi}</div>
+                  <div className="text-xs text-teal-300 mt-0.5">{tier.subtitle}</div>
                   <p className="text-xs text-slate-300 mt-2 leading-snug">{tier.desc}</p>
                   <div className="mt-2.5 text-xs font-mono font-semibold text-amber-300 tabular-nums">
                     {tier.pay}
@@ -492,7 +492,7 @@ export function MallCashierModal({
               className="w-full py-3 px-4 rounded-xl bg-teal-400 hover:bg-teal-300 text-slate-950 font-bold text-sm flex items-center justify-center gap-2 transition-colors"
             >
               <Play className="w-4 h-4 fill-current" />
-              <span>Start Shift · शिफ्ट शुरू करें</span>
+              <span>Start Shift</span>
             </button>
           </div>
         </div>

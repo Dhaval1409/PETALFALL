@@ -46,6 +46,8 @@ interface LobbyOverlayProps {
   onOpenDirectChat: (targetUid: string) => void;
   onInspectProfile: (uid: string) => void;
   onOpenSendGift: (targetGameId: string) => void;
+  onInviteToDeadSquad?: (friendUid: string, friendName: string) => void;
+  deadSquadMemberUids?: string[];
   onSignIn: () => void;
   onToast: (msg: string) => void;
   onPlayLobbyEmote: (anim: AnimationName) => void;
@@ -74,6 +76,8 @@ export function LobbyOverlay({
   onOpenDirectChat,
   onInspectProfile,
   onOpenSendGift,
+  onInviteToDeadSquad,
+  deadSquadMemberUids,
   onSignIn,
   onToast,
   onPlayLobbyEmote,
@@ -308,6 +312,8 @@ export function LobbyOverlay({
         onOpenDirectChat={onOpenDirectChat}
         onInspectProfile={onInspectProfile}
         onOpenSendGift={onOpenSendGift}
+        onInviteToDeadSquad={onInviteToDeadSquad}
+        deadSquadMemberUids={deadSquadMemberUids}
         onSignIn={onSignIn}
         onToast={onToast}
       />
@@ -445,7 +451,11 @@ export function LobbyOverlay({
           className="w-full h-8 lg:h-9 px-3 rounded-full font-display text-[10px] lg:text-xs font-black tracking-[0.1em] uppercase flex items-center justify-center gap-1.5 border border-red-400/65 bg-red-950/80 hover:bg-red-900/90 text-red-100 shadow-[0_4px_16px_rgba(220,38,38,0.34)]"
         >
           <Skull className="w-3.5 h-3.5 text-red-300 shrink-0" />
-          <span className="truncate">/DEAD · 40-KILL TDM</span>
+          <span className="truncate">
+            {deadSquadMemberUids && deadSquadMemberUids.length > 1
+              ? `/DEAD · SQUAD ${deadSquadMemberUids.length}/4`
+              : '/DEAD · 40-KILL TDM'}
+          </span>
         </GameButton>
 
         {/* Dominant Clean START Pill Button */}

@@ -1198,7 +1198,44 @@ export function buildDeadHospitalWorld(
   signBoard.rotation.y = Math.PI; // Faces north toward the Blue Spawn players!
   group.add(signBoard);
 
-  // 5 Glowing Tactical Display Pads across the table surface
+  // 5 Glowing Tactical Display Pads across the Blue North table + mirrored Red South table
+  const redTableZ = -tableZ;
+  const redTableTop = new THREE.Mesh(unitBoxGeo, rustMat);
+  redTableTop.position.set(tableX, tableH - 0.06, redTableZ);
+  redTableTop.scale.set(tableW, 0.12, tableD);
+  group.add(redTableTop);
+
+  const redTableShelf = new THREE.Mesh(unitBoxGeo, rustMat);
+  redTableShelf.position.set(tableX, 0.34, redTableZ);
+  redTableShelf.scale.set(tableW - 0.35, 0.08, tableD - 0.25);
+  group.add(redTableShelf);
+
+  for (const [lx, lz] of legOffsets) {
+    const leg = new THREE.Mesh(unitBoxGeo, rustMat);
+    leg.position.set(tableX + lx, (tableH - 0.1) / 2, redTableZ + lz);
+    leg.scale.set(0.14, tableH - 0.1, 0.14);
+    group.add(leg);
+  }
+  const redPostL = new THREE.Mesh(unitBoxGeo, rustMat);
+  redPostL.position.set(tableX - 2.6, 1.75, redTableZ - tableD / 2 + 0.08);
+  redPostL.scale.set(0.09, 1.5, 0.09);
+  const redPostR = new THREE.Mesh(unitBoxGeo, rustMat);
+  redPostR.position.set(tableX + 2.6, 1.75, redTableZ - tableD / 2 + 0.08);
+  redPostR.scale.set(0.09, 1.5, 0.09);
+  group.add(redPostL, redPostR);
+  const redSignBoard = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(5.4, 0.92)), signMat);
+  redSignBoard.position.set(tableX, 2.38, redTableZ - tableD / 2 + 0.06);
+  redSignBoard.rotation.y = 0; // Faces south toward Red Spawn players
+  group.add(redSignBoard);
+  solidBoxes.push({
+    minX: tableX - tableW / 2,
+    maxX: tableX + tableW / 2,
+    minY: 0,
+    maxY: tableH,
+    minZ: redTableZ - tableD / 2,
+    maxZ: redTableZ + tableD / 2,
+  });
+
   const armoryTableSlots: DeadArmoryTableSlot[] = [
     {
       id: 'table-ar',
@@ -1237,6 +1274,46 @@ export function buildDeadHospitalWorld(
       kind: 'grenade',
       label: 'Frag Grenades (+2)',
       pos: new THREE.Vector3(tableX + 3.2, tableH + 0.3, tableZ),
+      accentHex: 0x84cc16,
+    },
+    // Red Spawn Mirrored Armory Table
+    {
+      id: 'red-table-ar',
+      kind: 'weapon',
+      weapon: 'surgeGun',
+      label: 'MED-50 AR',
+      pos: new THREE.Vector3(tableX - 3.2, tableH + 0.34, redTableZ),
+      accentHex: 0x38bdf8,
+    },
+    {
+      id: 'red-table-smg',
+      kind: 'weapon',
+      weapon: 'surgeSmg',
+      label: 'VX-9 SMG',
+      pos: new THREE.Vector3(tableX - 1.6, tableH + 0.34, redTableZ),
+      accentHex: 0xf59e0b,
+    },
+    {
+      id: 'red-table-shotgun',
+      kind: 'weapon',
+      weapon: 'surgeShotgun',
+      label: 'M12 Shotgun',
+      pos: new THREE.Vector3(tableX, tableH + 0.34, redTableZ),
+      accentHex: 0xef4444,
+    },
+    {
+      id: 'red-table-sniper',
+      kind: 'weapon',
+      weapon: 'surgeBlaster',
+      label: 'AMP-10 Sniper',
+      pos: new THREE.Vector3(tableX + 1.6, tableH + 0.34, redTableZ),
+      accentHex: 0x60a5fa,
+    },
+    {
+      id: 'red-table-frag',
+      kind: 'grenade',
+      label: 'Frag Grenades (+2)',
+      pos: new THREE.Vector3(tableX + 3.2, tableH + 0.3, redTableZ),
       accentHex: 0x84cc16,
     },
   ];

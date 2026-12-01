@@ -25,6 +25,7 @@ interface DeadTdmHudProps {
   onToggleAudioMuted: () => void;
   onOpenSettings: () => void;
   onExitToLobby: () => void;
+  onPlayAgain?: () => void;
 }
 
 function formatClock(sec: number): string {
@@ -41,12 +42,14 @@ export function DeadTdmHud({
   onToggleAudioMuted,
   onOpenSettings,
   onExitToLobby,
+  onPlayAgain,
 }: DeadTdmHudProps) {
   const isTouch = useTouchDevice();
   const showSniperScope = hud.weapon === 'surgeBlaster' && hud.scopeBlend > 0.65 && !hud.isDead && !hud.winner;
   const bluePct = Math.min(100, (hud.blueScore / hud.targetKills) * 100);
   const redPct = Math.min(100, (hud.redScore / hud.targetKills) * 100);
   const hpPct = Math.max(0, Math.min(100, (hud.hp / hud.maxHp) * 100));
+  const didWin = hud.winner === hud.localTeam;
 
   return (
     <div className="fixed inset-0 z-20 pointer-events-none select-none overflow-hidden">
@@ -113,9 +116,17 @@ export function DeadTdmHud({
             {!isTouch && <span>Lobby</span>}
           </GameButton>
           {!isTouch && (
-            <div className="hidden lg:flex items-center gap-1.5 px-2.5 h-8 rounded-full bg-red-950/80 border border-red-500/45 text-red-200 text-[10px] font-mono font-bold tracking-widest uppercase">
-              <Skull className="w-3 h-3 text-red-400" />
-              <span>/DEAD · WARD 4</span>
+            <div
+              className={`hidden lg:flex items-center gap-1.5 px-2.5 h-8 rounded-full border text-[10px] font-mono font-bold tracking-widest uppercase ${
+                hud.localTeam === 'blue'
+                  ? 'bg-sky-950/80 border-sky-400/45 text-sky-200'
+                  : 'bg-red-950/80 border-red-500/45 text-red-200'
+              }`}
+            >
+              <Skull className={`w-3 h-3 ${hud.localTeam === 'blue' ? 'text-sky-300' : 'text-red-400'}`} />
+              <span>
+                {hud.localTeam === 'blue' ? 'PHANTOM' : 'CRIMSON'} · {hud.realPlayerCount}/8 LIVE
+              </span>
             </div>
           )}
         </div>
@@ -132,7 +143,7 @@ export function DeadTdmHud({
               <div className="flex-1 text-right">
                 {!isTouch && (
                   <div className="text-[9px] font-mono uppercase tracking-widest text-sky-300/85">
-                    Phantom
+                    {hud.localTeam === 'blue' ? 'Phantom (You)' : 'Phantom'}
                   </div>
                 )}
                 <div className={`w-full rounded-full bg-slate-900 overflow-hidden ${isTouch ? 'h-1' : 'h-1.5 mt-0.5'}`}>
@@ -173,7 +184,7 @@ export function DeadTdmHud({
               <div className="flex-1 text-left">
                 {!isTouch && (
                   <div className="text-[9px] font-mono uppercase tracking-widest text-red-300/85">
-                    Crimson
+                    {hud.localTeam === 'red' ? 'Crimson (You)' : 'Crimson'}
                   </div>
                 )}
                 <div className={`w-full rounded-full bg-slate-900 overflow-hidden ${isTouch ? 'h-1' : 'h-1.5 mt-0.5'}`}>
@@ -516,13 +527,13 @@ export function DeadTdmHud({
         <div className="fixed inset-0 z-40 pointer-events-auto flex items-center justify-center bg-black/80 backdrop-blur-md p-4">
           <div
             className={`w-full max-w-md rounded-2xl p-6 sm:p-7 border shadow-[0_24px_80px_rgba(0,0,0,0.9)] text-center ${
-              hud.winner === 'blue'
+              didWin
                 ? 'bg-gradient-to-b from-[#071521] to-[#06090e] border-sky-400/55'
                 : 'bg-gradient-to-b from-[#1e070a] to-[#080608] border-red-500/60'
             }`}
           >
             <div className="inline-flex items-center justify-center w-14 h-14 rounded-full mb-3 bg-white/5 border border-white/15">
-              {hud.winner === 'blue' ? (
+              {didWin ? (
                 <Trophy className="w-7 h-7 text-sky-300" />
               ) : (
                 <Skull className="w-7 h-7 text-red-400" />
@@ -530,26 +541,26 @@ export function DeadTdmHud({
             </div>
 
             <div className="text-[11px] font-mono uppercase tracking-[0.26em] text-white/60 mb-1">
-              ABANDONED WARD · 40-KILL TDM
+              ABANDONED WARD · 40-KILL TDM · {hud.realPlayerCount}/8 LIVE
             </div>
             <h1
               className={`font-display text-4xl sm:text-5xl font-black tracking-wider uppercase ${
-                hud.winner === 'blue' ? 'text-sky-300' : 'text-red-400'
+                didWin ? 'text-sky-300' : 'text-red-400'
               }`}
             >
-              {hud.winner === 'blue' ? 'VICTORY' : 'DEFEAT'}
+              {didWin ? 'VICTORY' : 'DEFEAT'}
             </h1>
             <p className="text-xs text-white/70 mt-1">
               {hud.winner === 'blue'
                 ? 'Team Phantom reached 40 eliminations first!'
-                : 'Team Crimson reached 40 eliminations first.'}
+                : 'Team Crimson reached 40 eliminations first!'}
             </p>
 
             {/* Final Score Banner */}
             <div className="mt-5 flex items-center justify-center gap-6 py-3 px-4 rounded-xl bg-black/55 border border-white/10">
               <div>
                 <div className="text-[10px] font-mono uppercase tracking-widest text-sky-300">
-                  Phantom
+                  {hud.localTeam === 'blue' ? 'Phantom (You)' : 'Phantom'}
                 </div>
                 <div className="font-display text-4xl font-black text-sky-300 tabular-nums">
                   {hud.blueScore}
@@ -558,7 +569,7 @@ export function DeadTdmHud({
               <span className="font-mono text-lg text-white/35">—</span>
               <div>
                 <div className="text-[10px] font-mono uppercase tracking-widest text-red-400">
-                  Crimson
+                  {hud.localTeam === 'red' ? 'Crimson (You)' : 'Crimson'}
                 </div>
                 <div className="font-display text-4xl font-black text-red-400 tabular-nums">
                   {hud.redScore}
@@ -589,7 +600,7 @@ export function DeadTdmHud({
             <div className="mt-6 flex flex-col sm:flex-row gap-2.5">
               <GameButton
                 variant="active"
-                onClick={() => commands?.resetMatch()}
+                onClick={() => (onPlayAgain ? onPlayAgain() : commands?.resetMatch())}
                 className="flex-1 h-11 rounded-full font-display font-bold uppercase tracking-wider text-sm flex items-center justify-center gap-2"
               >
                 <RotateCcw className="w-4 h-4" />
