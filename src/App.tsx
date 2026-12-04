@@ -58,6 +58,7 @@ import type { NearbyStealTarget } from './three/gtaWorldRenderer';
 import { restoreLegacyAccountForCurrentUser } from './lib/legacyMigration';
 import { Viewport3D } from './components/Viewport3D';
 import { ControlDock, type DockTab } from './components/ControlDock';
+import { DrivingControlsOverlay } from './components/DrivingControlsOverlay';
 import { BattleArenaViewport } from './components/BattleArenaViewport';
 import { ArenaHud } from './components/ArenaHud';
 import { GtaHudOverlay } from './components/GtaHudOverlay';
@@ -216,8 +217,9 @@ function isMallPathname(): boolean {
 }
 
 const INITIAL_VIKIKI_HUD: VikikiHudSnapshot = {
-  zoneName: 'Shinkai Vista Slope',
+  zoneName: 'Shiozaki Anime Bay Slope',
   phaseLabel: 'Summer Day',
+  shaderStyle: 'realistic',
   perspective: 'tpp',
   activeVehicle: null,
   activeCarSkin: loadSavedCarSkin(),
@@ -227,9 +229,9 @@ const INITIAL_VIKIKI_HUD: VikikiHudSnapshot = {
   onSkyDeck: false,
   nearbyInteractable: null,
   toastMessage: null,
-  playerX: 0,
-  playerY: 18,
-  playerZ: -282,
+  playerX: 0.3,
+  playerY: 27,
+  playerZ: 68,
   playerYaw: 0,
   boostSecondsLeft: 0,
   pointerLocked: false,
@@ -1143,7 +1145,7 @@ export default function App() {
       lobby: 'PETALFALL — Free 3D Multiplayer Battle Arena Game',
       arena: 'PETALFALL Live Arena — Sakura Village & Hospital PVP',
       dead: 'PETALFALL /DEAD — Abandoned Hospital 40-Kill Horror TDM',
-      vikiki: 'VIKIKI — 1.6 km Interactive Japanese Coastal Open World',
+      vikiki: 'VIKIKI — 2 km × 2 km Interactive Shiozaki Coastal Open World',
       mall: 'Sakura Grand Mall (₹) — Indian Rupees Shopping & Cashier Job',
       about: 'About PETALFALL — Free 3D Browser Multiplayer Battle Arena',
       character: 'PETALFALL Character Select — Boy & Girl R15 Customization',
@@ -1275,9 +1277,21 @@ export default function App() {
               allowEmotes={economy.isAdmin}
               minimalMode={true}
               showLayoutEditor={true}
+              drivingActive={Boolean(arenaHud.activeVehicle) && !arenaHud.isRidingMetro}
               onOpenGraphicsSettings={() => setGraphicsModalOpen(true)}
             />
           )}
+          <DrivingControlsOverlay
+            visible={Boolean(arenaHud.activeVehicle) && !arenaHud.isDead && !arenaHud.isRidingMetro}
+            isCarPhysics={
+              arenaHud.activeVehicle === 'gtr' ||
+              arenaHud.activeVehicle === 'mustang' ||
+              arenaHud.activeVehicle === 'supercar'
+            }
+            gear={arenaHud.carGear}
+            speedKmh={arenaHud.vehicleSpeedKmh ?? 0}
+            bottomOffsetPx={92}
+          />
         </>
       ) : appMode === 'dead' ? (
         <>
@@ -1429,7 +1443,19 @@ export default function App() {
             allowEmotes={false}
             minimalMode={true}
             showLayoutEditor={false}
+            drivingActive={Boolean(vikikiHud.activeVehicle) && !vikikiHud.isRidingTrain}
             onOpenGraphicsSettings={() => setGraphicsModalOpen(true)}
+          />
+          <DrivingControlsOverlay
+            visible={Boolean(vikikiHud.activeVehicle) && !vikikiHud.isRidingTrain}
+            isCarPhysics={
+              vikikiHud.activeVehicle === 'gtr' ||
+              vikikiHud.activeVehicle === 'mustang' ||
+              vikikiHud.activeVehicle === 'supercar'
+            }
+            gear={vikikiHud.carGear}
+            speedKmh={vikikiHud.speedKmh}
+            bottomOffsetPx={116}
           />
         </>
       ) : appMode === 'mall' ? (

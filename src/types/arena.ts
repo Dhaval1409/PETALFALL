@@ -534,8 +534,13 @@ export interface ArenaHudSnapshot {
   metroPrompt: string | null;
   activeVehicle?: SakuraVehicleId | null;
   activeCarSkin?: CarSkinId;
+  activeCarId?: import('../three/vehicles/types').CarId;
+  activeCarSkinConfig?: import('../three/vehicles/types').CarSkinConfig;
   vehicleSpeedKmh?: number;
   vehicleBoosting?: boolean;
+  carGear?: number; // 0 = R, 1..6 = forward gear
+  carRpm?: number; // 0..1
+  carDrifting?: boolean;
   isAdminFlying?: boolean;
   zoneToast: string | null;
   playerX: number;
@@ -564,6 +569,13 @@ export interface ArenaCommandBridge {
   triggerShowcaseEmote: (anim: AnimationName | null) => void;
   selectVehicle?: (vehicle: SakuraVehicleId | null) => void;
   selectCarSkin?: (skin: CarSkinId) => void;
+  selectStudioVehicle?: (
+    carId: import('../three/vehicles/types').CarId,
+    skin?: import('../three/vehicles/types').CarSkinConfig,
+  ) => void;
+  updateStudioSkin?: (
+    patch: Partial<import('../three/vehicles/types').CarSkinConfig>,
+  ) => void;
   setVehicleBoostHeld?: (active: boolean) => void;
   triggerGtaSteal?: () => void;
   mountGtaStolenVehicle?: (vehicle: 'cycle' | 'scooter') => void;

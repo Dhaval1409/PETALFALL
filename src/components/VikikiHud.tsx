@@ -13,6 +13,7 @@ import {
   Maximize2,
   Minimize2,
   Moon,
+  Paintbrush,
   SlidersHorizontal,
   Sparkles,
   Sun,
@@ -23,12 +24,13 @@ import {
   Wind,
   X,
 } from 'lucide-react';
-import type { CarSkinId, SakuraVehicleId } from '../types/arena';
-import { CAR_SKIN_LIST } from '../types/arena';
+import type { SakuraVehicleId } from '../types/arena';
 import {
   VIKIKI_FAST_TRAVEL_SPOTS,
   type VikikiTimePreset,
 } from '../three/vikikiWorld';
+import { CARS, CURATED_SKINS } from '../three/vehicles/carCatalog';
+import { VehicleGarageModal } from './VehicleGarageModal';
 import type {
   VikikiCommandBridge,
   VikikiHudSnapshot,
@@ -56,7 +58,8 @@ const RIDE_OPTIONS: Array<{
   { id: 'cycle', label: 'Bicycle', keyHint: '2' },
   { id: 'scooter', label: 'Scooter', keyHint: '3' },
   { id: 'hoverboard', label: 'Board', keyHint: '4' },
-  { id: 'supercar', label: 'Car', keyHint: '5' },
+  { id: 'gtr', label: 'GT-R', keyHint: '5' },
+  { id: 'mustang', label: 'Mustang', keyHint: '6' },
 ];
 
 export function VikikiHud({
@@ -73,25 +76,35 @@ export function VikikiHud({
 }: VikikiHudProps) {
   const [dockCollapsed, setDockCollapsed] = useState(false);
   const [mapOpen, setMapOpen] = useState(false);
+  const [garageOpen, setGarageOpen] = useState(false);
+  const [garageTab, setGarageTab] = useState<'fleet' | 'studio'>('fleet');
   const miniCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const fullMapCanvasRef = useRef<HTMLCanvasElement | null>(null);
 
-  // Hotkeys: M = Coastal Map, H = Collapse/Expand Cinema HUD
+  const activeCarId = hud.activeCarId ?? 'gtr15';
+  const activeCarMeta = CARS[activeCarId] ?? CARS.gtr15;
+  const activeCarSkinConfig = hud.activeCarSkinConfig ?? activeCarMeta.defaultSkin;
+
+  // Hotkeys: M = Coastal Map, G = 34-Vehicle Garage, H = Collapse/Expand Cinema HUD
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA') return;
       if (e.code === 'KeyM') {
         setMapOpen((v) => !v);
+      } else if (e.code === 'KeyG') {
+        setGarageTab('fleet');
+        setGarageOpen((v) => !v);
       } else if (e.code === 'KeyH') {
         setDockCollapsed((v) => !v);
-      } else if (e.code === 'Escape' && mapOpen) {
-        setMapOpen(false);
+      } else if (e.code === 'Escape') {
+        if (garageOpen) setGarageOpen(false);
+        else if (mapOpen) setMapOpen(false);
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [mapOpen]);
+  }, [mapOpen, garageOpen]);
 
   // Repaint live minimap & full map canvas
   useEffect(() => {
@@ -141,13 +154,29 @@ export function VikikiHud({
             <span className="text-sky-200 truncate">{hud.zoneName}</span>
             <span className="hidden md:inline text-white/35" aria-hidden="true">·</span>
             <span className="hidden md:inline text-slate-400 font-mono tabular-nums text-[11px] whitespace-nowrap">
-              1.6 km Coast
+              2 km × 2 km Coast
             </span>
           </div>
         </div>
 
-        {/* Right: Sky Time Switcher, Map, Audio, Graphics, Fullscreen */}
+        {/* Right: Shader Style, Sky Time Switcher, Map, Audio, Graphics, Fullscreen */}
         <div className="pointer-events-auto flex items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            onClick={() => commands?.cycleShaderStyle()}
+            title="Cycle Visual Style: Natural / Aesthetic / Classic"
+            className="flex items-center gap-1.5 px-2.5 h-9 rounded-lg bg-[#0d1626]/90 hover:bg-[#15243d] border border-white/15 text-xs font-semibold text-slate-100 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <Sparkles className="w-3.5 h-3.5 text-cyan-300 shrink-0" />
+            <span className="hidden lg:inline">
+              {hud.shaderStyle === 'aesthetic'
+                ? 'Aesthetic'
+                : hud.shaderStyle === 'original'
+                  ? 'Classic'
+                  : 'Natural'}
+            </span>
+          </button>
+
           <button
             type="button"
             onClick={onCycleTimePreset}
@@ -167,7 +196,7 @@ export function VikikiHud({
           <button
             type="button"
             onClick={() => setMapOpen(true)}
-            title="Open 1.6 km Coastal Map & Fast Travel (M)"
+            title="Open 2 km × 2 km Coastal Map & Fast Travel (M)"
             className="flex items-center gap-1.5 px-2.5 h-9 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             <MapIcon className="w-3.5 h-3.5 shrink-0" />
@@ -215,12 +244,12 @@ export function VikikiHud({
         <button
           type="button"
           onClick={() => setMapOpen(true)}
-          title="Click to open full 1.6 km Vikiki Map"
+          title="Click to open full 2 km × 2 km Vikiki Map"
           className="pointer-events-auto hidden md:block fixed top-14 right-3 w-32 h-32 rounded-xl overflow-hidden border border-white/20 bg-[#0d1626]/92 shadow-lg cursor-pointer group"
         >
           <canvas ref={miniCanvasRef} width={160} height={160} className="w-full h-full block" />
           <span className="absolute bottom-1 left-1.5 right-1.5 text-[10px] font-mono text-white/90 bg-black/55 rounded px-1 py-0.5 text-center truncate">
-            M · 1.6 km Map
+            M · 2 km Map
           </span>
         </button>
       )}
@@ -273,37 +302,65 @@ export function VikikiHud({
           )}
         </button>
 
-        {!dockCollapsed && !hud.isRidingTrain && hud.activeVehicle === 'supercar' && (
-          <div className="flex items-center gap-1 px-2 py-1 rounded-xl bg-[#0d1626]/94 border border-sky-400/35 shadow-xl max-w-[94vw] overflow-x-auto">
-            <span className="text-[10px] font-bold uppercase tracking-wider text-sky-300/90 px-1.5 shrink-0">
-              Car Skin
-            </span>
-            {CAR_SKIN_LIST.map((skin) => {
-              const active = (hud.activeCarSkin as CarSkinId) === skin.id;
-              return (
-                <button
-                  key={skin.id}
-                  type="button"
-                  onClick={() => commands?.selectCarSkin(skin.id)}
-                  title={`${skin.name} — ${skin.tagline}`}
-                  className={`flex items-center gap-1.5 px-2.5 h-7 rounded-md text-[11px] font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                    active
-                      ? 'bg-sky-500 text-slate-950 font-bold'
-                      : 'bg-white/[0.06] text-slate-200 hover:bg-white/[0.15] hover:text-white'
-                  }`}
-                >
-                  <span
-                    className="w-2.5 h-2.5 rounded-full border border-white/50 shrink-0"
-                    style={{
-                      background: `linear-gradient(135deg, ${skin.primaryHex} 50%, ${skin.secondaryHex} 50%)`,
-                    }}
-                  />
-                  <span>{skin.shortName}</span>
-                </button>
-              );
-            })}
-          </div>
-        )}
+        {!dockCollapsed &&
+          !hud.isRidingTrain &&
+          (hud.activeVehicle === 'gtr' ||
+            hud.activeVehicle === 'mustang' ||
+            hud.activeVehicle === 'supercar') && (
+            <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-[#0d1626]/95 border border-sky-400/35 shadow-xl max-w-[94vw] overflow-x-auto">
+              <span className="text-[11px] font-extrabold text-white px-1 shrink-0 whitespace-nowrap">
+                {activeCarMeta.shortName}
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  setGarageTab('studio');
+                  setGarageOpen(true);
+                }}
+                className="flex items-center gap-1 px-2 h-6 rounded-md bg-amber-400 hover:bg-amber-300 text-slate-950 text-[10.5px] font-extrabold whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Paintbrush className="w-3 h-3" />
+                <span>Paint &amp; Skins</span>
+              </button>
+              <span className="h-4 w-px bg-white/15 shrink-0" />
+              {CURATED_SKINS.slice(0, 6).map((sw) => {
+                const active =
+                  !activeCarSkinConfig.customSkinDataUrl &&
+                  activeCarSkinConfig.bodyColor.toLowerCase() === sw.bodyColor.toLowerCase() &&
+                  activeCarSkinConfig.livery === sw.livery;
+                return (
+                  <button
+                    key={sw.name}
+                    type="button"
+                    onClick={() =>
+                      commands?.updateStudioSkin({
+                        bodyColor: sw.bodyColor,
+                        finish: sw.finish,
+                        accentColor: sw.accentColor,
+                        livery: sw.livery,
+                        customSkinDataUrl: undefined,
+                        customSkinName: undefined,
+                      })
+                    }
+                    title={sw.name}
+                    className={`flex items-center gap-1.5 px-2 h-6 rounded-md text-[10.5px] font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                      active
+                        ? 'bg-sky-500 text-slate-950 font-bold'
+                        : 'bg-white/[0.06] text-slate-200 hover:bg-white/[0.15] hover:text-white'
+                    }`}
+                  >
+                    <span
+                      className="w-2.5 h-2.5 rounded-full border border-white/50 shrink-0"
+                      style={{
+                        background: `linear-gradient(135deg, ${sw.bodyColor} 55%, ${sw.accentColor} 55%)`,
+                      }}
+                    />
+                    <span className="hidden md:inline">{sw.name}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
 
         {!dockCollapsed && (
           <div className="flex flex-wrap items-center justify-center gap-1.5 px-2.5 py-2 rounded-xl bg-[#0d1626]/94 border border-white/15 shadow-2xl">
@@ -316,7 +373,7 @@ export function VikikiHud({
                     ? Footprints
                     : opt.id === 'cycle'
                       ? Bike
-                      : opt.id === 'supercar'
+                      : opt.id === 'gtr' || opt.id === 'mustang' || opt.id === 'supercar'
                         ? Car
                         : opt.id === 'hoverboard'
                           ? Sparkles
@@ -342,6 +399,20 @@ export function VikikiHud({
 
             <div className="w-px h-6 bg-white/15 hidden sm:block" />
 
+            {/* 34-Vehicle Garage & Customizer Modal [G] */}
+            <button
+              type="button"
+              onClick={() => {
+                setGarageTab('fleet');
+                setGarageOpen(true);
+              }}
+              title="Open 34-Vehicle Garage & Paint Studio (G)"
+              className="flex items-center gap-1.5 px-2.5 h-8 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-extrabold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Car className="w-3.5 h-3.5 shrink-0" />
+              <span>Garage (34)</span>
+            </button>
+
             {/* Camera POV Toggle */}
             <button
               type="button"
@@ -364,13 +435,37 @@ export function VikikiHud({
               <span className="hidden md:inline">Bell</span>
             </button>
 
-            {/* Live Speedometer / Train / Ramune Boost Readout */}
-            <div className="flex items-center gap-2 px-2.5 h-8 rounded-lg bg-black/35 text-xs font-mono tabular-nums text-slate-200 whitespace-nowrap">
+            {/* Live Speedometer / Gear / RPM / Drift / Train Readout */}
+            <div className="flex items-center gap-2 px-2.5 h-8 rounded-lg bg-black/45 text-xs font-mono tabular-nums text-slate-200 whitespace-nowrap">
               {hud.isRidingTrain ? (
                 <span className="flex items-center gap-1 text-emerald-300 font-semibold">
                   <TrainFront className="w-3.5 h-3.5" />
                   <span>Enoden · {hud.speedKmh} km/h</span>
                 </span>
+              ) : hud.carGear !== undefined ? (
+                <>
+                  <span className="px-1.5 py-0.5 rounded bg-sky-500/25 border border-sky-400/50 text-sky-200 font-black text-[11px]">
+                    {hud.carGear === 0 ? 'R' : `G${hud.carGear}`}
+                  </span>
+                  <span className="font-bold text-white">{hud.speedKmh} km/h</span>
+                  <div className="w-14 h-2 rounded-full bg-white/10 overflow-hidden hidden sm:block">
+                    <div
+                      className={`h-full transition-all duration-75 ${
+                        (hud.carRpm ?? 0) > 0.85
+                          ? 'bg-rose-500'
+                          : (hud.carRpm ?? 0) > 0.6
+                            ? 'bg-amber-400'
+                            : 'bg-sky-400'
+                      }`}
+                      style={{ width: `${Math.round((hud.carRpm ?? 0.14) * 100)}%` }}
+                    />
+                  </div>
+                  {hud.carDrifting && (
+                    <span className="px-1.5 py-0.5 rounded bg-amber-500/30 border border-amber-400/70 text-amber-200 font-black text-[10px] tracking-wider">
+                      DRIFT
+                    </span>
+                  )}
+                </>
               ) : (
                 <span>{hud.speedKmh} km/h</span>
               )}
@@ -397,10 +492,10 @@ export function VikikiHud({
               <div className="flex items-center justify-between">
                 <div>
                   <h2 className="font-display text-lg font-bold text-white">
-                    Vikiki Coastal City
+                    Vikiki · Shiozaki Coast
                   </h2>
                   <p className="text-xs text-slate-400">
-                    1.6 km × 1.6 km Open World · Live Enoden Train (yellow) & Player (white)
+                    2 km × 2 km Open World · Trams (green), Monorail (cyan) &amp; Player (gold)
                   </p>
                 </div>
                 <button
@@ -461,6 +556,19 @@ export function VikikiHud({
           </div>
         </div>
       )}
+
+      <VehicleGarageModal
+        key={`${garageOpen}-${garageTab}`}
+        open={garageOpen}
+        onClose={() => setGarageOpen(false)}
+        activeVehicle={hud.activeVehicle}
+        activeCarId={activeCarId}
+        activeSkin={activeCarSkinConfig}
+        initialTab={garageTab}
+        onSelectStudioVehicle={(carId, skin) => commands?.selectStudioVehicle(carId, skin)}
+        onUpdateSkin={(patch) => commands?.updateStudioSkin(patch)}
+        onSelectLightRide={(ride) => commands?.selectVehicle(ride)}
+      />
     </div>
   );
 }

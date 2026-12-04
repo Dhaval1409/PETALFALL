@@ -2,13 +2,12 @@ import { useEffect, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
-  Bike,
   Car,
   Crosshair,
   Eye,
   Flame,
-  Lock,
   Map as MapIcon,
+  Paintbrush,
   RotateCcw,
   Scissors,
   Shield,
@@ -27,20 +26,16 @@ import type {
   ArenaCommandBridge,
   ArenaHudSnapshot,
   ArenaWeaponId,
-  CarSkinId,
-  SakuraVehicleId,
 } from '../types/arena';
 import {
   ARENA_WEAPON_LIST,
   ARENA_WEAPONS,
-  CAR_MODEL_FAMILIES,
-  CAR_SKIN_LIST,
-  CAR_SKINS,
-  SAKURA_VEHICLE_LIST,
   SAKURA_VEHICLES,
 } from '../types/arena';
 import type { AnimationName } from '../types/rig';
 import { FAST_TRAVEL_SPOTS } from '../three/sakuraTextures';
+import { CARS, CURATED_SKINS } from '../three/vehicles/carCatalog';
+import { VehicleGarageModal } from './VehicleGarageModal';
 
 interface ArenaHudProps {
   hud: ArenaHudSnapshot;
@@ -254,7 +249,15 @@ export function ArenaHud({
             }`}
           >
             <Car className="w-3.5 h-3.5 text-pink-300 shrink-0" />
-            <span>{hud.activeVehicle ? SAKURA_VEHICLES[hud.activeVehicle].shortName : 'Ride'}</span>
+            <span>
+              {hud.activeVehicle
+                ? hud.activeVehicle === 'gtr' ||
+                  hud.activeVehicle === 'mustang' ||
+                  hud.activeVehicle === 'supercar'
+                  ? (CARS[hud.activeCarId ?? 'gtr15'] ?? CARS.gtr15).shortName
+                  : SAKURA_VEHICLES[hud.activeVehicle].shortName
+                : 'Garage'}
+            </span>
           </button>
 
           <button
@@ -808,227 +811,115 @@ export function ArenaHud({
         </div>
       )}
 
-      {/* 7B. Admin-Only Sakura Village Vehicle Garage Modal [G] */}
-      {isAdmin && garageOpen && !hud.inPvpZone && !hud.isDead && (
-        <div className="fixed inset-0 z-30 flex items-center justify-center bg-slate-950/65 backdrop-blur-xs pointer-events-auto p-4">
-          <div className="w-[min(640px,96vw)] max-h-[86vh] overflow-y-auto rounded-2xl bg-[#0d1222]/96 border border-pink-400/30 p-5 shadow-[0_24px_70px_rgba(0,0,0,0.75)]">
-            <div className="flex items-center justify-between gap-3 pb-3 border-b border-white/10">
-              <div className="flex items-center gap-2">
-                <Car className="w-4 h-4 text-pink-300" />
-                <div>
-                  <h3 className="font-display text-sm font-bold tracking-wider uppercase text-white">
-                    Admin Exclusive Garage
-                  </h3>
-                  <p className="text-[11px] text-slate-400">
-                    Your Level: <strong className="text-pink-300">Lv.{playerLevel}</strong> · Admin All-Access Vehicles
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setGarageOpen(false)}
-                className="p-1.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.15] text-slate-300 hover:text-white cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
+      {/* 7B. Redesigned 34-Vehicle Garage & Paint Studio Modal [G] */}
+      {isAdmin && !hud.inPvpZone && !hud.isDead && (
+        <VehicleGarageModal
+          open={garageOpen}
+          onClose={() => setGarageOpen(false)}
+          activeVehicle={hud.activeVehicle ?? null}
+          activeCarId={hud.activeCarId ?? 'gtr15'}
+          activeSkin={
+            hud.activeCarSkinConfig ?? (CARS[hud.activeCarId ?? 'gtr15'] ?? CARS.gtr15).defaultSkin
+          }
+          onSelectStudioVehicle={(carId, skin) => commands?.selectStudioVehicle?.(carId, skin)}
+          onUpdateSkin={(patch) => commands?.updateStudioSkin?.(patch)}
+          onSelectLightRide={(ride) => commands?.selectVehicle?.(ride)}
+        />
+      )}
 
-            <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-3">
-              {SAKURA_VEHICLE_LIST.map((v) => {
-                const unlocked = isAdmin || playerLevel >= v.unlockLevel;
-                const isRiding = hud.activeVehicle === v.id;
-                const Icon = v.id === 'supercar' ? Car : v.id === 'hoverboard' ? Zap : Bike;
-                return (
+      {/* 7C. Live Car / Superbike Telemetry & Paint Quick-Bar in Sakura Safe Zone */}
+      {(hud.activeVehicle === 'gtr' ||
+        hud.activeVehicle === 'mustang' ||
+        hud.activeVehicle === 'supercar') &&
+        !hud.inPvpZone &&
+        !hud.isDead &&
+        !garageOpen && (() => {
+          const curCarId = hud.activeCarId ?? 'gtr15';
+          const curMeta = CARS[curCarId] ?? CARS.gtr15;
+          const curSkin = hud.activeCarSkinConfig ?? curMeta.defaultSkin;
+          return (
+            <div className="fixed bottom-20 lg:bottom-20 left-1/2 -translate-x-1/2 z-20 pointer-events-auto max-w-[94vw] flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-[#0c1018]/92 border border-white/20 shadow-xl overflow-x-auto">
+              {/* Compact Live Tachometer: Gear + Speed + RPM + DRIFT */}
+              <div className="flex items-center gap-1.5 pr-2 border-r border-white/15 font-mono tabular-nums shrink-0">
+                <span className="px-1.5 py-0.5 rounded bg-sky-500/25 border border-sky-400/50 text-sky-200 font-black text-[11px]">
+                  {hud.carGear === 0 ? 'R' : `G${hud.carGear ?? 1}`}
+                </span>
+                <span className="text-xs font-bold text-white whitespace-nowrap">
+                  {hud.vehicleSpeedKmh ?? 0} km/h
+                </span>
+                <div className="w-12 h-2 rounded-full bg-white/10 overflow-hidden hidden sm:block">
                   <div
-                    key={v.id}
-                    className={`rounded-xl border p-3.5 flex flex-col justify-between gap-3 transition ${
-                      isRiding
-                        ? 'bg-pink-500/15 border-pink-400/70 shadow-[0_0_24px_rgba(244,114,182,0.22)]'
-                        : unlocked
-                          ? 'bg-white/[0.04] border-white/12 hover:border-pink-300/45'
-                          : 'bg-white/[0.02] border-white/8 opacity-65'
+                    className={`h-full transition-all duration-75 ${
+                      (hud.carRpm ?? 0) > 0.85
+                        ? 'bg-rose-500'
+                        : (hud.carRpm ?? 0) > 0.6
+                          ? 'bg-amber-400'
+                          : 'bg-sky-400'
+                    }`}
+                    style={{ width: `${Math.round((hud.carRpm ?? 0.14) * 100)}%` }}
+                  />
+                </div>
+                {hud.carDrifting && (
+                  <span className="px-1.5 py-0.5 rounded bg-amber-500/30 border border-amber-400/70 text-amber-200 font-black text-[10px] tracking-wider">
+                    DRIFT
+                  </span>
+                )}
+              </div>
+
+              <span className="text-[11px] font-extrabold text-white px-1 shrink-0 whitespace-nowrap">
+                {curMeta.shortName}
+              </span>
+
+              {isAdmin && (
+                <button
+                  type="button"
+                  onClick={() => setGarageOpen(true)}
+                  className="flex items-center gap-1 px-2 py-1 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 text-[10.5px] font-extrabold whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Paintbrush className="w-3 h-3" />
+                  <span>Garage &amp; Skins</span>
+                </button>
+              )}
+
+              {CURATED_SKINS.slice(0, 5).map((sw) => {
+                const isSelected =
+                  !curSkin.customSkinDataUrl &&
+                  curSkin.bodyColor.toLowerCase() === sw.bodyColor.toLowerCase() &&
+                  curSkin.livery === sw.livery;
+                return (
+                  <button
+                    key={sw.name}
+                    type="button"
+                    onClick={() =>
+                      commands?.updateStudioSkin?.({
+                        bodyColor: sw.bodyColor,
+                        finish: sw.finish,
+                        accentColor: sw.accentColor,
+                        livery: sw.livery,
+                        customSkinDataUrl: undefined,
+                        customSkinName: undefined,
+                      })
+                    }
+                    title={sw.name}
+                    className={`flex items-center gap-1.5 px-2 py-1 rounded-lg text-[10.5px] font-semibold transition whitespace-nowrap shrink-0 cursor-pointer ${
+                      isSelected
+                        ? 'bg-sky-500 text-slate-950 font-bold'
+                        : 'bg-white/[0.06] text-slate-200 hover:bg-white/[0.15]'
                     }`}
                   >
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        <div
-                          className="w-9 h-9 rounded-lg flex items-center justify-center shrink-0 border border-white/15"
-                          style={{ backgroundColor: `${v.accentHex}24`, color: v.accentHex }}
-                        >
-                          <Icon className="w-4 h-4" />
-                        </div>
-                        <div className="min-w-0">
-                          <div className="text-xs font-bold text-white truncate">
-                            {v.id === 'supercar'
-                              ? CAR_SKINS[hud.activeCarSkin ?? 'skyline_ff_silver_blue'].name
-                              : v.name}
-                          </div>
-                          <div className="text-[10.5px] text-slate-400 truncate">
-                            {v.id === 'supercar'
-                              ? CAR_SKINS[hud.activeCarSkin ?? 'skyline_ff_silver_blue'].tagline
-                              : v.tagline}
-                          </div>
-                        </div>
-                      </div>
-                      <span
-                        className={`shrink-0 px-2 py-0.5 rounded-full text-[10px] font-bold border ${
-                          unlocked
-                            ? 'bg-emerald-500/15 border-emerald-400/40 text-emerald-300'
-                            : 'bg-slate-800 border-white/10 text-slate-400'
-                        }`}
-                      >
-                        Lv.{v.unlockLevel}
-                      </span>
-                    </div>
-
-                    <div className="flex items-center justify-between text-[10.5px] text-slate-300 font-mono-num">
-                      <span>Cruise {Math.round(v.maxSpeed * 3.6)} km/h</span>
-                      <span style={{ color: v.accentHex }}>Boost {Math.round(v.boostSpeed * 3.6)} km/h</span>
-                    </div>
-
-                    <button
-                      type="button"
-                      disabled={!unlocked}
-                      onClick={() => {
-                        commands?.selectVehicle?.(isRiding ? null : (v.id as SakuraVehicleId));
-                        setGarageOpen(false);
+                    <span
+                      className="w-2.5 h-2.5 rounded-full border border-white/50 shrink-0"
+                      style={{
+                        background: `linear-gradient(135deg, ${sw.bodyColor} 55%, ${sw.accentColor} 55%)`,
                       }}
-                      className={`w-full py-1.5 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition ${
-                        !unlocked
-                          ? 'bg-slate-800/80 text-slate-500 cursor-not-allowed'
-                          : isRiding
-                            ? 'bg-rose-500/90 hover:bg-rose-400 text-white cursor-pointer'
-                            : 'bg-pink-500 hover:bg-pink-400 text-white cursor-pointer'
-                      }`}
-                    >
-                      {!unlocked ? (
-                        <>
-                          <Lock className="w-3.5 h-3.5" />
-                          <span>Requires Level {v.unlockLevel}</span>
-                        </>
-                      ) : isRiding ? (
-                        <span>Dismount</span>
-                      ) : (
-                        <span>Ride Now</span>
-                      )}
-                    </button>
-                  </div>
+                    />
+                    <span className="hidden md:inline">{sw.name}</span>
+                  </button>
                 );
               })}
             </div>
-
-            {/* Changeable Car Skins Collection (Skyline R34, Muscle GT 3-Pack, Sakura Apex) */}
-            <div className="mt-5 pt-4 border-t border-white/10">
-              <div className="flex items-center justify-between gap-2 mb-3">
-                <div>
-                  <h4 className="font-display text-xs font-bold tracking-wider uppercase text-white">
-                    Car Skins · Changeable Garage
-                  </h4>
-                  <p className="text-[11px] text-slate-400">
-                    Swap car body &amp; livery anytime — Skyline R34 GT-R, 3 Muscle GT skins &amp; Sakura Apex
-                  </p>
-                </div>
-                <span className="text-[10px] font-mono-num px-2 py-0.5 rounded bg-sky-500/15 border border-sky-400/30 text-sky-300">
-                  {CAR_SKIN_LIST.length} Skins
-                </span>
-              </div>
-
-              <div className="space-y-3">
-                {CAR_MODEL_FAMILIES.map((group) => (
-                  <div key={group.family} className="space-y-1.5">
-                    <div className="text-[10.5px] font-bold uppercase tracking-wider text-slate-400">
-                      {group.label}
-                    </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                      {group.skins.map((skin) => {
-                        const activeSkinId: CarSkinId = hud.activeCarSkin ?? 'skyline_ff_silver_blue';
-                        const isSelected = activeSkinId === skin.id;
-                        return (
-                          <button
-                            key={skin.id}
-                            type="button"
-                            onClick={() => {
-                              commands?.selectCarSkin?.(skin.id);
-                              if (hud.activeVehicle !== 'supercar') {
-                                commands?.selectVehicle?.('supercar');
-                              }
-                            }}
-                            className={`text-left rounded-xl border p-2.5 transition cursor-pointer flex flex-col gap-1.5 ${
-                              isSelected
-                                ? 'bg-sky-500/18 border-sky-400 shadow-[0_0_18px_rgba(56,189,248,0.22)]'
-                                : 'bg-white/[0.03] border-white/10 hover:bg-white/[0.08] hover:border-white/25'
-                            }`}
-                          >
-                            <div className="flex items-center justify-between gap-2">
-                              <div className="flex items-center gap-1">
-                                <span
-                                  className="w-4 h-4 rounded-sm border border-white/30 shadow-xs"
-                                  style={{ backgroundColor: skin.primaryHex }}
-                                />
-                                <span
-                                  className="w-3 h-4 rounded-sm border border-white/25"
-                                  style={{ backgroundColor: skin.secondaryHex }}
-                                />
-                                <span
-                                  className="w-2 h-4 rounded-sm border border-white/25"
-                                  style={{ backgroundColor: skin.accentHex }}
-                                />
-                              </div>
-                              {isSelected && (
-                                <span className="text-[9.5px] font-bold uppercase tracking-wider text-sky-300">
-                                  Active
-                                </span>
-                              )}
-                            </div>
-                            <div className="text-[11.5px] font-bold text-white leading-tight truncate">
-                              {skin.shortName}
-                            </div>
-                            <div className="text-[10px] text-slate-400 leading-snug line-clamp-2">
-                              {skin.tagline}
-                            </div>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* 7C. Live Car Skin Quick-Switcher when driving Supercar in Sakura Safe Zone */}
-      {hud.activeVehicle === 'supercar' && !hud.inPvpZone && !hud.isDead && !garageOpen && (
-        <div className="fixed bottom-20 lg:bottom-20 left-1/2 -translate-x-1/2 z-20 pointer-events-auto max-w-[94vw] flex items-center gap-1 px-2 py-1 rounded-xl bg-black/72 border border-white/20 shadow-xl overflow-x-auto">
-          <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 px-1.5 shrink-0">
-            Skin
-          </span>
-          {CAR_SKIN_LIST.map((skin) => {
-            const isSelected = (hud.activeCarSkin ?? 'skyline_ff_silver_blue') === skin.id;
-            return (
-              <button
-                key={skin.id}
-                type="button"
-                onClick={() => commands?.selectCarSkin?.(skin.id)}
-                className={`flex items-center gap-1.5 px-2 py-1 rounded-lg text-[11px] font-semibold transition whitespace-nowrap shrink-0 cursor-pointer ${
-                  isSelected
-                    ? 'bg-sky-500 text-slate-950 font-bold'
-                    : 'bg-white/[0.06] text-slate-200 hover:bg-white/[0.15]'
-                }`}
-              >
-                <span
-                  className="w-2.5 h-2.5 rounded-full border border-white/50 shrink-0"
-                  style={{
-                    background: `linear-gradient(135deg, ${skin.primaryHex} 50%, ${skin.secondaryHex} 50%)`,
-                  }}
-                />
-                <span>{skin.shortName}</span>
-              </button>
-            );
-          })}
-        </div>
-      )}
+          );
+        })()}
 
       {/* 8. Sakura Metro Interactive Prompt (Zero Blur) */}
       {hud.metroPrompt && !hud.isDead && (
@@ -1279,7 +1170,17 @@ export function ArenaHud({
                   className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-fuchsia-500/25 border border-fuchsia-400/50 hover:bg-fuchsia-500/40 text-fuchsia-100 text-xs font-semibold cursor-pointer whitespace-nowrap"
                 >
                   <Car className="w-3.5 h-3.5" />
-                  <span>{hud.activeVehicle ? `Riding ${SAKURA_VEHICLES[hud.activeVehicle].shortName} [G]` : 'Vehicles [G]'}</span>
+                  <span>
+                    {hud.activeVehicle
+                      ? `Driving ${
+                          hud.activeVehicle === 'gtr' ||
+                          hud.activeVehicle === 'mustang' ||
+                          hud.activeVehicle === 'supercar'
+                            ? (CARS[hud.activeCarId ?? 'gtr15'] ?? CARS.gtr15).shortName
+                            : SAKURA_VEHICLES[hud.activeVehicle].shortName
+                        } [G]`
+                      : 'Garage (34) [G]'}
+                  </span>
                 </button>
               )}
 

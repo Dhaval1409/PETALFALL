@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type MutableRefObject } from 'react';
 import * as THREE from 'three';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import type {
   ArenaCommandBridge,
   ArenaHudSnapshot,
@@ -22,7 +23,12 @@ import { createZeroPose } from '../types/rig';
 import { evaluateAnimationFrame } from '../three/animations';
 import { RobloxCharacterRig } from '../three/robloxRig';
 import { StagePropsManager } from '../three/stageProps';
-import { SakuraVehicleManager } from '../three/sakuraVehicles';
+import { SakuraVehicleManager, type CarPhysicsDriveTelemetry } from '../three/sakuraVehicles';
+import { RealisticCarPhysics } from '../three/carPhysicsEngine';
+import { CarAudioSynth } from '../three/carAudioSynth';
+import { CARS } from '../three/vehicles/carCatalog';
+import { getStudioVehicleDriveProfile } from '../three/vehicles/skinApplier';
+import type { CarId, CarSkinConfig } from '../three/vehicles/types';
 import { buildSakuraWorld } from '../three/sakuraWorld';
 import { FAST_TRAVEL_SPOTS } from '../three/sakuraTextures';
 import {
@@ -37,6 +43,7 @@ import { DEFAULT_OUTFITS } from '../three/robloxClothing';
 import {
   computeCameraSensitivityScale,
   computeTouchSensitivityRad,
+  mobileDriveInput,
   mobileInput,
   resetMobileInput,
 } from '../three/mobileInputBus';
@@ -286,9 +293,11 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
   const playerRigRef = useRef<RobloxCharacterRig | null>(null);
   const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
   const audioRef = useRef<CombatAudioEngine | null>(null);
+  const carAudioRef = useRef<CarAudioSynth | null>(null);
 
   useEffect(() => {
     audioRef.current?.setMuted(props.audioMuted);
+    carAudioRef.current?.setMuted(props.audioMuted);
   }, [props.audioMuted]);
 
   useEffect(() => {
@@ -392,6 +401,13 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
     const scene = new THREE.Scene();
     const skyBgColor = new THREE.Color(initialDn.skyBgHex);
     scene.background = skyBgColor;
+    const pmremGenerator = new THREE.PMREMGenerator(renderer);
+    const envRT = pmremGenerator.fromScene(new RoomEnvironment(), 0.04);
+    scene.environment = envRT.texture;
+    // Keep world RoomEnvironment IBL off (0.0) at night so wet asphalt roads, station roof,
+    // concrete pillars, and avatar retain deep moody night lighting instead of white studio glare.
+    scene.environmentIntensity = THREE.MathUtils.lerp(0.0, 0.12, initialDn.dayFactor);
+    pmremGenerator.dispose();
     let baseFogDensity = 0.0011;
     let currentFogDensityMult = initialDn.fogDensityMult;
     const fog = new THREE.FogExp2(initialDn.fogHex, baseFogDensity * currentFogDensityMult);
@@ -489,13 +505,41 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
     const playerStageProps = new StagePropsManager();
     playerRig.root.add(playerStageProps.group);
 
-    // Sakura Village Rideable Vehicles (Cycle, Neon Drift Scooter, Cyber Hoverboard, Sakura Apex Supercar)
+    // Sakura Village Rideable Vehicles (Cycle, Neon Drift Scooter, Cyber Hoverboard, GT-R, Mustang, Supercar)
     const vehicleManager = new SakuraVehicleManager();
+    vehicleManager.setEnvironmentMap(
+      envRT.texture,
+      THREE.MathUtils.lerp(0.4, 0.92, initialDn.dayFactor),
+    );
     scene.add(vehicleManager.group);
+    scene.add(vehicleManager.smokeGroup);
+    const carPhysics = new RealisticCarPhysics();
+    const carAudio = new CarAudioSynth();
+    carAudio.setMuted(propsRef.current.audioMuted);
+    carAudioRef.current = carAudio;
     let activeVehicle: SakuraVehicleId | null = null;
     let activeCarSkin: CarSkinId = vehicleManager.getCarSkin();
     let vehicleSteerInput = 0;
     let isVehicleBoosting = false;
+    let carTerrainPitch = 0;
+    let lastManualLookMs = 0;
+    let carHudGear = 1;
+    let carHudRpm = 0.14;
+    let carHudDrifting = false;
+    let usingRealisticCarPhys = false;
+    const carTelemetryScratch: CarPhysicsDriveTelemetry = {
+      signedSpeed: 0,
+      steerVisual: 0,
+      isBraking: false,
+      driftIntensity: 0,
+      burnoutIntensity: 0,
+      suspPitch: 0,
+      suspRoll: 0,
+      suspHeave: 0,
+      terrainPitch: 0,
+    };
+    const isFourWheelCarId = (v: SakuraVehicleId | null): boolean =>
+      v === 'gtr' || v === 'mustang' || v === 'supercar';
 
     // Mount TPP Arena Weapons onto right hand (strictly hidden outside Hospital PVP!)
     const tppWeapons: Record<ArenaWeaponId, ArenaWeaponModelHandle> = {
@@ -933,20 +977,33 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
           flyVerticalCmd = 0;
         }
         activeVehicle = vehicle;
+        carTerrainPitch = 0;
+        if (isFourWheelCarId(vehicle)) {
+          carPhysics.reset(bodyYaw, 0, 0);
+        }
         vehicleManager.setActiveVehicle(vehicle);
         showcaseEmote = null;
         perspective = 'tpp';
         isAimToggled = false;
         isSliding = false;
         const specV = SAKURA_VEHICLES[vehicle];
-        const displayName = vehicle === 'supercar' ? CAR_SKINS[activeCarSkin].name : specV.name;
+        const displayName =
+          vehicle === 'mustang'
+            ? CAR_SKINS[vehicleManager.getMustangSkin()].name
+            : specV.name;
         audio.playJump(false);
-        showZoneToast(`🏎️ ${displayName} summoned! Hold Shift to Boost`, 2.6);
+        showZoneToast(
+          isFourWheelCarId(vehicle)
+            ? `🏎️ ${displayName} — W/S Gas & Brake · A/D Steer · Space Drift · Shift Nitro`
+            : `🏎️ ${displayName} summoned! Hold Shift to Boost`,
+          3.0,
+        );
       } else if (activeVehicle) {
         activeVehicle = null;
         vehicleManager.setActiveVehicle(null);
         vehicleSteerInput = 0;
         isVehicleBoosting = false;
+        carAudio.update(false, 'gtr', 0.14, 0, false, 0, false);
         showZoneToast('🚶 Dismounted vehicle', 1.6);
       }
       hudDirty = true;
@@ -957,7 +1014,56 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
       activeCarSkin = skinId;
       vehicleManager.setCarSkin(skinId);
       saveCarSkin(skinId);
-      showZoneToast(`🎨 Car skin: ${CAR_SKINS[skinId].name}`, 2.4);
+      const targetVehicle = CAR_SKINS[skinId].vehicleId;
+      if (activeVehicle && activeVehicle !== targetVehicle && propsRef.current.isAdmin) {
+        activeVehicle = targetVehicle;
+        carPhysics.reset(bodyYaw, carPhysics.vx, carPhysics.vz);
+        vehicleManager.setActiveVehicle(targetVehicle, true);
+      }
+      showZoneToast(`🎨 ${CAR_SKINS[skinId].name}`, 2.4);
+      hudDirty = true;
+    };
+
+    const selectStudioVehicle = (carId: CarId, skinOverride?: CarSkinConfig) => {
+      if (!(carId in CARS)) return;
+      if (isDead) return;
+      if (inPvpZone) {
+        showZoneToast('⚔️ Vehicles are disabled inside Hospital PVP Zone!', 2.4);
+        return;
+      }
+      if (isRidingMetro) {
+        showZoneToast('🚇 Exit the Sakura Metro first to summon a vehicle!', 2.4);
+        return;
+      }
+      if (isAdminFlying) {
+        isAdminFlying = false;
+        flyVerticalCmd = 0;
+      }
+      const wasCar = isFourWheelCarId(activeVehicle);
+      vehicleManager.setStudioVehicle(carId, skinOverride);
+      activeVehicle = vehicleManager.getActiveVehicle();
+      carTerrainPitch = 0;
+      if (!wasCar) {
+        carPhysics.reset(bodyYaw, 0, 0);
+      } else {
+        carPhysics.reset(bodyYaw, carPhysics.vx, carPhysics.vz);
+      }
+      showcaseEmote = null;
+      perspective = 'tpp';
+      isAimToggled = false;
+      isSliding = false;
+      const meta = CARS[carId];
+      audio.playJump(false);
+      showZoneToast(
+        `${meta.fullName} (${meta.horsepower}) — W/S Gas & Brake · A/D Steer · Space Drift · Shift Boost`,
+        3.2,
+      );
+      hudDirty = true;
+    };
+
+    const updateStudioSkin = (patch: Partial<CarSkinConfig>) => {
+      const nextSkin: CarSkinConfig = { ...vehicleManager.getActiveStudioSkin(), ...patch };
+      vehicleManager.applyStudioSkin(nextSkin);
       hudDirty = true;
     };
 
@@ -1882,6 +1988,11 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
         selectVehicle(id);
       },
       selectCarSkin,
+      selectStudioVehicle(carId: CarId, skin?: CarSkinConfig) {
+        if (!propsRef.current.isAdmin) return;
+        selectStudioVehicle(carId, skin);
+      },
+      updateStudioSkin,
       triggerGtaSteal: stealNearbyGtaVehicle,
       mountGtaStolenVehicle(vehicle: 'cycle' | 'scooter') {
         if (!isGtaActive()) return;
@@ -1993,6 +2104,9 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
       if (pointerLocked) {
         yaw -= e.movementX * sensitivityBase;
         pitch = THREE.MathUtils.clamp(pitch - e.movementY * sensitivityBase, -1.22, 1.18);
+        if (Math.abs(e.movementX) > 1 || Math.abs(e.movementY) > 1) {
+          lastManualLookMs = performance.now();
+        }
       } else if (isDragLooking) {
         const dx = e.clientX - lastMouseX;
         const dy = e.clientY - lastMouseY;
@@ -2000,6 +2114,9 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
         lastMouseY = e.clientY;
         yaw -= dx * sensitivityBase * 1.4;
         pitch = THREE.MathUtils.clamp(pitch - dy * sensitivityBase * 1.4, -1.22, 1.18);
+        if (Math.abs(dx) > 0.5 || Math.abs(dy) > 0.5) {
+          lastManualLookMs = performance.now();
+        }
       }
     };
 
@@ -2099,6 +2216,8 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
         e.preventDefault();
         if (isAdminFlying) {
           // Space climbs while flying (handled continuously in tick loop)
+        } else if (!inPvpZone && !isRidingMetro && isFourWheelCarId(activeVehicle)) {
+          // Space engages Handbrake Drift for 4-wheel cars (handled continuously in tick loop)
         } else if (!isAirborne && !isRidingMetro) {
           showcaseEmote = null;
           isSliding = false;
@@ -2682,6 +2801,12 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
           horizSpeed = Math.hypot(playerVel.x, playerVel.z);
         }
       } else if (!isDead) {
+        usingRealisticCarPhys = false;
+        const prevCarX = playerPos.x;
+        const prevCarZ = playerPos.z;
+        const wasAirborne = isAirborne;
+        const prevVelY = playerVel.y;
+
         if (isSliding && inPvpZone) {
           slideElapsed += dt;
           const p = Math.min(1, slideElapsed / SLIDE_DURATION);
@@ -2716,55 +2841,140 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
         } else {
           isSliding = false;
           stamina = Math.min(100, stamina + 28 * dt);
-          _moveWish.set(0, 0, 0);
-          _moveWish.addScaledVector(_camForward, forwardCmd);
-          _moveWish.addScaledVector(_camRight, strafeCmd);
-          const wishLen = _moveWish.length();
-          const wishMag = Math.min(1, wishLen);
-          if (wishLen > 0.001) _moveWish.multiplyScalar(1 / wishLen);
-
           const isShiftHeld =
-            keys.has('ShiftLeft') || keys.has('ShiftRight') || mobileInput.sprinting;
+            keys.has('ShiftLeft') ||
+            keys.has('ShiftRight') ||
+            mobileInput.sprinting ||
+            mobileDriveInput.boost;
           const vehSpec = !inPvpZone && activeVehicle ? SAKURA_VEHICLES[activeVehicle] : null;
-          isVehicleBoosting = Boolean(vehSpec && isShiftHeld && wishMag > 0.15);
 
-          const moveSpeed = vehSpec
-            ? isShiftHeld
-              ? vehSpec.boostSpeed
-              : vehSpec.maxSpeed
-            : inPvpZone
-              ? isAimingNow
-                ? 7.2
-                : activeWeapon === 'scissors'
-                  ? isShiftHeld
-                    ? 14.5
-                    : 12.5
-                  : isShiftHeld
-                    ? 13.6
-                    : 11.2
-              : isShiftHeld
-                ? 15.5
-                : 8.5;
-          const targetSpeed = moveSpeed * wishMag;
-          const accel = isAirborne
-            ? metroTumbleTimer > 0
-              ? 1.2
-              : 6.0
-            : vehSpec
-              ? vehSpec.accel
-              : 15.0;
-          playerVel.x = THREE.MathUtils.damp(playerVel.x, _moveWish.x * targetSpeed, accel, dt);
-          playerVel.z = THREE.MathUtils.damp(playerVel.z, _moveWish.z * targetSpeed, accel, dt);
+          if (vehSpec && isFourWheelCarId(activeVehicle)) {
+            // Authentic 4-Wheel Car / Superbike Physics (Throttle, Braking->Reverse, Ackermann Steer, Drift, Suspension!)
+            usingRealisticCarPhys = true;
+            const driveProfile = getStudioVehicleDriveProfile(vehicleManager.getActiveCarId());
+            const throttleCmd = THREE.MathUtils.clamp(
+              Math.max(forwardCmd, mobileDriveInput.throttle),
+              0,
+              1,
+            );
+            const brakeCmd = THREE.MathUtils.clamp(
+              Math.max(-forwardCmd, mobileDriveInput.brake),
+              0,
+              1,
+            );
+            const steerCmd = THREE.MathUtils.clamp(-strafeCmd + mobileDriveInput.steer, -1, 1); // +1 Left (A), -1 Right (D)
+            const handbrakeHeld = keys.has('Space') || mobileDriveInput.handbrake;
+            const carFrame = carPhysics.step(dt, playerPos.x, playerPos.z, !isAirborne, {
+              throttle: throttleCmd,
+              brake: brakeCmd,
+              steer: steerCmd,
+              handbrake: handbrakeHeld,
+              boost: isShiftHeld,
+              maxSpeed: driveProfile.maxSpeed,
+              boostSpeed: driveProfile.boostSpeed,
+              accel: driveProfile.accel,
+            });
+            playerVel.x = carFrame.vx;
+            playerVel.z = carFrame.vz;
+            bodyYaw = carFrame.heading;
+            vehicleSteerInput = carFrame.steerVisual;
+            mobileDriveInput.liveSteerFeedback = carFrame.steerVisual;
+            isVehicleBoosting = isShiftHeld && throttleCmd > 0.1;
+            carHudGear = carFrame.gear;
+            carHudRpm = carFrame.rpm;
+            carHudDrifting = carFrame.isDrifting;
 
-          if (vehSpec && wishMag > 0.08) {
-            // Compute smooth steering input (-1 right .. +1 left) relative to current vehicle heading
-            const wishYaw = Math.atan2(_moveWish.x, _moveWish.z);
-            let steerDiff = wishYaw - bodyYaw;
-            while (steerDiff > Math.PI) steerDiff -= Math.PI * 2;
-            while (steerDiff < -Math.PI) steerDiff += Math.PI * 2;
-            vehicleSteerInput = THREE.MathUtils.clamp(steerDiff * 1.4, -1, 1);
+            carTelemetryScratch.signedSpeed = carFrame.forwardSpeed;
+            carTelemetryScratch.steerVisual = carFrame.steerVisual;
+            carTelemetryScratch.isBraking = carFrame.isBraking;
+            carTelemetryScratch.driftIntensity = carFrame.driftIntensity;
+            carTelemetryScratch.burnoutIntensity = carFrame.burnoutIntensity;
+            carTelemetryScratch.suspPitch = carFrame.suspPitch;
+            carTelemetryScratch.suspRoll = carFrame.suspRoll;
+            carTelemetryScratch.suspHeave = carFrame.suspHeave;
+
+            const audioProfile = driveProfile.soundProfile;
+            carAudio.update(
+              true,
+              audioProfile,
+              carFrame.rpm,
+              throttleCmd,
+              isVehicleBoosting,
+              Math.max(carFrame.driftIntensity, carFrame.burnoutIntensity * 0.85),
+              carFrame.justShiftedUp,
+            );
+
+            // Gentle chase-camera auto-follow behind the car heading (BattleArena look dir is yaw + PI)
+            if (performance.now() - lastManualLookMs > 900 && Math.abs(carFrame.forwardSpeed) > 1.2) {
+              const targetCamYaw = carFrame.heading + Math.PI;
+              let yawDiff = targetCamYaw - yaw;
+              while (yawDiff > Math.PI) yawDiff -= Math.PI * 2;
+              while (yawDiff < -Math.PI) yawDiff += Math.PI * 2;
+              const followRate = carFrame.forwardSpeed > 0 ? 3.8 : 1.6;
+              yaw += yawDiff * (1 - Math.exp(-followRate * dt));
+            }
           } else {
-            vehicleSteerInput = 0;
+            const effFwd =
+              vehSpec && mobileDriveInput.active
+                ? THREE.MathUtils.clamp(
+                    forwardCmd + mobileDriveInput.throttle - mobileDriveInput.brake,
+                    -1,
+                    1,
+                  )
+                : forwardCmd;
+            const effStrafe =
+              vehSpec && mobileDriveInput.active
+                ? THREE.MathUtils.clamp(strafeCmd - mobileDriveInput.steer, -1, 1)
+                : strafeCmd;
+            _moveWish.set(0, 0, 0);
+            _moveWish.addScaledVector(_camForward, effFwd);
+            _moveWish.addScaledVector(_camRight, effStrafe);
+            const wishLen = _moveWish.length();
+            const wishMag = Math.min(1, wishLen);
+            if (wishLen > 0.001) _moveWish.multiplyScalar(1 / wishLen);
+
+            isVehicleBoosting = Boolean(vehSpec && isShiftHeld && wishMag > 0.15);
+
+            const moveSpeed = vehSpec
+              ? isShiftHeld
+                ? vehSpec.boostSpeed
+                : vehSpec.maxSpeed
+              : inPvpZone
+                ? isAimingNow
+                  ? 7.2
+                  : activeWeapon === 'scissors'
+                    ? isShiftHeld
+                      ? 14.5
+                      : 12.5
+                    : isShiftHeld
+                      ? 13.6
+                      : 11.2
+                : isShiftHeld
+                  ? 15.5
+                  : 8.5;
+            const targetSpeed = moveSpeed * wishMag;
+            const accel = isAirborne
+              ? metroTumbleTimer > 0
+                ? 1.2
+                : 6.0
+              : vehSpec
+                ? vehSpec.accel
+                : 15.0;
+            playerVel.x = THREE.MathUtils.damp(playerVel.x, _moveWish.x * targetSpeed, accel, dt);
+            playerVel.z = THREE.MathUtils.damp(playerVel.z, _moveWish.z * targetSpeed, accel, dt);
+
+            if (vehSpec && wishMag > 0.08) {
+              // Compute smooth steering input (-1 right .. +1 left) relative to current vehicle heading
+              const wishYaw = Math.atan2(_moveWish.x, _moveWish.z);
+              let steerDiff = wishYaw - bodyYaw;
+              while (steerDiff > Math.PI) steerDiff -= Math.PI * 2;
+              while (steerDiff < -Math.PI) steerDiff += Math.PI * 2;
+              vehicleSteerInput = THREE.MathUtils.clamp(steerDiff * 1.4, -1, 1);
+              mobileDriveInput.liveSteerFeedback = vehicleSteerInput;
+            } else {
+              vehicleSteerInput = 0;
+              mobileDriveInput.liveSteerFeedback = 0;
+            }
           }
         }
 
@@ -2785,6 +2995,9 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
           const trainHit = world.checkMetroTrainHit(playerPos);
           if (trainHit) {
             playerVel.set(trainHit.pushX, trainHit.pushY, trainHit.pushZ);
+            if (usingRealisticCarPhys) {
+              carPhysics.reset(bodyYaw, trainHit.pushX, trainHit.pushZ);
+            }
             isAirborne = true;
             isSliding = false;
             slideElapsed = 0;
@@ -2804,9 +3017,17 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
 
         const activeColRadius = !inPvpZone && activeVehicle ? SAKURA_VEHICLES[activeVehicle].collisionRadius : 0.48;
         world.resolveHorizontalCollision(playerPos, activeColRadius, isSliding ? 1.0 : 1.88);
+        if (usingRealisticCarPhys) {
+          carPhysics.syncAfterCollision(playerPos.x - prevCarX, playerPos.z - prevCarZ, dt);
+          playerVel.x = carPhysics.vx;
+          playerVel.z = carPhysics.vz;
+        }
         const groundY = world.getGroundHeightAt(playerPos.x, playerPos.z, playerPos.y);
         if (playerPos.y <= groundY) {
           playerPos.y = groundY;
+          if (wasAirborne && usingRealisticCarPhys && prevVelY < -3.0) {
+            carPhysics.triggerLandingImpact(prevVelY);
+          }
           playerVel.y = 0;
           metroTumbleTimer = 0;
           if (isAirborne) {
@@ -2817,10 +3038,33 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
           isAirborne = true;
         }
 
+        if (usingRealisticCarPhys) {
+          const sinB = Math.sin(bodyYaw);
+          const cosB = Math.cos(bodyYaw);
+          const frontY = world.getGroundHeightAt(
+            playerPos.x + sinB * 1.35,
+            playerPos.z + cosB * 1.35,
+            playerPos.y + 0.7,
+          );
+          const rearY = world.getGroundHeightAt(
+            playerPos.x - sinB * 1.35,
+            playerPos.z - cosB * 1.35,
+            playerPos.y + 0.7,
+          );
+          const rawPitch = THREE.MathUtils.clamp(Math.atan2(rearY - frontY, 2.7), -0.35, 0.35);
+          carTerrainPitch = THREE.MathUtils.damp(carTerrainPitch, rawPitch, 11, dt);
+          carTelemetryScratch.terrainPitch = carTerrainPitch;
+        }
+
         horizSpeed = Math.hypot(playerVel.x, playerVel.z);
 
         // Immediately enforce Hospital PVP <-> Safe Zone transition & weapon auto-equip/remove!
         syncPvpZoneState(false);
+      }
+
+      if (!usingRealisticCarPhys) {
+        carAudio.update(false, 'gtr', 0.14, 0, false, 0, false);
+        carHudDrifting = false;
       }
 
       // Compute Metro prompt & live zone name
@@ -2858,8 +3102,12 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
       scopeBlend = THREE.MathUtils.damp(scopeBlend, wantsScope ? 1 : 0, 14, dt);
       perspectiveBlend = THREE.MathUtils.damp(perspectiveBlend, perspective === 'fpp' ? 1 : 0, 10, dt);
 
-      // Dynamic Camera FOV
-      let targetFov = isDead ? 68 : THREE.MathUtils.lerp(65, 75, slideBlend);
+      // Dynamic Camera FOV (with speed sense when driving cars!)
+      let targetFov = isDead
+        ? 68
+        : usingRealisticCarPhys
+          ? 64 + Math.min(15, horizSpeed * 0.30 + (isVehicleBoosting ? 3.5 : 0))
+          : THREE.MathUtils.lerp(65, 75, slideBlend);
       if (!isDead && armedLoopNow && activeWeapon === 'surgeBlaster' && scopeBlend > 0.01) {
         const scopedFov = scopeZoomIndex === 1 ? (spec.secondaryScopeFov ?? 10) : spec.adsFov;
         targetFov = THREE.MathUtils.lerp(targetFov, scopedFov, scopeBlend);
@@ -2867,7 +3115,7 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
         targetFov = THREE.MathUtils.lerp(targetFov, spec.adsFov, scopeBlend);
       }
       if (Math.abs(camera.fov - targetFov) > 0.05) {
-        camera.fov = THREE.MathUtils.damp(camera.fov, targetFov, 14, dt);
+        camera.fov = THREE.MathUtils.damp(camera.fov, targetFov, usingRealisticCarPhys ? 7 : 14, dt);
         camera.updateProjectionMatrix();
       }
 
@@ -2969,7 +3217,10 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
         const tppArmLength = isRidingMetro
           ? 2.2
           : !inPvpZone && activeVehicle
-            ? SAKURA_VEHICLES[activeVehicle].cameraDist + (isVehicleBoosting ? 0.55 : 0)
+            ? (usingRealisticCarPhys
+                ? getStudioVehicleDriveProfile(vehicleManager.getActiveCarId()).cameraDist
+                : SAKURA_VEHICLES[activeVehicle].cameraDist) +
+              (isVehicleBoosting ? 0.55 : 0)
             : showcaseEmote
               ? 4.6
               : armedLoopNow
@@ -3033,9 +3284,20 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
       }
 
       // 6. Player R15 Character Pose, Safe-Zone Unarmed Animation vs Hospital PVP Armed Combat Pose
-      playerRig.root.visible = !isDead;
+      const hidingDriverInClosedCar =
+        !inPvpZone &&
+        !isRidingMetro &&
+        Boolean(
+          activeVehicle &&
+            (usingRealisticCarPhys
+              ? !vehicleManager.isActiveStudioBike()
+              : SAKURA_VEHICLES[activeVehicle].hideDriver),
+        );
+      playerRig.root.visible = !isDead && !hidingDriverInClosedCar;
       const hidePlayerRig =
-        !isDead && (effectiveFirstPerson > 0.62 || (finalArm < 1.0 && effectiveFirstPerson < 0.5));
+        !isDead &&
+        !hidingDriverInClosedCar &&
+        (effectiveFirstPerson > 0.62 || (finalArm < 1.0 && effectiveFirstPerson < 0.5));
       if (!isDead) {
         playerRig.setFirstPersonHidden(hidePlayerRig);
       }
@@ -3043,12 +3305,18 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
 
       const moveSpeedNorm = Math.min(1, horizSpeed / (inPvpZone ? 11.2 : 12.0));
 
+      playerRig.root.rotation.order = 'YXZ';
+      playerRig.root.rotation.x = 0;
+      playerRig.root.rotation.z = 0;
       if (isRidingMetro && isSeatedInMetro && ridingCarIdx >= 0) {
         const carT = world.getMetroCarTransform(ridingCarIdx);
         if (carT) {
           bodyYaw = carT.ry + METRO_SEATS[metroSeatIdx].faceYaw;
           playerRig.root.rotation.y = bodyYaw;
         }
+      } else if (usingRealisticCarPhys && !isDead) {
+        // Heading is driven directly by RealisticCarPhysics (preserves reverse & drift slip angles!)
+        playerRig.root.rotation.y = bodyYaw;
       } else if (!isDead) {
         const toAimX = _crosshairWorldPt.x - playerPos.x;
         const toAimZ = _crosshairWorldPt.z - playerPos.z;
@@ -3114,6 +3382,7 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
           horizSpeed,
           vehicleSteerInput,
           isVehicleBoosting,
+          usingRealisticCarPhys ? carTelemetryScratch : undefined,
         );
         if (rider) {
           playerRig.root.position.set(
@@ -3121,7 +3390,13 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
             playerPos.y + rider.worldOffsetY,
             playerPos.z + Math.cos(bodyYaw) * rider.worldOffsetForward,
           );
-          playerRig.applyPose(rider.pose, rider.rootOffsetY, dt, true, propsRef.current.hairPhysics, {
+          playerRig.root.rotation.order = 'YXZ';
+          playerRig.root.rotation.set(
+            rider.worldPitchX ?? 0,
+            bodyYaw,
+            rider.worldRollZ ?? 0,
+          );
+          playerRig.applyPose(rider.pose, rider.rootOffsetY, dt, propsRef.current.hairPhysics, false, {
             offsetX: rider.rootOffsetX,
             offsetZ: rider.rootOffsetZ,
             pitchX: rider.rootPitchX,
@@ -3133,6 +3408,7 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
         tppWeapons.surgeBlaster.group.visible = false;
         tppWeapons.scissors.group.visible = false;
       } else if (!armedLoopNow) {
+        vehicleManager.updateSmokePool(dt);
         playerStageProps.update('idle', elapsedTime, false, dt);
         // SAFE ZONE / SAKURA METRO: 100% UNARMED EXPLORATION (no weapons shown anywhere!)
         const safeAnim: AnimationName = isSeatedInMetro
@@ -3330,6 +3606,15 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
         targetDn.exposure,
         3.4,
         dt,
+      );
+      scene.environmentIntensity = THREE.MathUtils.damp(
+        scene.environmentIntensity,
+        THREE.MathUtils.lerp(0.0, 0.12, currentDayFactor),
+        3.4,
+        dt,
+      );
+      vehicleManager.setEnvironmentIntensityScale(
+        THREE.MathUtils.lerp(0.4, 0.92, currentDayFactor),
       );
       currentSunOffset.x = THREE.MathUtils.damp(currentSunOffset.x, targetDn.sunOffset.x, 3.4, dt);
       currentSunOffset.y = THREE.MathUtils.damp(currentSunOffset.y, targetDn.sunOffset.y, 3.4, dt);
@@ -4033,6 +4318,13 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
           trainZ: metroState.headZ,
           activeVehicle,
           activeCarSkin,
+          activeCarId: vehicleManager.getActiveCarId(),
+          activeCarSkinConfig: vehicleManager.getActiveStudioSkin(),
+          vehicleSpeedKmh: activeVehicle ? Math.round(horizSpeed * 3.6) : undefined,
+          vehicleBoosting: isVehicleBoosting,
+          carGear: usingRealisticCarPhys ? carHudGear : undefined,
+          carRpm: usingRealisticCarPhys ? carHudRpm : undefined,
+          carDrifting: usingRealisticCarPhys ? carHudDrifting : undefined,
           isAdminFlying,
         });
       }
@@ -4082,6 +4374,7 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
       playerRigRef.current = null;
       rendererRef.current = null;
       audioRef.current = null;
+      carAudioRef.current = null;
 
       for (const vis of remoteVisuals.values()) {
         disposeRemoteVisual(vis);
@@ -4097,7 +4390,9 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
       vehicleManager.dispose();
       playerStageProps.dispose();
       playerRig.dispose();
+      carAudio.dispose();
       audio.dispose();
+      envRT.dispose();
       renderer.dispose();
       if (renderer.domElement.parentNode === container) {
         container.removeChild(renderer.domElement);

@@ -2,21 +2,35 @@ import * as THREE from 'three';
 import {
   CAR_SKINS,
   loadSavedCarSkin,
-  type CarModelFamily,
   type CarSkinId,
+  type MustangSkinId,
   type SakuraVehicleId,
 } from '../types/arena';
 import { createZeroPose, type RigPoseMap } from '../types/rig';
+import { buildVehicleModel, isBikeId, type BuiltCarHandle } from './vehicles/carBuilder';
+import {
+  applyCarSkinToHandle,
+  createAppliedSkinTracker,
+  createSharedVehicleTextures,
+  disposeAppliedSkinTracker,
+  loadSavedActiveCarId,
+  loadSavedCarSkinConfig,
+  saveActiveCarId,
+  saveCarSkinConfig,
+  type AppliedSkinTracker,
+  type SharedVehicleTextures,
+} from './vehicles/skinApplier';
+import type { CarId, CarSkinConfig } from './vehicles/types';
 
 /**
- * Optional custom Cloudinary / image wrap URLs for each vehicle's signature body/deck wrap.
- * Leave null to use the built-in procedural neon/metallic liveries, or paste your Cloudinary URLs
- * to wrap them directly onto the 3D models with SRGBColorSpace & anisotropic filtering!
+ * Optional custom image wrap URLs for lightweight street rides.
  */
 export const SAKURA_VEHICLE_CUSTOM_TEXTURES: Record<SakuraVehicleId, string | null> = {
   cycle: null,
   scooter: null,
   hoverboard: null,
+  gtr: null,
+  mustang: null,
   supercar: null,
 };
 
@@ -29,55 +43,60 @@ export interface VehicleRiderPoseResult {
   rootYawY: number;
   worldOffsetY: number;
   worldOffsetForward: number;
+  worldPitchX?: number;
+  worldRollZ?: number;
+  hideDriver?: boolean;
 }
 
-interface VehicleModelParts {
+export interface CarPhysicsDriveTelemetry {
+  signedSpeed: number;
+  steerVisual: number; // -1 (right) .. +1 (left), works even at 0 km/h
+  isBraking: boolean;
+  driftIntensity: number; // 0..1
+  burnoutIntensity: number; // 0..1
+  suspPitch: number;
+  suspRoll: number;
+  suspHeave: number;
+  terrainPitch: number;
+}
+
+interface TireSmokePuff {
+  sprite: THREE.Sprite;
+  mat: THREE.SpriteMaterial;
+  vx: number;
+  vy: number;
+  vz: number;
+  age: number;
+  life: number;
+  startScale: number;
+  endScale: number;
+  baseOpacity: number;
+}
+
+interface LightRideModelParts {
   root: THREE.Group;
   chassis: THREE.Group;
   wheels: THREE.Object3D[];
   steerPivots: THREE.Object3D[];
-  steeringWheel?: THREE.Object3D;
   crankPivot?: THREE.Object3D;
   boostFlames: THREE.Mesh[];
   hoverRings: THREE.Mesh[];
   groundGlow?: THREE.Mesh;
 }
 
-function createProceduralLiveryTexture(vehicle: SakuraVehicleId): THREE.CanvasTexture {
+type LightRideId = 'cycle' | 'scooter' | 'hoverboard';
+
+function isLightRide(id: SakuraVehicleId): id is LightRideId {
+  return id === 'cycle' || id === 'scooter' || id === 'hoverboard';
+}
+
+function createProceduralLiveryTexture(vehicle: LightRideId): THREE.CanvasTexture {
   const c = document.createElement('canvas');
   c.width = 512;
   c.height = 512;
   const ctx = c.getContext('2d')!;
 
-  if (vehicle === 'supercar') {
-    // Glossy Midnight-Crimson & Sakura-Gold Racing Livery
-    const g = ctx.createLinearGradient(0, 0, 0, 512);
-    g.addColorStop(0, '#9f1239');
-    g.addColorStop(0.45, '#e11d48');
-    g.addColorStop(1, '#4c0519');
-    ctx.fillStyle = g;
-    ctx.fillRect(0, 0, 512, 512);
-
-    // Twin sleek carbon-black center racing stripes + neon cyan pin-stripes
-    ctx.fillStyle = '#0f172a';
-    ctx.fillRect(204, 0, 44, 512);
-    ctx.fillRect(264, 0, 44, 512);
-    ctx.fillStyle = '#38bdf8';
-    ctx.fillRect(196, 0, 5, 512);
-    ctx.fillRect(311, 0, 5, 512);
-
-    // Subtle geometric cyber vents & sakura petal motif
-    ctx.fillStyle = 'rgba(255,255,255,0.12)';
-    for (let y = 70; y < 440; y += 64) {
-      ctx.fillRect(42, y, 88, 12);
-      ctx.fillRect(382, y, 88, 12);
-    }
-    ctx.fillStyle = '#fda4af';
-    ctx.font = 'bold 42px system-ui, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.fillText('APEX · 01', 256, 468);
-  } else if (vehicle === 'hoverboard') {
-    // Cyber Plasma Neon Hoverboard Top Deck Graphic
+  if (vehicle === 'hoverboard') {
     const g = ctx.createLinearGradient(0, 0, 0, 512);
     g.addColorStop(0, '#0f172a');
     g.addColorStop(0.5, '#1e1b4b');
@@ -85,7 +104,6 @@ function createProceduralLiveryTexture(vehicle: SakuraVehicleId): THREE.CanvasTe
     ctx.fillStyle = g;
     ctx.fillRect(0, 0, 512, 512);
 
-    // Glowing chevron energy rails
     ctx.strokeStyle = '#22d3ee';
     ctx.lineWidth = 14;
     ctx.strokeRect(26, 26, 460, 460);
@@ -99,12 +117,10 @@ function createProceduralLiveryTexture(vehicle: SakuraVehicleId): THREE.CanvasTe
       ctx.lineTo(402, y + 36);
       ctx.stroke();
     }
-    // High-grip center footpad hex strips
     ctx.fillStyle = 'rgba(56, 189, 248, 0.22)';
     ctx.fillRect(96, 130, 320, 96);
     ctx.fillRect(96, 290, 320, 96);
   } else if (vehicle === 'scooter') {
-    // Neon Drift Scooter Grip Deck & Front Shield Wrap
     ctx.fillStyle = '#11131b';
     ctx.fillRect(0, 0, 512, 512);
     ctx.strokeStyle = '#22d3ee';
@@ -125,7 +141,6 @@ function createProceduralLiveryTexture(vehicle: SakuraVehicleId): THREE.CanvasTe
     ctx.textAlign = 'center';
     ctx.fillText('DRIFT', 256, 272);
   } else {
-    // Sakura Street Cycle Metallic Pearl-Pink Frame Accent
     const g = ctx.createLinearGradient(0, 0, 512, 512);
     g.addColorStop(0, '#f43f5e');
     g.addColorStop(0.5, '#fb7185');
@@ -160,234 +175,48 @@ function createGroundGlowTexture(hexColor: string): THREE.CanvasTexture {
   return tex;
 }
 
-function createCarSkinLiveryTexture(
-  skinId: CarSkinId,
-  variant: 'top' | 'side',
-): THREE.CanvasTexture {
+function createTireSmokeTexture(): THREE.CanvasTexture {
   const c = document.createElement('canvas');
-  c.width = 512;
-  c.height = 512;
+  c.width = 128;
+  c.height = 128;
   const ctx = c.getContext('2d')!;
-
-  if (skinId === 'skyline_ff_silver_blue') {
-    // Iconic Nissan Skyline R34 F&F Metallic Silver + Cobalt Blue Racing Stripes & Side Chevrons
-    const bg = ctx.createLinearGradient(0, 0, 0, 512);
-    bg.addColorStop(0, '#dde4ec');
-    bg.addColorStop(0.5, '#c2ccd8');
-    bg.addColorStop(1, '#9ba8b8');
-    ctx.fillStyle = bg;
-    ctx.fillRect(0, 0, 512, 512);
-
-    // Metallic sheen highlights
-    ctx.fillStyle = 'rgba(255,255,255,0.22)';
-    ctx.fillRect(0, 0, 512, 90);
-
-    if (variant === 'top') {
-      // Twin bold cobalt-blue F&F hood & roof racing stripes
-      ctx.fillStyle = '#1462e8';
-      ctx.fillRect(184, 0, 56, 512);
-      ctx.fillRect(272, 0, 56, 512);
-      // Thin bright cyan-silver edge bevels
-      ctx.fillStyle = '#60a5fa';
-      ctx.fillRect(180, 0, 4, 512);
-      ctx.fillRect(328, 0, 4, 512);
-      // Subtle hood vents
-      ctx.fillStyle = 'rgba(15,23,42,0.28)';
-      ctx.fillRect(72, 136, 74, 18);
-      ctx.fillRect(366, 136, 74, 18);
-    } else {
-      // Iconic jagged diagonal blue side vinyl bars sweeping along lower body & rear fender
-      ctx.fillStyle = '#1462e8';
-      ctx.fillRect(0, 360, 512, 152);
-      for (let i = 0; i < 11; i++) {
-        const bx = 26 + i * 44;
-        ctx.beginPath();
-        ctx.moveTo(bx, 512);
-        ctx.lineTo(bx + 26, 512);
-        ctx.lineTo(bx - 16, 210 + (i % 2) * 32);
-        ctx.lineTo(bx - 38, 210 + (i % 2) * 32);
-        ctx.closePath();
-        ctx.fill();
-      }
-      // Upper blue racing flare stripe
-      ctx.beginPath();
-      ctx.moveTo(0, 330);
-      ctx.lineTo(512, 195);
-      ctx.lineTo(512, 248);
-      ctx.lineTo(0, 382);
-      ctx.closePath();
-      ctx.fill();
-    }
-  } else if (skinId === 'muscle_bumblebee_yellow') {
-    // Vibrant Bumblebee Rally Yellow + Twin Matte Black Racing Stripes
-    const bg = ctx.createLinearGradient(0, 0, 0, 512);
-    bg.addColorStop(0, '#fbc638');
-    bg.addColorStop(0.55, '#f2b01e');
-    bg.addColorStop(1, '#d98f0d');
-    ctx.fillStyle = bg;
-    ctx.fillRect(0, 0, 512, 512);
-
-    if (variant === 'top') {
-      // Twin wide matte-black muscle hood stripes with crisp yellow center gap
-      ctx.fillStyle = '#151821';
-      ctx.fillRect(154, 0, 88, 512);
-      ctx.fillRect(270, 0, 88, 512);
-      // Thin matte outer accent borders
-      ctx.fillRect(142, 0, 6, 512);
-      ctx.fillRect(364, 0, 6, 512);
-    } else {
-      // Clean muscle yellow flanks with subtle lower rocker shadow & fender badge
-      ctx.fillStyle = '#151821';
-      ctx.fillRect(0, 444, 512, 68);
-      ctx.fillStyle = 'rgba(255,255,255,0.22)';
-      ctx.fillRect(0, 172, 512, 14);
-      ctx.fillStyle = '#151821';
-      ctx.fillRect(92, 260, 44, 12);
-    }
-  } else if (skinId === 'muscle_srt_white_red') {
-    // Gloss Pearl White + Wide Matte Black Center Band + Crimson Red Center Pinstripe
-    const bg = ctx.createLinearGradient(0, 0, 0, 512);
-    bg.addColorStop(0, '#f8fafc');
-    bg.addColorStop(0.6, '#e8eef5');
-    bg.addColorStop(1, '#cbd5e1');
-    ctx.fillStyle = bg;
-    ctx.fillRect(0, 0, 512, 512);
-
-    if (variant === 'top') {
-      // Wide matte-black racing band
-      ctx.fillStyle = '#10131a';
-      ctx.fillRect(166, 0, 180, 512);
-      // Signature Crimson Red center stripe
-      ctx.fillStyle = '#e11d48';
-      ctx.fillRect(240, 0, 32, 512);
-      // Crisp outer thin black pinstripes
-      ctx.fillStyle = '#10131a';
-      ctx.fillRect(152, 0, 7, 512);
-      ctx.fillRect(353, 0, 7, 512);
-    } else {
-      // Lower black + crimson SRT rocker stripe along doors & fenders
-      ctx.fillStyle = '#10131a';
-      ctx.fillRect(0, 384, 512, 62);
-      ctx.fillStyle = '#e11d48';
-      ctx.fillRect(0, 446, 512, 22);
-      ctx.fillStyle = '#10131a';
-      ctx.fillRect(0, 468, 512, 44);
-      // SRT fender emblem accent
-      ctx.fillStyle = '#e11d48';
-      ctx.fillRect(82, 240, 46, 16);
-    }
-  } else if (skinId === 'muscle_srt_acid_lime') {
-    // Neon Acid-Lime Toxic + Aggressive Black & Dark-Olive Camo Splatter Graphics
-    const bg = ctx.createLinearGradient(0, 0, 0, 512);
-    bg.addColorStop(0, '#c8ff00');
-    bg.addColorStop(0.55, '#b2eb00');
-    bg.addColorStop(1, '#8cc900');
-    ctx.fillStyle = bg;
-    ctx.fillRect(0, 0, 512, 512);
-
-    // Deterministic jagged splatter helper (zero random flicker)
-    const drawJaggedBlob = (x: number, y: number, w: number, h: number, color: string) => {
-      ctx.fillStyle = color;
-      ctx.beginPath();
-      ctx.moveTo(x, y);
-      ctx.lineTo(x + w * 0.45, y - h * 0.2);
-      ctx.lineTo(x + w, y + h * 0.15);
-      ctx.lineTo(x + w * 0.78, y + h * 0.85);
-      ctx.lineTo(x + w * 0.2, y + h);
-      ctx.lineTo(x - w * 0.12, y + h * 0.52);
-      ctx.closePath();
-      ctx.fill();
-    };
-
-    if (variant === 'top') {
-      // Distressed central black & dark-forest camo racing stripe
-      ctx.fillStyle = '#1b3609';
-      ctx.fillRect(184, 0, 144, 512);
-      ctx.fillStyle = '#0d1208';
-      ctx.fillRect(204, 0, 104, 512);
-      // Acid-lime jagged tear gaps cutting through the center stripe
-      for (let i = 0; i < 16; i++) {
-        const y = i * 32;
-        const shift = ((i * 53) % 48) - 24;
-        drawJaggedBlob(232 + shift, y, 42, 18, '#b8f200');
-        drawJaggedBlob(164 + ((i * 37) % 30), y + 8, 34, 16, '#0d1208');
-        drawJaggedBlob(318 + ((i * 29) % 28), y + 4, 34, 16, '#1c3a0a');
-      }
-    } else {
-      // Aggressive side camo-splatter claws sweeping across doors & rear quarters
-      ctx.fillStyle = '#0d1208';
-      ctx.fillRect(0, 428, 512, 84);
-      for (let i = 0; i < 18; i++) {
-        const x = (i * 41) % 470;
-        const y = 175 + ((i * 73) % 230);
-        const w = 48 + ((i * 23) % 58);
-        const h = 24 + ((i * 19) % 36);
-        drawJaggedBlob(x, y, w, h, i % 3 === 0 ? '#23470b' : '#0b0f08');
-      }
-      // Slash streaks from rear quarter toward front wheel arch
-      ctx.strokeStyle = '#0b0f08';
-      ctx.lineWidth = 14;
-      for (let s = 0; s < 5; s++) {
-        ctx.beginPath();
-        ctx.moveTo(512, 180 + s * 48);
-        ctx.lineTo(140 + s * 28, 340 + s * 22);
-        ctx.stroke();
-      }
-    }
-  } else {
-    // Classic Sakura Apex Midnight-Crimson & Cyan Pinstripe Livery
-    const g = ctx.createLinearGradient(0, 0, 0, 512);
-    g.addColorStop(0, '#9f1239');
-    g.addColorStop(0.45, '#e11d48');
-    g.addColorStop(1, '#4c0519');
-    ctx.fillStyle = g;
-    ctx.fillRect(0, 0, 512, 512);
-
-    ctx.fillStyle = '#0f172a';
-    ctx.fillRect(204, 0, 44, 512);
-    ctx.fillRect(264, 0, 44, 512);
-    ctx.fillStyle = '#38bdf8';
-    ctx.fillRect(196, 0, 5, 512);
-    ctx.fillRect(311, 0, 5, 512);
-
-    ctx.fillStyle = 'rgba(255,255,255,0.12)';
-    for (let y = 70; y < 440; y += 64) {
-      ctx.fillRect(42, y, 88, 12);
-      ctx.fillRect(382, y, 88, 12);
-    }
-  }
-
+  const grad = ctx.createRadialGradient(64, 64, 8, 64, 64, 60);
+  grad.addColorStop(0, 'rgba(241, 245, 249, 0.92)');
+  grad.addColorStop(0.42, 'rgba(226, 232, 240, 0.56)');
+  grad.addColorStop(0.75, 'rgba(203, 213, 225, 0.2)');
+  grad.addColorStop(1, 'rgba(203, 213, 225, 0)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 128, 128);
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 4;
   tex.needsUpdate = true;
   return tex;
 }
 
-interface CarSkinRigHandles {
-  shells: Record<CarModelFamily, THREE.Group>;
-  topPaintMats: Record<CarModelFamily, THREE.MeshPhysicalMaterial>;
-  sidePaintMats: Record<CarModelFamily, THREE.MeshPhysicalMaterial>;
-  rimMat: THREE.MeshStandardMaterial;
-  caliperMat: THREE.MeshStandardMaterial;
-  muscleHaloMat: THREE.MeshStandardMaterial;
-  muscleSplitterStruts: THREE.Group;
-  muscleSplitterAccent: THREE.Mesh;
-  groundGlowMat: THREE.MeshBasicMaterial;
-}
-
 export class SakuraVehicleManager {
   public readonly group: THREE.Group;
+  public readonly smokeGroup: THREE.Group;
   private activeId: SakuraVehicleId | null = null;
   private activeCarSkin: CarSkinId = loadSavedCarSkin();
-  private readonly models: Record<SakuraVehicleId, VehicleModelParts>;
+
+  // Redesigned 34-vehicle studio car & superbike system (lazy-built & cleanly disposed on swap)
+  private activeCarId: CarId = loadSavedActiveCarId();
+  private activeStudioSkin: CarSkinConfig = loadSavedCarSkinConfig(this.activeCarId);
+  private studioHandle: BuiltCarHandle | null = null;
+  private studioBuiltCarId: CarId | null = null;
+  private sharedVehicleTextures: SharedVehicleTextures | null = null;
+  private readonly studioSkinTracker: AppliedSkinTracker = createAppliedSkinTracker();
+
+  // Lightweight street rides (cycle, scooter, hoverboard)
+  private readonly lightModels: Record<LightRideId, LightRideModelParts>;
   private readonly ownedGeos: THREE.BufferGeometry[] = [];
   private readonly ownedMats: THREE.Material[] = [];
   private readonly ownedTexs: THREE.Texture[] = [];
-  private readonly customTargetMats: Partial<Record<SakuraVehicleId, THREE.MeshStandardMaterial | THREE.MeshPhysicalMaterial>> = {};
-  private carSkinHandles: CarSkinRigHandles | null = null;
-  private readonly carLiveryCache = new Map<string, THREE.CanvasTexture>();
-  private readonly carGlowCache = new Map<string, THREE.CanvasTexture>();
+
+  // Pooled zero-GC rear tire drift & burnout smoke puffs (world-space)
+  private readonly smokePool: TireSmokePuff[] = [];
+  private smokeCursor = 0;
+  private smokeSpawnAccum = 0;
 
   private wheelSpinRad = 0;
   private crankRad = 0;
@@ -396,28 +225,54 @@ export class SakuraVehicleManager {
   private smoothPitch = 0;
   private hoverPhase = 0;
   private readonly poseScratch: RigPoseMap = createZeroPose();
+  private vehicleEnvMap: THREE.Texture | null = null;
+  private vehicleEnvScale = 1.0;
+  private lastAppliedEnvScale = -1;
 
   constructor() {
     this.group = new THREE.Group();
     this.group.name = 'SakuraVehicleMount';
 
-    this.models = {
+    this.smokeGroup = new THREE.Group();
+    this.smokeGroup.name = 'SakuraTireSmokePool';
+    const smokeTex = this.trackTex(createTireSmokeTexture());
+    for (let i = 0; i < 36; i++) {
+      const mat = this.trackMat(
+        new THREE.SpriteMaterial({
+          map: smokeTex,
+          color: 0xf1f5f9,
+          transparent: true,
+          opacity: 0,
+          depthWrite: false,
+        }),
+      );
+      const sprite = new THREE.Sprite(mat);
+      sprite.visible = false;
+      this.smokeGroup.add(sprite);
+      this.smokePool.push({
+        sprite,
+        mat,
+        vx: 0,
+        vy: 0,
+        vz: 0,
+        age: 1,
+        life: 1,
+        startScale: 0.4,
+        endScale: 1.8,
+        baseOpacity: 0.45,
+      });
+    }
+
+    this.lightModels = {
       cycle: this.buildCycle(),
       scooter: this.buildNeonScooter(),
       hoverboard: this.buildHoverboard(),
-      supercar: this.buildSupercar(),
     };
 
-    (Object.keys(this.models) as SakuraVehicleId[]).forEach((id) => {
-      this.models[id].root.visible = false;
-      this.group.add(this.models[id].root);
+    (['cycle', 'scooter', 'hoverboard'] as LightRideId[]).forEach((id) => {
+      this.lightModels[id].root.visible = false;
+      this.group.add(this.lightModels[id].root);
     });
-
-    // Apply initial saved car skin (Skyline R34 / Muscle GT / Apex)
-    this.setCarSkin(this.activeCarSkin);
-
-    // Automatically apply any configured custom Cloudinary vehicle livery textures
-    this.loadConfiguredCustomTextures();
   }
 
   private trackGeo<T extends THREE.BufferGeometry>(g: T): T {
@@ -435,36 +290,87 @@ export class SakuraVehicleManager {
     return t;
   }
 
-  private loadConfiguredCustomTextures(): void {
-    const loader = new THREE.TextureLoader();
-    loader.setCrossOrigin('anonymous');
-    (Object.keys(SAKURA_VEHICLE_CUSTOM_TEXTURES) as SakuraVehicleId[]).forEach((id) => {
-      const url = SAKURA_VEHICLE_CUSTOM_TEXTURES[id];
-      const mat = this.customTargetMats[id];
-      if (!url || !mat) return;
-      loader.load(
-        url,
-        (tex) => {
-          tex.colorSpace = THREE.SRGBColorSpace;
-          tex.anisotropy = 4;
-          tex.needsUpdate = true;
-          this.trackTex(tex);
-          mat.map = tex;
-          mat.color.setHex(0xffffff);
-          mat.needsUpdate = true;
-        },
-        undefined,
-        () => {
-          // Keep built-in procedural livery on load failure
-        },
-      );
+  private ensureSharedVehicleTextures(): SharedVehicleTextures {
+    if (!this.sharedVehicleTextures) {
+      this.sharedVehicleTextures = createSharedVehicleTextures(4);
+    }
+    return this.sharedVehicleTextures;
+  }
+
+  private applyEnvMapToHandle(handle: BuiltCarHandle, refreshBodyBase = false): void {
+    const envTex = this.vehicleEnvMap;
+    const scale = this.vehicleEnvScale;
+    handle.root.traverse((obj) => {
+      if (!(obj instanceof THREE.Mesh)) return;
+      const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+      for (const m of mats) {
+        if (m instanceof THREE.MeshStandardMaterial) {
+          if (envTex && m.envMap !== envTex) {
+            m.envMap = envTex;
+            m.needsUpdate = true;
+          } else if (!envTex && m.envMap !== null) {
+            m.envMap = null;
+            m.needsUpdate = true;
+          }
+          if (
+            m.userData.baseEnvMapIntensity === undefined ||
+            (refreshBodyBase && m === handle.bodyMaterial)
+          ) {
+            m.userData.baseEnvMapIntensity = m.envMapIntensity ?? 1.0;
+          }
+          const base = Number(m.userData.baseEnvMapIntensity ?? 1.0);
+          m.envMapIntensity = base * scale;
+        }
+      }
     });
+    this.lastAppliedEnvScale = scale;
+  }
+
+  public setEnvironmentMap(envMap: THREE.Texture | null, intensityScale = 1.0): void {
+    this.vehicleEnvMap = envMap;
+    this.vehicleEnvScale = intensityScale;
+    if (this.studioHandle) {
+      this.applyEnvMapToHandle(this.studioHandle, false);
+    }
+  }
+
+  public setEnvironmentIntensityScale(scale: number): void {
+    this.vehicleEnvScale = scale;
+    if (this.studioHandle && Math.abs(scale - this.lastAppliedEnvScale) > 0.015) {
+      this.applyEnvMapToHandle(this.studioHandle, false);
+    }
+  }
+
+  private ensureStudioHandleBuilt(carId: CarId, skin: CarSkinConfig): BuiltCarHandle {
+    const shared = this.ensureSharedVehicleTextures();
+    if (this.studioHandle && this.studioBuiltCarId === carId) {
+      applyCarSkinToHandle(this.studioHandle, skin, shared, this.studioSkinTracker);
+      this.applyEnvMapToHandle(this.studioHandle, true);
+      return this.studioHandle;
+    }
+
+    if (this.studioHandle) {
+      this.group.remove(this.studioHandle.root);
+      this.studioHandle.dispose();
+      this.studioHandle = null;
+      this.studioBuiltCarId = null;
+    }
+    disposeAppliedSkinTracker(this.studioSkinTracker);
+
+    const built = buildVehicleModel(carId, skin, shared);
+    built.root.visible = false;
+    applyCarSkinToHandle(built, skin, shared, this.studioSkinTracker);
+    this.applyEnvMapToHandle(built, true);
+    this.group.add(built.root);
+    this.studioHandle = built;
+    this.studioBuiltCarId = carId;
+    return built;
   }
 
   // =========================================================================
-  // 1. SAKURA STREET CYCLE (Level 1 Starter Ride)
+  // 1. SAKURA STREET CYCLE
   // =========================================================================
-  private buildCycle(): VehicleModelParts {
+  private buildCycle(): LightRideModelParts {
     const root = new THREE.Group();
     const chassis = new THREE.Group();
     root.add(chassis);
@@ -479,7 +385,6 @@ export class SakuraVehicleManager {
         clearcoat: 0.75,
       }),
     );
-    this.customTargetMats.cycle = frameMat;
 
     const tireMat = this.trackMat(new THREE.MeshStandardMaterial({ color: 0x151820, roughness: 0.88, metalness: 0.05 }));
     const alloyMat = this.trackMat(new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.26, metalness: 0.88 }));
@@ -516,7 +421,6 @@ export class SakuraVehicleManager {
     rearWheel.position.set(0, 0.36, -0.66);
     chassis.add(rearWheel);
 
-    // Steerable front fork assembly
     const frontForkPivot = new THREE.Group();
     frontForkPivot.position.set(0, 0.88, 0.44);
     chassis.add(frontForkPivot);
@@ -533,7 +437,6 @@ export class SakuraVehicleManager {
     frontWheel.position.set(0, -0.52, 0.22);
     frontForkPivot.add(frontWheel);
 
-    // Stem + wide BMX handlebars + grips + LED headlight
     const stem = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.024, 0.026, 0.30, 10)), alloyMat);
     stem.position.set(0, 0.14, -0.04);
     stem.rotation.x = -0.25;
@@ -555,7 +458,6 @@ export class SakuraVehicleManager {
     headlamp.position.set(0, 0.19, 0.04);
     frontForkPivot.add(headlamp);
 
-    // Diamond bicycle frame tubes
     const addTube = (a: [number, number, number], b: [number, number, number], r = 0.028) => {
       const vA = new THREE.Vector3(...a);
       const vB = new THREE.Vector3(...b);
@@ -567,15 +469,14 @@ export class SakuraVehicleManager {
       mesh.castShadow = true;
       chassis.add(mesh);
     };
-    addTube([0, 0.88, 0.44], [0, 0.78, -0.18], 0.032); // Top tube
-    addTube([0, 0.72, 0.41], [0, 0.36, -0.05], 0.034); // Down tube
-    addTube([0, 0.86, -0.20], [0, 0.36, -0.05], 0.030); // Seat tube
-    addTube([-0.06, 0.76, -0.18], [-0.07, 0.36, -0.66], 0.020); // Left seatstay
-    addTube([0.06, 0.76, -0.18], [0.07, 0.36, -0.66], 0.020); // Right seatstay
-    addTube([-0.06, 0.36, -0.05], [-0.07, 0.36, -0.66], 0.022); // Left chainstay
-    addTube([0.06, 0.36, -0.05], [0.07, 0.36, -0.66], 0.022); // Right chainstay
+    addTube([0, 0.88, 0.44], [0, 0.78, -0.18], 0.032);
+    addTube([0, 0.72, 0.41], [0, 0.36, -0.05], 0.034);
+    addTube([0, 0.86, -0.20], [0, 0.36, -0.05], 0.030);
+    addTube([-0.06, 0.76, -0.18], [-0.07, 0.36, -0.66], 0.020);
+    addTube([0.06, 0.76, -0.18], [0.07, 0.36, -0.66], 0.020);
+    addTube([-0.06, 0.36, -0.05], [-0.07, 0.36, -0.66], 0.022);
+    addTube([0.06, 0.36, -0.05], [0.07, 0.36, -0.66], 0.022);
 
-    // Saddle & rear reflector
     const saddle = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.20, 0.075, 0.34)), darkMat);
     saddle.position.set(0, 0.90, -0.22);
     chassis.add(saddle);
@@ -584,7 +485,6 @@ export class SakuraVehicleManager {
     tailLight.position.set(0, 0.85, -0.40);
     chassis.add(tailLight);
 
-    // Animated crankset + pedals
     const crankPivot = new THREE.Group();
     crankPivot.position.set(0, 0.36, -0.05);
     chassis.add(crankPivot);
@@ -613,9 +513,9 @@ export class SakuraVehicleManager {
   }
 
   // =========================================================================
-  // 2. NEON DRIFT SCOOTER (Level 12 Cyber Street Drifter)
+  // 2. NEON DRIFT SCOOTER
   // =========================================================================
-  private buildNeonScooter(): VehicleModelParts {
+  private buildNeonScooter(): LightRideModelParts {
     const root = new THREE.Group();
     const chassis = new THREE.Group();
     root.add(chassis);
@@ -624,8 +524,6 @@ export class SakuraVehicleManager {
     const deckMat = this.trackMat(
       new THREE.MeshStandardMaterial({ map: deckTex, roughness: 0.42, metalness: 0.35 }),
     );
-    this.customTargetMats.scooter = deckMat;
-
     const bodyDarkMat = this.trackMat(new THREE.MeshStandardMaterial({ color: 0x10131c, roughness: 0.38, metalness: 0.6 }));
     const tireMat = this.trackMat(new THREE.MeshStandardMaterial({ color: 0x12141a, roughness: 0.85 }));
     const cyanNeonMat = this.trackMat(
@@ -657,7 +555,6 @@ export class SakuraVehicleManager {
     rearWheel.position.set(0, 0.22, -0.66);
     chassis.add(rearWheel);
 
-    // Wide sculpted footboard deck with glowing neon side rails
     const deck = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.46, 0.095, 1.16)), deckMat);
     deck.position.set(0, 0.23, -0.02);
     deck.castShadow = true;
@@ -670,7 +567,6 @@ export class SakuraVehicleManager {
       chassis.add(neonRail);
     }
 
-    // Rear angled fender + LED brake bar
     const rearFender = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.26, 0.10, 0.34)), bodyDarkMat);
     rearFender.position.set(0, 0.40, -0.68);
     rearFender.rotation.x = 0.22;
@@ -679,7 +575,6 @@ export class SakuraVehicleManager {
     brakeBar.position.set(0, 0.39, -0.85);
     chassis.add(brakeBar);
 
-    // Twin rear drift boost flame cones
     const boostFlames: THREE.Mesh[] = [];
     const flameGeo = this.trackGeo(new THREE.ConeGeometry(0.065, 0.42, 10));
     flameGeo.rotateX(-Math.PI / 2);
@@ -696,7 +591,6 @@ export class SakuraVehicleManager {
       boostFlames.push(flame);
     }
 
-    // Steerable front column + cyber shield + wide glowing handlebars
     const frontSteerPivot = new THREE.Group();
     frontSteerPivot.position.set(0, 0.26, 0.62);
     chassis.add(frontSteerPivot);
@@ -711,7 +605,6 @@ export class SakuraVehicleManager {
     stem.castShadow = true;
     frontSteerPivot.add(stem);
 
-    // Front cyber fairing shield + twin LED blade headlights
     const shield = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.32, 0.42, 0.07)), deckMat);
     shield.position.set(0, 0.56, 0.02);
     shield.rotation.x = -0.24;
@@ -733,7 +626,6 @@ export class SakuraVehicleManager {
       frontSteerPivot.add(neonCap);
     }
 
-    // Soft neon underglow puddle projected right onto the street
     const glowTex = this.trackTex(createGroundGlowTexture('#22d3ee'));
     const groundGlow = new THREE.Mesh(
       this.trackGeo(new THREE.PlaneGeometry(1.15, 1.85)),
@@ -763,9 +655,9 @@ export class SakuraVehicleManager {
   }
 
   // =========================================================================
-  // 3. CYBER HOVERBOARD (Level 20 Anti-Gravity Plasma Glider)
+  // 3. CYBER HOVERBOARD
   // =========================================================================
-  private buildHoverboard(): VehicleModelParts {
+  private buildHoverboard(): LightRideModelParts {
     const root = new THREE.Group();
     const chassis = new THREE.Group();
     root.add(chassis);
@@ -780,7 +672,6 @@ export class SakuraVehicleManager {
         clearcoat: 0.85,
       }),
     );
-    this.customTargetMats.hoverboard = boardMat;
 
     const carbonMat = this.trackMat(new THREE.MeshStandardMaterial({ color: 0x0f121a, roughness: 0.42, metalness: 0.65 }));
     const plasmaCyanMat = this.trackMat(
@@ -793,7 +684,6 @@ export class SakuraVehicleManager {
       new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.88, blending: THREE.AdditiveBlending, depthWrite: false }),
     );
 
-    // Sculpted beveled aerospace hoverboard deck (ExtrudeGeometry normalized to clean 0..1 UVs!)
     const boardShape = new THREE.Shape();
     boardShape.moveTo(0, 0.86);
     boardShape.bezierCurveTo(0.24, 0.82, 0.30, 0.42, 0.27, 0);
@@ -811,7 +701,6 @@ export class SakuraVehicleManager {
       }),
     );
     boardGeo.rotateX(Math.PI / 2);
-    // Normalize top UVs cleanly to [0..1] so custom hoverboard artwork wraps edge-to-edge!
     const pos = boardGeo.attributes.position;
     const uv = boardGeo.attributes.uv;
     for (let i = 0; i < pos.count; i++) {
@@ -825,14 +714,12 @@ export class SakuraVehicleManager {
     deckMesh.receiveShadow = true;
     chassis.add(deckMesh);
 
-    // Twin glowing side plasma rail fins
     for (const sx of [-0.285, 0.285]) {
       const rail = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.026, 0.034, 1.12)), plasmaCyanMat);
       rail.position.set(sx, 0.03, 0);
       chassis.add(rail);
     }
 
-    // Underside twin anti-gravity magnetic thruster rings + pulsing plasma cores
     const hoverRings: THREE.Mesh[] = [];
     for (const tz of [-0.44, 0.44]) {
       const housing = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.20, 0.16, 0.055, 22)), carbonMat);
@@ -851,7 +738,6 @@ export class SakuraVehicleManager {
       chassis.add(core);
     }
 
-    // Twin rear vector plasma jet cones
     const boostFlames: THREE.Mesh[] = [];
     const jetGeo = this.trackGeo(new THREE.ConeGeometry(0.085, 0.62, 12));
     jetGeo.rotateX(-Math.PI / 2);
@@ -867,7 +753,6 @@ export class SakuraVehicleManager {
       boostFlames.push(flame);
     }
 
-    // Holographic anti-gravity ground projection halo
     const glowTex = this.trackTex(createGroundGlowTexture('#a855f7'));
     const groundGlow = new THREE.Mesh(
       this.trackGeo(new THREE.PlaneGeometry(1.35, 2.25)),
@@ -897,725 +782,181 @@ export class SakuraVehicleManager {
   }
 
   // =========================================================================
-  // 4. MULTI-SKIN CAR GARAGE (SKYLINE R34 GT-R / MUSCLE GT 3 SKINS / APEX V12)
+  // NEW 34-VEHICLE STUDIO CAR & SUPERBIKE API
   // =========================================================================
-  private buildSupercar(): VehicleModelParts {
-    const root = new THREE.Group();
-    const chassis = new THREE.Group();
-    root.add(chassis);
-
-    const makeClearcoatPaint = (initialTex: THREE.CanvasTexture) =>
-      this.trackMat(
-        new THREE.MeshPhysicalMaterial({
-          map: initialTex,
-          color: 0xffffff,
-          roughness: 0.16,
-          metalness: 0.42,
-          clearcoat: 1.0,
-          clearcoatRoughness: 0.08,
-        }),
-      );
-
-    const apexTopTex = this.getOrCreateCarLivery('apex_crimson', 'top');
-    const apexPaintMat = makeClearcoatPaint(apexTopTex);
-    this.customTargetMats.supercar = apexPaintMat;
-
-    const skylineTopMat = makeClearcoatPaint(this.getOrCreateCarLivery('skyline_ff_silver_blue', 'top'));
-    const skylineSideMat = makeClearcoatPaint(this.getOrCreateCarLivery('skyline_ff_silver_blue', 'side'));
-
-    const muscleTopMat = makeClearcoatPaint(this.getOrCreateCarLivery('muscle_bumblebee_yellow', 'top'));
-    const muscleSideMat = makeClearcoatPaint(this.getOrCreateCarLivery('muscle_bumblebee_yellow', 'side'));
-
-    const carbonMat = this.trackMat(new THREE.MeshStandardMaterial({ color: 0x11131a, roughness: 0.45, metalness: 0.35 }));
-    const grilleMat = this.trackMat(new THREE.MeshStandardMaterial({ color: 0x090b10, roughness: 0.65, metalness: 0.3 }));
-    const chromeMat = this.trackMat(new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.16, metalness: 0.94 }));
-    const rimMat = this.trackMat(new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.22, metalness: 0.88 }));
-    const tireMat = this.trackMat(new THREE.MeshStandardMaterial({ color: 0x12141a, roughness: 0.88, metalness: 0.05 }));
-    const caliperMat = this.trackMat(new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.3, metalness: 0.45 }));
-    const whiteWingMat = this.trackMat(
-      new THREE.MeshPhysicalMaterial({ color: 0xf1f5f9, roughness: 0.16, metalness: 0.25, clearcoat: 0.95 }),
-    );
-    const cobaltBlueMat = this.trackMat(
-      new THREE.MeshPhysicalMaterial({ color: 0x1462e8, roughness: 0.18, metalness: 0.38, clearcoat: 0.95 }),
-    );
-    const glassMat = this.trackMat(
-      new THREE.MeshPhysicalMaterial({
-        color: 0xbae6fd,
-        roughness: 0.08,
-        metalness: 0.15,
-        transparent: true,
-        opacity: 0.46,
-        clearcoat: 1.0,
-      }),
-    );
-    const headLightMat = this.trackMat(
-      new THREE.MeshStandardMaterial({ color: 0xe0f2fe, emissive: 0x38bdf8, emissiveIntensity: 2.3, roughness: 0.12 }),
-    );
-    const skylineHeadLightMat = this.trackMat(
-      new THREE.MeshStandardMaterial({ color: 0xf8fafc, emissive: 0xdbeafe, emissiveIntensity: 2.5, roughness: 0.1 }),
-    );
-    const muscleHaloMat = this.trackMat(
-      new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xffffff, emissiveIntensity: 3.1, roughness: 0.08 }),
-    );
-    const tailLightMat = this.trackMat(
-      new THREE.MeshStandardMaterial({ color: 0xfb7185, emissive: 0xef4444, emissiveIntensity: 2.4, roughness: 0.14 }),
-    );
-    const redTrimMat = this.trackMat(
-      new THREE.MeshStandardMaterial({ color: 0xe11d48, emissive: 0x9f1239, emissiveIntensity: 0.65, roughness: 0.25 }),
-    );
-    const flameMat = this.trackMat(
-      new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.9, blending: THREE.AdditiveBlending, depthWrite: false }),
-    );
-
-    // --- SHARED UNDERBODY, COCKPIT INTERIOR, STEERING WHEEL & EXHAUSTS ---
-    const underbody = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(2.04, 0.16, 4.32)), carbonMat);
-    underbody.position.set(0, 0.24, 0);
-    underbody.castShadow = true;
-    underbody.receiveShadow = true;
-    chassis.add(underbody);
-
-    const cockpitTub = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(1.24, 0.12, 1.48)), carbonMat);
-    cockpitTub.position.set(0, 0.34, -0.08);
-    chassis.add(cockpitTub);
-
-    const dash = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(1.34, 0.24, 0.32)), carbonMat);
-    dash.position.set(0, 0.72, 0.50);
-    chassis.add(dash);
-
-    const dashScreen = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.46, 0.11, 0.04)), headLightMat);
-    dashScreen.position.set(0, 0.77, 0.34);
-    chassis.add(dashScreen);
-
-    // Animated sports steering wheel (shared across all car skins)
-    const steeringWheel = new THREE.Group();
-    steeringWheel.position.set(0, 0.78, 0.24);
-    steeringWheel.rotation.x = -0.35;
-    const swRim = new THREE.Mesh(this.trackGeo(new THREE.TorusGeometry(0.16, 0.024, 8, 20)), carbonMat);
-    steeringWheel.add(swRim);
-    const swSpoke = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.28, 0.035, 0.025)), chromeMat);
-    steeringWheel.add(swSpoke);
-    const swMark = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.04, 0.035, 0.032)), tailLightMat);
-    swMark.position.y = 0.16;
-    steeringWheel.add(swMark);
-    chassis.add(steeringWheel);
-
-    // =======================================================================
-    // SHELL A: SAKURA APEX V12 (Original Widebody Open-Top Hypercar)
-    // =======================================================================
-    const apexShell = new THREE.Group();
-    apexShell.name = 'CarShell_Apex';
-    chassis.add(apexShell);
-
-    const apexSeat = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.58, 0.64, 0.12)), carbonMat);
-    apexSeat.position.set(0, 0.68, -0.58);
-    apexSeat.rotation.x = -0.18;
-    apexShell.add(apexSeat);
-
-    const frontHood = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(1.94, 0.36, 1.56)), apexPaintMat);
-    frontHood.position.set(0, 0.50, 1.24);
-    frontHood.rotation.x = 0.12;
-    frontHood.castShadow = true;
-    frontHood.receiveShadow = true;
-    apexShell.add(frontHood);
-
-    const noseCap = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(1.92, 0.22, 0.36)), apexPaintMat);
-    noseCap.position.set(0, 0.38, 2.02);
-    noseCap.rotation.x = 0.22;
-    apexShell.add(noseCap);
-
-    for (const sx of [-0.79, 0.79]) {
-      const door = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.42, 0.48, 1.64)), apexPaintMat);
-      door.position.set(sx, 0.56, -0.05);
-      door.castShadow = true;
-      door.receiveShadow = true;
-      apexShell.add(door);
-
-      const scoop = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.08, 0.28, 0.72)), carbonMat);
-      scoop.position.set(sx + Math.sign(sx) * 0.19, 0.52, -0.45);
-      apexShell.add(scoop);
-
-      const neonSill = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.04, 0.04, 2.1)), headLightMat);
-      neonSill.position.set(sx + Math.sign(sx) * 0.22, 0.18, 0.02);
-      apexShell.add(neonSill);
+  public setStudioVehicle(carId: CarId, skinOverride?: CarSkinConfig): void {
+    this.activeCarId = carId;
+    saveActiveCarId(carId);
+    const nextSkin = skinOverride ? { ...skinOverride } : loadSavedCarSkinConfig(carId);
+    this.activeStudioSkin = nextSkin;
+    if (skinOverride) {
+      saveCarSkinConfig(carId, nextSkin);
     }
 
-    const rearDeck = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(2.00, 0.56, 1.38)), apexPaintMat);
-    rearDeck.position.set(0, 0.62, -1.42);
-    rearDeck.castShadow = true;
-    rearDeck.receiveShadow = true;
-    apexShell.add(rearDeck);
+    const built = this.ensureStudioHandleBuilt(carId, nextSkin);
 
-    const engineBay = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.92, 0.08, 0.96)), carbonMat);
-    engineBay.position.set(0, 0.90, -1.36);
-    apexShell.add(engineBay);
-    for (let i = 0; i < 4; i++) {
-      const louver = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.84, 0.04, 0.14)), glassMat);
-      louver.position.set(0, 0.94, -1.04 - i * 0.22);
-      louver.rotation.x = 0.22;
-      apexShell.add(louver);
-    }
-
-    const apexWindshield = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(1.52, 0.06, 0.78)), glassMat);
-    apexWindshield.position.set(0, 0.96, 0.54);
-    apexWindshield.rotation.x = -0.62;
-    apexShell.add(apexWindshield);
-
-    for (const sx of [-0.75, 0.75]) {
-      const pillar = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.075, 0.075, 0.80)), carbonMat);
-      pillar.position.set(sx, 0.96, 0.54);
-      pillar.rotation.x = -0.62;
-      apexShell.add(pillar);
-
-      const hoop = new THREE.Mesh(this.trackGeo(new THREE.TorusGeometry(0.18, 0.036, 8, 16, Math.PI)), chromeMat);
-      hoop.position.set(sx * 0.45, 0.92, -0.74);
-      apexShell.add(hoop);
-    }
-
-    for (const sx of [-0.66, 0.66]) {
-      const hl = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.44, 0.07, 0.14)), headLightMat);
-      hl.position.set(sx, 0.52, 2.02);
-      hl.rotation.y = -Math.sign(sx) * 0.18;
-      apexShell.add(hl);
-    }
-    const tailBar = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(1.84, 0.09, 0.08)), tailLightMat);
-    tailBar.position.set(0, 0.74, -2.11);
-    apexShell.add(tailBar);
-
-    const wingBlade = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(2.06, 0.06, 0.38)), carbonMat);
-    wingBlade.position.set(0, 1.24, -1.96);
-    wingBlade.rotation.x = 0.12;
-    wingBlade.castShadow = true;
-    apexShell.add(wingBlade);
-    for (const sx of [-1.02, 1.02]) {
-      const endplate = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.05, 0.26, 0.44)), apexPaintMat);
-      endplate.position.set(sx, 1.22, -1.96);
-      apexShell.add(endplate);
-    }
-    for (const sx of [-0.46, 0.46]) {
-      const strut = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.06, 0.38, 0.20)), carbonMat);
-      strut.position.set(sx, 1.04, -1.92);
-      strut.rotation.x = -0.18;
-      apexShell.add(strut);
-    }
-
-    // =======================================================================
-    // SHELL B: NISSAN SKYLINE R34 GT-R (F&F Silver & Cobalt Blue Stripes)
-    // =======================================================================
-    const skylineShell = new THREE.Group();
-    skylineShell.name = 'CarShell_SkylineR34';
-    chassis.add(skylineShell);
-
-    // Cobalt-blue racing bucket seat inside open cockpit (visible just like F&F R34!)
-    const r34Seat = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.60, 0.68, 0.14)), cobaltBlueMat);
-    r34Seat.position.set(0, 0.70, -0.56);
-    r34Seat.rotation.x = -0.16;
-    skylineShell.add(r34Seat);
-
-    // Sculpted R34 flat aggressive hood with twin cobalt-blue stripes
-    const r34Hood = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(1.94, 0.42, 1.56)), skylineTopMat);
-    r34Hood.position.set(0, 0.56, 1.28);
-    r34Hood.rotation.x = 0.06;
-    r34Hood.castShadow = true;
-    r34Hood.receiveShadow = true;
-    skylineShell.add(r34Hood);
-
-    // R34 C-West aggressive front bumper lip & recessed grille
-    const r34Bumper = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(2.00, 0.24, 0.36)), skylineTopMat);
-    r34Bumper.position.set(0, 0.32, 2.04);
-    skylineShell.add(r34Bumper);
-
-    const r34UpperGrille = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.96, 0.14, 0.08)), grilleMat);
-    r34UpperGrille.position.set(0, 0.62, 2.08);
-    skylineShell.add(r34UpperGrille);
-
-    // Exposed silver finned turbo intercooler in lower front bumper
-    const intercoolerBox = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.96, 0.24, 0.10)), chromeMat);
-    intercoolerBox.position.set(0, 0.36, 2.15);
-    skylineShell.add(intercoolerBox);
-    for (let fin = 0; fin < 4; fin++) {
-      const finBar = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.92, 0.018, 0.11)), grilleMat);
-      finBar.position.set(0, 0.29 + fin * 0.052, 2.16);
-      skylineShell.add(finBar);
-    }
-
-    // Iconic angular R34 dual-housing headlights + lower fog lamps
-    for (const sx of [-0.68, 0.68]) {
-      const hlBox = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.42, 0.14, 0.12)), grilleMat);
-      hlBox.position.set(sx, 0.64, 2.05);
-      skylineShell.add(hlBox);
-      const hlLens = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.36, 0.09, 0.08)), skylineHeadLightMat);
-      hlLens.position.set(sx, 0.64, 2.09);
-      skylineShell.add(hlLens);
-      const fog = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.16, 0.07, 0.06)), skylineHeadLightMat);
-      fog.position.set(sx * 1.06, 0.44, 2.16);
-      skylineShell.add(fog);
-    }
-
-    // Flared JDM side doors & fenders with jagged blue F&F side stripes
-    for (const sx of [-0.82, 0.82]) {
-      const sideBody = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.38, 0.56, 1.76)), skylineSideMat);
-      sideBody.position.set(sx, 0.58, -0.02);
-      sideBody.castShadow = true;
-      sideBody.receiveShadow = true;
-      skylineShell.add(sideBody);
-
-      // Wide side skirt rocker extension
-      const skirt = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.12, 0.12, 2.38)), cobaltBlueMat);
-      skirt.position.set(sx + Math.sign(sx) * 0.17, 0.22, 0.0);
-      skylineShell.add(skirt);
-
-      // Wing mirrors
-      const mirror = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.16, 0.09, 0.12)), skylineTopMat);
-      mirror.position.set(sx + Math.sign(sx) * 0.24, 0.90, 0.48);
-      skylineShell.add(mirror);
-    }
-
-    // Boxy R34 trunk deck & rear quarter haunches
-    const r34Rear = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(1.98, 0.62, 1.38)), skylineTopMat);
-    r34Rear.position.set(0, 0.64, -1.46);
-    r34Rear.castShadow = true;
-    r34Rear.receiveShadow = true;
-    skylineShell.add(r34Rear);
-
-    // Sloped R34 windshield + roll-cage rear pillars
-    const r34Windshield = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(1.56, 0.06, 0.84)), glassMat);
-    r34Windshield.position.set(0, 1.02, 0.50);
-    r34Windshield.rotation.x = -0.58;
-    skylineShell.add(r34Windshield);
-    for (const sx of [-0.78, 0.78]) {
-      const aPillar = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.08, 0.08, 0.86)), skylineTopMat);
-      aPillar.position.set(sx, 1.02, 0.50);
-      aPillar.rotation.x = -0.58;
-      skylineShell.add(aPillar);
-
-      const cPillar = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.10, 0.46, 0.16)), skylineTopMat);
-      cPillar.position.set(sx, 1.08, -0.82);
-      cPillar.rotation.x = 0.42;
-      skylineShell.add(cPillar);
-    }
-
-    // Iconic tall WHITE GT Wing with COBALT-BLUE Endplates (exact match to Photo 1!)
-    const r34WingBlade = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(2.14, 0.075, 0.42)), whiteWingMat);
-    r34WingBlade.position.set(0, 1.44, -1.94);
-    r34WingBlade.rotation.x = 0.10;
-    r34WingBlade.castShadow = true;
-    skylineShell.add(r34WingBlade);
-    for (const sx of [-1.07, 1.07]) {
-      const endplate = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.055, 0.30, 0.48)), cobaltBlueMat);
-      endplate.position.set(sx, 1.43, -1.94);
-      skylineShell.add(endplate);
-    }
-    for (const sx of [-0.52, 0.52]) {
-      const strut = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.055, 0.50, 0.18)), carbonMat);
-      strut.position.set(sx, 1.18, -1.90);
-      strut.rotation.x = -0.14;
-      skylineShell.add(strut);
-    }
-
-    // Iconic Skyline R34 Quad Circular Red Taillights!
-    const r34RearPanel = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(1.88, 0.24, 0.08)), grilleMat);
-    r34RearPanel.position.set(0, 0.72, -2.14);
-    skylineShell.add(r34RearPanel);
-    for (const sx of [-0.68, -0.44, 0.44, 0.68]) {
-      const isOuter = Math.abs(sx) > 0.55;
-      const tailRing = new THREE.Mesh(
-        this.trackGeo(new THREE.TorusGeometry(isOuter ? 0.085 : 0.068, 0.022, 8, 16)),
-        tailLightMat,
-      );
-      tailRing.position.set(sx, 0.72, -2.18);
-      skylineShell.add(tailRing);
-    }
-
-    // =======================================================================
-    // SHELL C: MUSCLE GT COUPE (3 Skins: Bumblebee Yellow / White Red SRT / Acid-Lime)
-    // =======================================================================
-    const muscleShell = new THREE.Group();
-    muscleShell.name = 'CarShell_MuscleGT';
-    chassis.add(muscleShell);
-
-    const muscleSeat = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.60, 0.66, 0.14)), carbonMat);
-    muscleSeat.position.set(0, 0.69, -0.56);
-    muscleSeat.rotation.x = -0.16;
-    muscleShell.add(muscleSeat);
-
-    // Long muscular sculpted hood (higher stance & longer nose than Apex)
-    const muscleHood = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(1.98, 0.46, 1.66)), muscleTopMat);
-    muscleHood.position.set(0, 0.58, 1.30);
-    muscleHood.rotation.x = 0.04;
-    muscleHood.castShadow = true;
-    muscleHood.receiveShadow = true;
-    muscleShell.add(muscleHood);
-
-    // Raised SRT Ram-Air center hood scoop with dark intake opening
-    const hoodScoop = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.56, 0.11, 0.62)), muscleTopMat);
-    hoodScoop.position.set(0, 0.83, 1.36);
-    muscleShell.add(hoodScoop);
-    const hoodIntake = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.46, 0.075, 0.08)), grilleMat);
-    hoodIntake.position.set(0, 0.83, 1.66);
-    muscleShell.add(hoodIntake);
-
-    // Wide recessed black muscle front grille fascia
-    const muscleGrille = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(1.86, 0.24, 0.12)), grilleMat);
-    muscleGrille.position.set(0, 0.60, 2.11);
-    muscleShell.add(muscleGrille);
-
-    // Quad glowing circular HALO headlights (White on Bumblebee, Amber on White SRT, Green on Acid-Lime!)
-    for (const sx of [-0.74, -0.52, 0.52, 0.74]) {
-      const halo = new THREE.Mesh(
-        this.trackGeo(new THREE.TorusGeometry(0.082, 0.019, 8, 18)),
-        muscleHaloMat,
-      );
-      halo.position.set(sx, 0.60, 2.18);
-      muscleShell.add(halo);
-    }
-
-    // Lower front bumper + aggressive carbon front lip splitter
-    const muscleBumper = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(2.00, 0.22, 0.34)), muscleTopMat);
-    muscleBumper.position.set(0, 0.35, 2.04);
-    muscleShell.add(muscleBumper);
-
-    const lowerAirDam = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(1.32, 0.14, 0.08)), grilleMat);
-    lowerAirDam.position.set(0, 0.31, 2.19);
-    muscleShell.add(lowerAirDam);
-
-    const muscleSplitter = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(2.12, 0.05, 0.44)), carbonMat);
-    muscleSplitter.position.set(0, 0.20, 2.16);
-    muscleShell.add(muscleSplitter);
-
-    // Optional Crimson red splitter edge trim (shown on White Red SRT skin!)
-    const muscleSplitterAccent = new THREE.Mesh(
-      this.trackGeo(new THREE.BoxGeometry(2.14, 0.025, 0.06)),
-      redTrimMat,
-    );
-    muscleSplitterAccent.position.set(0, 0.20, 2.38);
-    muscleShell.add(muscleSplitterAccent);
-
-    // Twin chrome front splitter support strut rods (shown on White Red SRT & Acid-Lime SRT!)
-    const muscleSplitterStruts = new THREE.Group();
-    for (const sx of [-0.42, 0.42]) {
-      const rod = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.014, 0.014, 0.26, 8)), chromeMat);
-      rod.position.set(sx, 0.30, 2.24);
-      rod.rotation.x = 0.28;
-      muscleSplitterStruts.add(rod);
-    }
-    muscleShell.add(muscleSplitterStruts);
-
-    // Broad muscular doors, haunches & wing mirrors
-    for (const sx of [-0.82, 0.82]) {
-      const sideDoor = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.38, 0.58, 1.78)), muscleSideMat);
-      sideDoor.position.set(sx, 0.60, -0.02);
-      sideDoor.castShadow = true;
-      sideDoor.receiveShadow = true;
-      muscleShell.add(sideDoor);
-
-      const mirror = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.16, 0.09, 0.12)), muscleTopMat);
-      mirror.position.set(sx + Math.sign(sx) * 0.24, 0.92, 0.46);
-      muscleShell.add(mirror);
-    }
-
-    // Wide fastback muscle rear trunk & matte-black SRT decklid spoiler lip
-    const muscleRear = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(2.02, 0.66, 1.42)), muscleTopMat);
-    muscleRear.position.set(0, 0.66, -1.46);
-    muscleRear.castShadow = true;
-    muscleRear.receiveShadow = true;
-    muscleShell.add(muscleRear);
-
-    const muscleSpoiler = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(1.94, 0.08, 0.24)), carbonMat);
-    muscleSpoiler.position.set(0, 1.03, -2.06);
-    muscleSpoiler.rotation.x = 0.22;
-    muscleShell.add(muscleSpoiler);
-
-    // Muscle coupe sloped windshield & strong fastback C-pillars
-    const muscleWindshield = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(1.58, 0.06, 0.82)), glassMat);
-    muscleWindshield.position.set(0, 1.04, 0.48);
-    muscleWindshield.rotation.x = -0.58;
-    muscleShell.add(muscleWindshield);
-    for (const sx of [-0.79, 0.79]) {
-      const aPillar = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.085, 0.085, 0.84)), muscleTopMat);
-      aPillar.position.set(sx, 1.04, 0.48);
-      aPillar.rotation.x = -0.58;
-      muscleShell.add(aPillar);
-
-      const cPillar = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.14, 0.44, 0.24)), muscleTopMat);
-      cPillar.position.set(sx, 1.10, -0.86);
-      cPillar.rotation.x = 0.46;
-      muscleShell.add(cPillar);
-    }
-
-    // Classic wide Dodge/Muscle dual crimson rectangular LED taillights
-    const muscleRearPanel = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(1.92, 0.24, 0.08)), grilleMat);
-    muscleRearPanel.position.set(0, 0.74, -2.16);
-    muscleShell.add(muscleRearPanel);
-    for (const sx of [-0.52, 0.52]) {
-      const tl = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.68, 0.12, 0.06)), tailLightMat);
-      tl.position.set(sx, 0.74, -2.20);
-      muscleShell.add(tl);
-    }
-
-    // Twin titanium rear exhaust pipes + dynamic nitro boost flame cones (shared)
-    const boostFlames: THREE.Mesh[] = [];
-    const flameGeo = this.trackGeo(new THREE.ConeGeometry(0.11, 0.86, 12));
-    flameGeo.rotateX(-Math.PI / 2);
-    for (const sx of [-0.46, 0.46]) {
-      const pipe = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.072, 0.082, 0.22, 14)), chromeMat);
-      pipe.rotation.x = Math.PI / 2;
-      pipe.position.set(sx, 0.30, -2.18);
-      chassis.add(pipe);
-
-      const flame = new THREE.Mesh(flameGeo, flameMat);
-      flame.position.set(sx, 0.30, -2.66);
-      flame.visible = false;
-      chassis.add(flame);
-      boostFlames.push(flame);
-    }
-
-    // 4 Wide Deep-Dish Sports Wheels (front pair steerable, all 4 spinning!)
-    const wheels: THREE.Object3D[] = [];
-    const steerPivots: THREE.Object3D[] = [];
-    const makeCarWheel = () => {
-      const wg = new THREE.Group();
-      const tire = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.38, 0.38, 0.30, 24)), tireMat);
-      tire.rotation.z = Math.PI / 2;
-      tire.castShadow = true;
-      wg.add(tire);
-      const outerLip = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.27, 0.27, 0.31, 18)), chromeMat);
-      outerLip.rotation.z = Math.PI / 2;
-      wg.add(outerLip);
-      const rim = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.24, 0.24, 0.318, 16)), rimMat);
-      rim.rotation.z = Math.PI / 2;
-      wg.add(rim);
-      const spokeGeo = this.trackGeo(new THREE.BoxGeometry(0.328, 0.44, 0.052));
-      for (let i = 0; i < 5; i++) {
-        const sp = new THREE.Mesh(spokeGeo, rimMat);
-        sp.rotation.x = (i / 5) * Math.PI;
-        wg.add(sp);
-      }
-      const caliper = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.16, 0.18, 0.10)), caliperMat);
-      caliper.position.set(0, 0.08, -0.14);
-      wg.add(caliper);
-      return wg;
-    };
-
-    const wheelCoords: Array<{ x: number; z: number; front: boolean }> = [
-      { x: -0.97, z: 1.30, front: true },
-      { x: 0.97, z: 1.30, front: true },
-      { x: -0.99, z: -1.26, front: false },
-      { x: 0.99, z: -1.26, front: false },
-    ];
-    for (const wc of wheelCoords) {
-      const pivot = new THREE.Group();
-      pivot.position.set(wc.x, 0.38, wc.z);
-      const wheel = makeCarWheel();
-      pivot.add(wheel);
-      chassis.add(pivot);
-      wheels.push(wheel);
-      if (wc.front) steerPivots.push(pivot);
-    }
-
-    // Wide neon street underglow puddle beneath the car (dynamically recolored per skin)
-    const glowTex = this.getOrCreateCarGlow('#2563eb');
-    const groundGlowMat = this.trackMat(
-      new THREE.MeshBasicMaterial({
-        map: glowTex,
-        transparent: true,
-        opacity: 0.46,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-      }),
-    );
-    const groundGlow = new THREE.Mesh(this.trackGeo(new THREE.PlaneGeometry(2.75, 4.9)), groundGlowMat);
-    groundGlow.rotation.x = -Math.PI / 2;
-    groundGlow.position.set(0, 0.025, 0);
-    root.add(groundGlow);
-
-    this.carSkinHandles = {
-      shells: {
-        apex: apexShell,
-        skyline_r34: skylineShell,
-        muscle_gt: muscleShell,
-      },
-      topPaintMats: {
-        apex: apexPaintMat,
-        skyline_r34: skylineTopMat,
-        muscle_gt: muscleTopMat,
-      },
-      sidePaintMats: {
-        apex: apexPaintMat,
-        skyline_r34: skylineSideMat,
-        muscle_gt: muscleSideMat,
-      },
-      rimMat,
-      caliperMat,
-      muscleHaloMat,
-      muscleSplitterStruts,
-      muscleSplitterAccent,
-      groundGlowMat,
-    };
-
-    return {
-      root,
-      chassis,
-      wheels,
-      steerPivots,
-      steeringWheel,
-      boostFlames,
-      hoverRings: [],
-      groundGlow,
-    };
+    (['cycle', 'scooter', 'hoverboard'] as LightRideId[]).forEach((k) => {
+      this.lightModels[k].root.visible = false;
+    });
+    built.root.visible = true;
+    this.activeId = isBikeId(carId) ? 'supercar' : carId === 'mustang500' ? 'mustang' : 'gtr';
   }
 
-  private getOrCreateCarLivery(skinId: CarSkinId, variant: 'top' | 'side'): THREE.CanvasTexture {
-    const key = `${skinId}_${variant}`;
-    const existing = this.carLiveryCache.get(key);
-    if (existing) return existing;
-    const tex = this.trackTex(createCarSkinLiveryTexture(skinId, variant));
-    this.carLiveryCache.set(key, tex);
-    return tex;
+  public applyStudioSkin(skin: CarSkinConfig): void {
+    this.activeStudioSkin = { ...skin };
+    saveCarSkinConfig(this.activeCarId, this.activeStudioSkin);
+    if (this.studioHandle && this.studioBuiltCarId === this.activeCarId) {
+      applyCarSkinToHandle(
+        this.studioHandle,
+        this.activeStudioSkin,
+        this.ensureSharedVehicleTextures(),
+        this.studioSkinTracker,
+      );
+      this.applyEnvMapToHandle(this.studioHandle, true);
+    }
   }
 
-  private getOrCreateCarGlow(hexColor: string): THREE.CanvasTexture {
-    const existing = this.carGlowCache.get(hexColor);
-    if (existing) return existing;
-    const tex = this.trackTex(createGroundGlowTexture(hexColor));
-    this.carGlowCache.set(hexColor, tex);
-    return tex;
+  public getActiveCarId(): CarId {
+    return this.activeCarId;
   }
 
+  public getActiveStudioSkin(): CarSkinConfig {
+    return { ...this.activeStudioSkin };
+  }
+
+  public isActiveStudioBike(): boolean {
+    return this.activeId !== null && !isLightRide(this.activeId) && isBikeId(this.activeCarId);
+  }
+
+  // Legacy skin selector compatibility (maps onto redesigned vehicles cleanly)
   public setCarSkin(skinId: CarSkinId): void {
     const spec = CAR_SKINS[skinId] ?? CAR_SKINS.skyline_ff_silver_blue;
     this.activeCarSkin = spec.id;
-    const handles = this.carSkinHandles;
-    if (!handles) return;
-
-    // Show only the selected car family's 3D composite shell
-    (Object.keys(handles.shells) as CarModelFamily[]).forEach((fam) => {
-      handles.shells[fam].visible = fam === spec.family;
-    });
-
-    // Apply matching top & side clearcoat livery textures
-    const topTex = this.getOrCreateCarLivery(spec.id, 'top');
-    const sideTex = this.getOrCreateCarLivery(spec.id, 'side');
-    const topMat = handles.topPaintMats[spec.family];
-    const sideMat = handles.sidePaintMats[spec.family];
-    if (topMat.map !== topTex) {
-      topMat.map = topTex;
-      topMat.needsUpdate = true;
+    const mappedCar: CarId =
+      spec.id === 'skyline_ff_silver_blue'
+        ? 'skyline34'
+        : spec.id === 'apex_crimson'
+          ? 'gtr15'
+          : 'mustang500';
+    const skin = loadSavedCarSkinConfig(mappedCar);
+    if (spec.id === 'muscle_bumblebee_yellow') {
+      skin.bodyColor = '#f59e0b';
+      skin.accentColor = '#111827';
+      skin.livery = 'twin-stripe';
+      skin.finish = 'gloss';
+    } else if (spec.id === 'muscle_srt_white_red') {
+      skin.bodyColor = '#f1f5f9';
+      skin.accentColor = '#dc2626';
+      skin.livery = 'center-stripe';
+      skin.finish = 'gloss';
+    } else if (spec.id === 'muscle_srt_acid_lime') {
+      skin.bodyColor = '#a3e635';
+      skin.accentColor = '#0f172a';
+      skin.livery = 'stealth-camo';
+      skin.finish = 'satin';
     }
-    if (sideMat.map !== sideTex) {
-      sideMat.map = sideTex;
-      sideMat.needsUpdate = true;
+    if (this.activeId && !isLightRide(this.activeId)) {
+      this.setStudioVehicle(mappedCar, skin);
+    } else {
+      this.activeCarId = mappedCar;
+      this.activeStudioSkin = skin;
+      saveActiveCarId(mappedCar);
+      saveCarSkinConfig(mappedCar, skin);
     }
-
-    // Update wheel rims, brake calipers, halo headlight glow, splitter struts & underglow
-    handles.rimMat.color.set(spec.rimHex);
-    handles.caliperMat.color.set(spec.caliperHex);
-    handles.muscleHaloMat.color.set(spec.headlightHex);
-    handles.muscleHaloMat.emissive.set(spec.headlightHex);
-    handles.muscleSplitterStruts.visible = spec.hasSplitterStruts;
-    handles.muscleSplitterAccent.visible = spec.id === 'muscle_srt_white_red';
-    handles.groundGlowMat.map = this.getOrCreateCarGlow(spec.underglowHex);
-    handles.groundGlowMat.needsUpdate = true;
   }
 
   public getCarSkin(): CarSkinId {
     return this.activeCarSkin;
   }
 
-  public setActiveVehicle(id: SakuraVehicleId | null): void {
+  public getMustangSkin(): MustangSkinId {
+    return 'muscle_bumblebee_yellow';
+  }
+
+  public setActiveVehicle(id: SakuraVehicleId | null, preserveStudioCar = false): void {
     this.activeId = id;
-    (Object.keys(this.models) as SakuraVehicleId[]).forEach((k) => {
-      this.models[k].root.visible = k === id;
+    (['cycle', 'scooter', 'hoverboard'] as LightRideId[]).forEach((k) => {
+      this.lightModels[k].root.visible = k === id;
     });
+
     if (!id) {
+      if (this.studioHandle) this.studioHandle.root.visible = false;
       this.smoothSteer = 0;
       this.smoothRoll = 0;
       this.smoothPitch = 0;
+      return;
     }
+
+    if (isLightRide(id)) {
+      if (this.studioHandle) this.studioHandle.root.visible = false;
+      return;
+    }
+
+    let targetCarId: CarId = this.activeCarId;
+    if (!preserveStudioCar) {
+      if (id === 'gtr') targetCarId = 'skyline34';
+      else if (id === 'mustang') targetCarId = 'mustang500';
+      else if (id === 'supercar') targetCarId = this.activeCarId || 'gtr15';
+    }
+    this.activeCarId = targetCarId;
+    saveActiveCarId(targetCarId);
+    this.activeStudioSkin = loadSavedCarSkinConfig(targetCarId);
+    const built = this.ensureStudioHandleBuilt(targetCarId, this.activeStudioSkin);
+    built.root.visible = true;
   }
 
   public getActiveVehicle(): SakuraVehicleId | null {
     return this.activeId;
   }
 
-  /**
-   * Updates vehicle transform, spinning wheels, steering forks/wheels, hoverboard levitation,
-   * drift banking lean, and nitro boost flames, and returns the exact synced Roblox R15 rider pose.
-   */
-  public update(
-    dt: number,
-    worldPos: THREE.Vector3,
-    bodyYaw: number,
-    horizSpeed: number,
-    steerInput: number, // -1 (right) .. +1 (left)
-    boosting: boolean,
-  ): VehicleRiderPoseResult | null {
-    if (!this.activeId) return null;
-    const id = this.activeId;
-    const m = this.models[id];
+  private spawnSmokePuff(
+    wx: number,
+    wy: number,
+    wz: number,
+    vx: number,
+    vy: number,
+    vz: number,
+    intensity: number,
+  ): void {
+    const p = this.smokePool[this.smokeCursor];
+    this.smokeCursor = (this.smokeCursor + 1) % this.smokePool.length;
+    p.sprite.position.set(wx, wy, wz);
+    p.vx = vx;
+    p.vy = vy;
+    p.vz = vz;
+    p.age = 0;
+    p.life = 0.52 + intensity * 0.34;
+    p.startScale = 0.42 + intensity * 0.24;
+    p.endScale = 1.65 + intensity * 1.15;
+    p.baseOpacity = Math.min(0.66, 0.24 + intensity * 0.42);
+    p.sprite.scale.set(p.startScale, p.startScale, 1);
+    p.mat.opacity = p.baseOpacity;
+    p.sprite.visible = true;
+  }
 
-    this.group.position.copy(worldPos);
-    this.group.rotation.y = bodyYaw;
-
-    const speedNorm = Math.min(1, horizSpeed / 30);
-    this.smoothSteer = THREE.MathUtils.damp(this.smoothSteer, THREE.MathUtils.clamp(steerInput, -1, 1), 12, dt);
-
-    // Wheel spin & bicycle pedal crank rotation
-    const wheelRadius = id === 'scooter' ? 0.22 : 0.37;
-    this.wheelSpinRad += (horizSpeed / wheelRadius) * dt;
-    for (const w of m.wheels) {
-      w.rotation.x = this.wheelSpinRad;
-    }
-    for (const sp of m.steerPivots) {
-      sp.rotation.y = this.smoothSteer * (id === 'supercar' ? 0.42 : 0.36);
-    }
-    if (m.steeringWheel) {
-      m.steeringWheel.rotation.z = -this.smoothSteer * 0.95;
-    }
-    if (m.crankPivot) {
-      this.crankRad += (horizSpeed * 1.45 + 0.35) * dt;
-      m.crankPivot.rotation.x = this.crankRad;
-    }
-
-    // Dynamic chassis lean / hover bob / boost pitch
-    this.hoverPhase += dt * (boosting ? 6.5 : 4.2);
-    const hoverLift = id === 'hoverboard' ? 0.34 + Math.sin(this.hoverPhase) * 0.055 : 0;
-    const targetRoll =
-      id === 'supercar'
-        ? -this.smoothSteer * 0.045 * speedNorm
-        : id === 'hoverboard'
-          ? -this.smoothSteer * 0.26 * (0.35 + speedNorm * 0.65)
-          : -this.smoothSteer * 0.18 * speedNorm;
-    const targetPitch = boosting ? -0.055 : horizSpeed > 2 ? -0.02 * speedNorm : 0;
-
-    this.smoothRoll = THREE.MathUtils.damp(this.smoothRoll, targetRoll, 10, dt);
-    this.smoothPitch = THREE.MathUtils.damp(this.smoothPitch, targetPitch, 10, dt);
-
-    m.chassis.position.y = hoverLift;
-    m.chassis.rotation.z = this.smoothRoll;
-    m.chassis.rotation.x = this.smoothPitch;
-
-    // Pulse hoverboard thruster rings & ground glow
-    for (let i = 0; i < m.hoverRings.length; i++) {
-      const pulse = 0.92 + Math.sin(this.hoverPhase * 1.8 + i * 1.5) * 0.12 + (boosting ? 0.18 : 0);
-      m.hoverRings[i].scale.setScalar(pulse);
-    }
-    if (m.groundGlow) {
-      const glowScale = 0.94 + Math.sin(this.hoverPhase * 1.4) * 0.06 + (boosting ? 0.16 : 0);
-      m.groundGlow.scale.set(glowScale, glowScale, 1);
-    }
-
-    // Speed/boost reactive nitro flame cones
-    for (const flame of m.boostFlames) {
-      const showFlame = id === 'hoverboard' ? horizSpeed > 1.5 || boosting : boosting || horizSpeed > 24;
-      flame.visible = showFlame;
-      if (showFlame) {
-        const flicker = 0.85 + Math.sin(this.hoverPhase * 9.0) * 0.22;
-        const lenScale = (boosting ? 1.55 : 0.72 + speedNorm * 0.5) * flicker;
-        flame.scale.set(boosting ? 1.2 : 0.9, boosting ? 1.2 : 0.9, lenScale);
+  public updateSmokePool(dt: number): void {
+    for (let i = 0; i < this.smokePool.length; i++) {
+      const p = this.smokePool[i];
+      if (!p.sprite.visible) continue;
+      p.age += dt;
+      if (p.age >= p.life) {
+        p.sprite.visible = false;
+        p.mat.opacity = 0;
+        continue;
       }
+      const u = p.age / p.life;
+      p.sprite.position.x += p.vx * dt;
+      p.sprite.position.y += p.vy * dt;
+      p.sprite.position.z += p.vz * dt;
+      p.vx *= 0.94;
+      p.vz *= 0.94;
+      const sc = p.startScale + (p.endScale - p.startScale) * u;
+      p.sprite.scale.set(sc, sc, 1);
+      p.mat.opacity = p.baseOpacity * (1 - u) * (1 - u);
     }
+  }
 
-    // Build zero-GC synchronized Roblox R15 rider pose (no per-frame Object.keys allocation)
+  private clearPoseScratch(): RigPoseMap {
     const p = this.poseScratch;
     p.pelvis.x = 0; p.pelvis.y = 0; p.pelvis.z = 0;
     p.waist.x = 0; p.waist.y = 0; p.waist.z = 0;
@@ -1633,12 +974,265 @@ export class SakuraVehicleManager {
     p.rightHip.x = 0; p.rightHip.y = 0; p.rightHip.z = 0;
     p.rightKnee.x = 0; p.rightKnee.y = 0; p.rightKnee.z = 0;
     p.rightAnkle.x = 0; p.rightAnkle.y = 0; p.rightAnkle.z = 0;
+    return p;
+  }
+
+  public update(
+    dt: number,
+    worldPos: THREE.Vector3,
+    bodyYaw: number,
+    horizSpeed: number,
+    steerInput: number, // -1 (right) .. +1 (left)
+    boosting: boolean,
+    carPhys?: CarPhysicsDriveTelemetry,
+  ): VehicleRiderPoseResult | null {
+    this.updateSmokePool(dt);
+    if (!this.activeId) return null;
+    const id = this.activeId;
+
+    this.group.position.copy(worldPos);
+    this.group.rotation.y = bodyYaw;
+
+    const signedSpeed = carPhys ? carPhys.signedSpeed : horizSpeed;
+    const absSpeed = Math.abs(signedSpeed);
+    const speedNorm = Math.min(1, absSpeed / 30);
+    const targetSteer = carPhys ? carPhys.steerVisual : THREE.MathUtils.clamp(steerInput, -1, 1);
+    this.smoothSteer = carPhys
+      ? targetSteer
+      : THREE.MathUtils.damp(this.smoothSteer, targetSteer, 12, dt);
+
+    // =====================================================================
+    // REDESIGNED 34-VEHICLE STUDIO CAR & SUPERBIKE UPDATE
+    // =====================================================================
+    if (!isLightRide(id)) {
+      const handle = this.studioHandle ?? this.ensureStudioHandleBuilt(this.activeCarId, this.activeStudioSkin);
+      handle.root.visible = true;
+      const isBike = Boolean(handle.isBike);
+
+      // 1. Signed wheel roll (forward & reverse) synced to exact wheel radius
+      const radius = Math.max(0.24, handle.wheelRadius);
+      this.wheelSpinRad += (signedSpeed / radius) * dt;
+      for (let i = 0; i < handle.wheelSpinGroups.length; i++) {
+        handle.wheelSpinGroups[i].rotation.x = this.wheelSpinRad;
+      }
+
+      // 2. Front Ackermann wheel steer (or motorcycle front fork + bars steer), works at 0 km/h!
+      const maxSteerRad = isBike ? 0.34 : 0.54;
+      for (let i = 0; i < handle.frontWheels.length; i++) {
+        handle.frontWheels[i].rotation.y = this.smoothSteer * maxSteerRad;
+      }
+
+      // 3. Terrain slope pitch + independent spring suspension (or superbike dynamic cornering lean!)
+      if (carPhys) {
+        handle.root.rotation.x = carPhys.terrainPitch;
+        handle.chassisGroup.position.y = carPhys.suspHeave;
+        if (isBike) {
+          const targetLean = -this.smoothSteer * 0.50 * (0.2 + speedNorm * 0.8);
+          this.smoothRoll = THREE.MathUtils.damp(this.smoothRoll, targetLean, 9.5, dt);
+          handle.chassisGroup.rotation.z = this.smoothRoll;
+          handle.chassisGroup.rotation.x = carPhys.suspPitch * 1.45;
+        } else {
+          handle.chassisGroup.rotation.x = carPhys.suspPitch;
+          handle.chassisGroup.rotation.z = carPhys.suspRoll;
+        }
+
+        const targetTail = carPhys.isBraking ? 6.6 : 2.3;
+        handle.taillightGlowMaterial.emissiveIntensity = THREE.MathUtils.damp(
+          handle.taillightGlowMaterial.emissiveIntensity,
+          targetTail,
+          18,
+          dt,
+        );
+
+        if (handle.reverseLightMaterial) {
+          const targetRev = signedSpeed < -0.25 ? 3.8 : 0.06;
+          handle.reverseLightMaterial.emissiveIntensity = THREE.MathUtils.damp(
+            handle.reverseLightMaterial.emissiveIntensity,
+            targetRev,
+            16,
+            dt,
+          );
+        }
+
+        const smokeStrength = Math.max(carPhys.driftIntensity, carPhys.burnoutIntensity * 0.9);
+        if (smokeStrength > 0.16) {
+          this.smokeSpawnAccum += dt * (14 + smokeStrength * 26);
+          if (this.smokeSpawnAccum >= 1) {
+            this.smokeSpawnAccum = 0;
+            const sinY = Math.sin(bodyYaw);
+            const cosY = Math.cos(bodyYaw);
+            const rearZ = isBike ? -0.78 : -1.32;
+            const lateralOffsets = isBike ? [0] : [-0.88, 0.88];
+            for (const sideX of lateralOffsets) {
+              const wx = worldPos.x + sideX * cosY + rearZ * sinY;
+              const wz = worldPos.z - sideX * sinY + rearZ * cosY;
+              const wy = worldPos.y + 0.16;
+              const jx = (Math.random() - 0.5) * 0.85;
+              const jz = (Math.random() - 0.5) * 0.85;
+              this.spawnSmokePuff(
+                wx,
+                wy,
+                wz,
+                -sinY * 1.4 + jx,
+                0.75 + smokeStrength * 0.85,
+                -cosY * 1.4 + jz,
+                smokeStrength,
+              );
+            }
+          }
+        }
+      } else {
+        handle.root.rotation.x = 0;
+        const targetRoll = isBike
+          ? -this.smoothSteer * 0.44 * (0.2 + speedNorm * 0.8)
+          : -this.smoothSteer * 0.042 * speedNorm;
+        const targetPitch = boosting ? -0.032 : absSpeed > 2 ? -0.012 * speedNorm : 0;
+        this.smoothRoll = THREE.MathUtils.damp(this.smoothRoll, targetRoll, 10, dt);
+        this.smoothPitch = THREE.MathUtils.damp(this.smoothPitch, targetPitch, 10, dt);
+        handle.chassisGroup.position.y = 0;
+        handle.chassisGroup.rotation.z = this.smoothRoll;
+        handle.chassisGroup.rotation.x = this.smoothPitch;
+      }
+
+      // 4. Smooth animated pop-up headlamps (180-Spec JDM, NSX Type-R, FD3S Spirit)
+      const popupTarget = this.activeStudioSkin.popupsOpen ? -0.44 : 0;
+      if (handle.popupLeftPivot) {
+        handle.popupLeftPivot.rotation.x = THREE.MathUtils.damp(
+          handle.popupLeftPivot.rotation.x,
+          popupTarget,
+          10,
+          dt,
+        );
+      }
+      if (handle.popupRightPivot) {
+        handle.popupRightPivot.rotation.x = THREE.MathUtils.damp(
+          handle.popupRightPivot.rotation.x,
+          popupTarget,
+          10,
+          dt,
+        );
+      }
+
+      const p = this.clearPoseScratch();
+
+      if (isBike) {
+        const leanDeg = THREE.MathUtils.radToDeg(this.smoothRoll);
+        const tuck = boosting ? 10 : speedNorm * 6;
+        const bikeSuspPitch = carPhys ? carPhys.suspPitch * 1.45 : this.smoothPitch;
+        const bikeTerrainPitch = carPhys ? carPhys.terrainPitch : 0;
+        const bikeHeave = carPhys ? carPhys.suspHeave : 0;
+
+        // Rider root rolls & pitches around the exact bike ground-contact axis (worldRollZ = smoothRoll),
+        // keeping the hips 100% locked onto the saddle whether banking left, banking right, or climbing hills!
+        p.pelvis.z = 0;
+        p.waist.x = 34 + tuck;
+        p.waist.z = leanDeg * 0.14; // Subtle extra MotoGP upper-body lean INTO the same corner direction
+        p.head.x = -26 - tuck * 0.6;
+        p.head.y = this.smoothSteer * 18;
+        p.head.z = -leanDeg * 0.38; // Keep rider's eyes level with the horizon while banking
+        // Arms reaching forward & slightly inward to grip clip-on handlebars
+        p.leftShoulder.x = -76;
+        p.leftShoulder.y = -14;
+        p.leftShoulder.z = 8;
+        p.leftElbow.x = -24;
+        p.rightShoulder.x = -76;
+        p.rightShoulder.y = 14;
+        p.rightShoulder.z = -8;
+        p.rightElbow.x = -24;
+        // Knees gripping tank sides & shins tucked back onto rearset footpegs
+        p.leftHip.x = -60;
+        p.leftHip.z = 14;
+        p.leftKnee.x = 88;
+        p.rightHip.x = -60;
+        p.rightHip.z = -14;
+        p.rightKnee.x = 88;
+        return {
+          pose: p,
+          rootOffsetY: 0.14,
+          rootOffsetX: 0,
+          rootOffsetZ: 0,
+          rootPitchX: 0,
+          rootYawY: 0,
+          worldOffsetY: bikeHeave,
+          worldOffsetForward: -0.26,
+          worldPitchX: bikeTerrainPitch + bikeSuspPitch,
+          worldRollZ: this.smoothRoll,
+          hideDriver: false,
+        };
+      }
+
+      return {
+        pose: p,
+        rootOffsetY: 0,
+        rootOffsetX: 0,
+        rootOffsetZ: 0,
+        rootPitchX: 0,
+        rootYawY: 0,
+        worldOffsetY: 0,
+        worldOffsetForward: 0,
+        hideDriver: true,
+      };
+    }
+
+    // =====================================================================
+    // LIGHTWEIGHT RIDES (CYCLE / SCOOTER / HOVERBOARD)
+    // =====================================================================
+    const m = this.lightModels[id];
+    const wheelRadius = id === 'scooter' ? 0.22 : 0.35;
+    this.wheelSpinRad += (signedSpeed / wheelRadius) * dt;
+    for (const w of m.wheels) {
+      w.rotation.x = this.wheelSpinRad;
+    }
+    for (const sp of m.steerPivots) {
+      sp.rotation.y = this.smoothSteer * 0.36;
+    }
+    if (m.crankPivot) {
+      this.crankRad += (absSpeed * 1.45 + 0.35) * dt;
+      m.crankPivot.rotation.x = this.crankRad;
+    }
+
+    this.hoverPhase += dt * (boosting ? 6.5 : 4.2);
+    const hoverLift = id === 'hoverboard' ? 0.34 + Math.sin(this.hoverPhase) * 0.055 : 0;
+
+    m.root.rotation.x = 0;
+    const targetRoll =
+      id === 'hoverboard'
+        ? -this.smoothSteer * 0.26 * (0.35 + speedNorm * 0.65)
+        : -this.smoothSteer * 0.18 * speedNorm;
+    const targetPitch = boosting ? -0.055 : absSpeed > 2 ? -0.012 * speedNorm : 0;
+
+    this.smoothRoll = THREE.MathUtils.damp(this.smoothRoll, targetRoll, 10, dt);
+    this.smoothPitch = THREE.MathUtils.damp(this.smoothPitch, targetPitch, 10, dt);
+
+    m.chassis.position.y = hoverLift;
+    m.chassis.rotation.z = this.smoothRoll;
+    m.chassis.rotation.x = this.smoothPitch;
+
+    for (let i = 0; i < m.hoverRings.length; i++) {
+      const pulse = 0.92 + Math.sin(this.hoverPhase * 1.8 + i * 1.5) * 0.12 + (boosting ? 0.18 : 0);
+      m.hoverRings[i].scale.setScalar(pulse);
+    }
+    if (m.groundGlow) {
+      const glowScale = 0.94 + Math.sin(this.hoverPhase * 1.4) * 0.06 + (boosting ? 0.16 : 0);
+      m.groundGlow.scale.set(glowScale, glowScale, 1);
+    }
+
+    for (const flame of m.boostFlames) {
+      const showFlame = id === 'hoverboard' ? absSpeed > 1.5 || boosting : boosting || absSpeed > 28;
+      flame.visible = showFlame;
+      if (showFlame) {
+        const flicker = 0.85 + Math.sin(this.hoverPhase * 9.0) * 0.22;
+        const lenScale = (boosting ? 1.55 : 0.72 + speedNorm * 0.5) * flicker;
+        flame.scale.set(boosting ? 1.2 : 0.9, boosting ? 1.2 : 0.9, lenScale);
+      }
+    }
+
+    const p = this.clearPoseScratch();
 
     if (id === 'cycle') {
       const ped = this.crankRad;
-      const lean = this.smoothSteer * 12;
       p.waist.x = 18;
-      p.waist.z = -lean * 0.4;
+      p.waist.z = 0;
       p.head.x = -12;
       p.head.y = this.smoothSteer * 14;
       p.leftShoulder.x = -54;
@@ -1647,7 +1241,6 @@ export class SakuraVehicleManager {
       p.rightShoulder.x = -54;
       p.rightShoulder.y = 8;
       p.rightElbow.x = -18;
-      // Alternating pedaling legs synced directly to crankset
       p.leftHip.x = -46 - Math.sin(ped) * 28;
       p.leftKnee.x = 54 + Math.cos(ped) * 26;
       p.rightHip.x = -46 + Math.sin(ped) * 28;
@@ -1661,13 +1254,14 @@ export class SakuraVehicleManager {
         rootYawY: 0,
         worldOffsetY: 0.14,
         worldOffsetForward: -0.18,
+        worldPitchX: this.smoothPitch,
+        worldRollZ: this.smoothRoll,
       };
     }
 
     if (id === 'scooter') {
-      const lean = this.smoothSteer * 14;
       p.waist.x = 12 + (boosting ? 8 : 0);
-      p.waist.z = -lean * 0.55;
+      p.waist.z = 0;
       p.head.x = -8;
       p.head.y = this.smoothSteer * 16;
       p.leftShoulder.x = -58;
@@ -1676,7 +1270,6 @@ export class SakuraVehicleManager {
       p.rightShoulder.x = -58;
       p.rightShoulder.z = -8;
       p.rightElbow.x = -24;
-      // Athletic staggered drift-scooter stance on footboard
       p.leftHip.x = -16;
       p.leftKnee.x = 24;
       p.rightHip.x = 10;
@@ -1690,70 +1283,54 @@ export class SakuraVehicleManager {
         rootYawY: 0,
         worldOffsetY: 0.26,
         worldOffsetForward: -0.06,
+        worldPitchX: this.smoothPitch,
+        worldRollZ: this.smoothRoll,
       };
     }
 
-    if (id === 'hoverboard') {
-      const carve = this.smoothSteer * 20;
-      p.waist.x = 10;
-      p.waist.y = -28;
-      p.waist.z = -carve * 0.6;
-      p.head.y = 32 + this.smoothSteer * 14;
-      p.head.x = -6;
-      // Wide surfing balance arms
-      p.leftShoulder.z = 48 + carve * 0.4;
-      p.leftShoulder.x = -14;
-      p.leftElbow.x = -18;
-      p.rightShoulder.z = -48 + carve * 0.4;
-      p.rightShoulder.x = 12;
-      p.rightElbow.x = -18;
-      // Wide crouched snowboard carve stance
-      p.leftHip.z = 16;
-      p.leftHip.x = -20;
-      p.leftKnee.x = 34;
-      p.rightHip.z = -16;
-      p.rightHip.x = -20;
-      p.rightKnee.x = 34;
-      return {
-        pose: p,
-        rootOffsetY: -0.18,
-        rootOffsetX: 0,
-        rootOffsetZ: 0,
-        rootPitchX: 0,
-        rootYawY: 0.58, // Stylish sideways board carve angle!
-        worldOffsetY: hoverLift + 0.09,
-        worldOffsetForward: 0,
-      };
-    }
-
-    // Supercar seated driver pose gripping the steering wheel inside open-top cockpit!
-    p.waist.x = -10;
-    p.head.x = 6;
-    p.head.y = this.smoothSteer * 18;
-    p.leftShoulder.x = -72;
-    p.leftShoulder.y = -12;
-    p.leftElbow.x = -28 + this.smoothSteer * 12;
-    p.rightShoulder.x = -72;
-    p.rightShoulder.y = 12;
-    p.rightElbow.x = -28 - this.smoothSteer * 12;
-    // Legs seated forward inside the cockpit footwell
-    p.leftHip.x = -82;
-    p.leftKnee.x = 26;
-    p.rightHip.x = -82;
-    p.rightKnee.x = 26;
+    // Hoverboard
+    const carve = this.smoothSteer * 20;
+    p.waist.x = 10;
+    p.waist.y = -28;
+    p.waist.z = -carve * 0.6;
+    p.head.y = 32 + this.smoothSteer * 14;
+    p.head.x = -6;
+    p.leftShoulder.z = 48 + carve * 0.4;
+    p.leftShoulder.x = -14;
+    p.leftElbow.x = -18;
+    p.rightShoulder.z = -48 + carve * 0.4;
+    p.rightShoulder.x = 12;
+    p.rightElbow.x = -18;
+    p.leftHip.z = 16;
+    p.leftHip.x = -20;
+    p.leftKnee.x = 34;
+    p.rightHip.z = -16;
+    p.rightHip.x = -20;
+    p.rightKnee.x = 34;
     return {
       pose: p,
-      rootOffsetY: -0.82,
+      rootOffsetY: -0.18,
       rootOffsetX: 0,
       rootOffsetZ: 0,
       rootPitchX: 0,
-      rootYawY: 0,
-      worldOffsetY: 0.26,
-      worldOffsetForward: -0.22,
+      rootYawY: 0.58,
+      worldOffsetY: hoverLift + 0.09,
+      worldOffsetForward: 0,
     };
   }
 
   public dispose(): void {
+    if (this.studioHandle) {
+      this.group.remove(this.studioHandle.root);
+      this.studioHandle.dispose();
+      this.studioHandle = null;
+      this.studioBuiltCarId = null;
+    }
+    disposeAppliedSkinTracker(this.studioSkinTracker);
+    if (this.sharedVehicleTextures) {
+      this.sharedVehicleTextures.dispose();
+      this.sharedVehicleTextures = null;
+    }
     for (const g of this.ownedGeos) g.dispose();
     for (const m of this.ownedMats) m.dispose();
     for (const t of this.ownedTexs) t.dispose();

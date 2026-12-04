@@ -12,18 +12,26 @@ import type {
 import { createZeroPose } from '../types/rig';
 import { evaluateAnimationFrame } from '../three/animations';
 import { RobloxCharacterRig } from '../three/robloxRig';
-import { SakuraVehicleManager } from '../three/sakuraVehicles';
+import { SakuraVehicleManager, type CarPhysicsDriveTelemetry } from '../three/sakuraVehicles';
+import { RealisticCarPhysics } from '../three/carPhysicsEngine';
+import { CarAudioSynth } from '../three/carAudioSynth';
+import { CARS } from '../three/vehicles/carCatalog';
+import { getStudioVehicleDriveProfile } from '../three/vehicles/skinApplier';
+import type { CarId, CarSkinConfig } from '../three/vehicles/types';
 import {
   buildVikikiWorld,
   evaluateVikikiAtmosphere,
   VIKIKI_FAST_TRAVEL_SPOTS,
+  VIKIKI_WORLD_HALF,
+  type ShaderStyle,
   type VikikiInteractable,
   type VikikiTimePreset,
 } from '../three/vikikiWorld';
-import { disposeVikikiTextureCache } from '../three/vikikiTextures';
+import { createCoastalPostPipeline } from '../three/vikiki/postProcessing';
 import {
   computeCameraSensitivityScale,
   computeTouchSensitivityRad,
+  mobileDriveInput,
   mobileInput,
   resetMobileInput,
 } from '../three/mobileInputBus';
@@ -31,13 +39,20 @@ import { computeEffectivePixelRatio, type GraphicsSettings } from '../types/grap
 
 export interface VikikiHudSnapshot {
   zoneName: string;
-  phaseLabel: 'Summer Day' | 'Golden Sunset' | 'Coastal Night';
+  phaseLabel: 'Summer Day' | 'Coastal Morning' | 'Golden Sunset' | 'Coastal Night';
+  shaderStyle: ShaderStyle;
   perspective: CameraPerspective;
   activeVehicle: SakuraVehicleId | null;
   activeCarSkin: CarSkinId;
+  activeCarId?: CarId;
+  activeCarSkinConfig?: CarSkinConfig;
   speedKmh: number;
+  carGear?: number; // 0 = R, 1..6
+  carRpm?: number; // 0..1
+  carDrifting?: boolean;
   isRidingTrain: boolean;
   isSitting: boolean;
+  isSwimming?: boolean;
   onSkyDeck: boolean;
   nearbyInteractable: VikikiInteractable | null;
   toastMessage: string | null;
@@ -52,6 +67,9 @@ export interface VikikiHudSnapshot {
 export interface VikikiCommandBridge {
   selectVehicle: (vehicle: SakuraVehicleId | null) => void;
   selectCarSkin: (skin: CarSkinId) => void;
+  selectStudioVehicle: (carId: CarId, skin?: CarSkinConfig) => void;
+  updateStudioSkin: (patch: Partial<CarSkinConfig>) => void;
+  cycleShaderStyle: () => void;
   togglePerspective: () => void;
   triggerJump: () => void;
   triggerInteract: () => void;
@@ -212,9 +230,11 @@ export function VikikiViewport(props: VikikiViewportProps) {
   const rigRef = useRef<RobloxCharacterRig | null>(null);
   const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
   const soundRef = useRef<VikikiSoundSynth | null>(null);
+  const carAudioRef = useRef<CarAudioSynth | null>(null);
 
   useEffect(() => {
     soundRef.current?.setMuted(props.audioMuted);
+    carAudioRef.current?.setMuted(props.audioMuted);
   }, [props.audioMuted]);
 
   useEffect(() => {
@@ -304,45 +324,39 @@ export function VikikiViewport(props: VikikiViewportProps) {
     renderer.toneMappingExposure = initialAtmo.exposure;
 
     const scene = new THREE.Scene();
-    const bgColor = new THREE.Color(initialAtmo.skyHorizonHex);
-    scene.background = bgColor;
-    const fog = new THREE.FogExp2(initialAtmo.fogHex, 0.00058);
-    scene.fog = fog;
 
-    // Studio environment map for crisp metallic bike frames, lighthouse glass, and ocean reflections
+    // Studio environment map for crisp metallic paint & glass (strictly 0 on world at night so roads never glare!)
     const pmrem = new THREE.PMREMGenerator(renderer);
     const envRT = pmrem.fromScene(new RoomEnvironment(), 0.04);
     scene.environment = envRT.texture;
-    scene.environmentIntensity = 0.48;
+    scene.environmentIntensity =
+      0.16 * initialAtmo.dayFactor + 0.08 * initialAtmo.sunsetFactor;
     pmrem.dispose();
 
-    const camera = new THREE.PerspectiveCamera(64, width / height, 0.15, 2200);
+    const camera = new THREE.PerspectiveCamera(64, width / height, 0.15, 2800);
     scene.add(camera);
 
-    const hemiLight = new THREE.HemisphereLight(
-      initialAtmo.hemiSkyHex,
-      initialAtmo.hemiGroundHex,
-      initialAtmo.hemiIntensity,
+    // Build 2 km x 2 km Shiozaki / Vikiki Coastal Open World (owns sky dome, fog & directional/hemi/bounce lights)
+    const world = buildVikikiWorld(scene, renderer, isSoftwareGl, {
+      qualityTier: initialGfx.preset,
+      isMobileTouch,
+      shadowsEnabled: initialShadows,
+    });
+    world.setAtmosphere(initialAtmo.tod);
+
+    const postPipeline = createCoastalPostPipeline(
+      renderer,
+      scene,
+      camera,
+      width,
+      height,
+      isSoftwareGl,
     );
-    scene.add(hemiLight);
-
-    const sunLight = new THREE.DirectionalLight(initialAtmo.sunHex, initialAtmo.sunIntensity);
-    sunLight.position.set(initialAtmo.sunDir.x, initialAtmo.sunDir.y, initialAtmo.sunDir.z);
-    sunLight.castShadow = initialShadows;
-    sunLight.shadow.mapSize.set(1024, 1024);
-    sunLight.shadow.camera.near = 5;
-    sunLight.shadow.camera.far = 420;
-    sunLight.shadow.camera.left = -120;
-    sunLight.shadow.camera.right = 120;
-    sunLight.shadow.camera.top = 120;
-    sunLight.shadow.camera.bottom = -120;
-    sunLight.shadow.bias = -0.0005;
-    scene.add(sunLight);
-    scene.add(sunLight.target);
-
-    // Build 1.6 km x 1.6 km Vikiki Coastal Open World!
-    const world = buildVikikiWorld(maxAniso);
-    scene.add(world.root);
+    let shaderStyle: ShaderStyle =
+      isSoftwareGl || isMobileTouch || initialGfx.preset === 'low' ? 'original' : 'realistic';
+    world.setShaderStyle(shaderStyle);
+    postPipeline.setShaderStyle(shaderStyle);
+    postPipeline.setAtmosphere(initialAtmo.tod, world.getSunPosition());
 
     // Player Avatar Rig
     const playerRig = new RobloxCharacterRig();
@@ -363,9 +377,19 @@ export function VikikiViewport(props: VikikiViewportProps) {
     scene.add(playerRig.root);
     rigRef.current = playerRig;
 
-    // Rideable Coastal Vehicles (Bicycle, Scooter, Hoverboard, Coastal Car)
+    // Rideable Coastal Vehicles (Bicycle, Scooter, Hoverboard, GT-R, Mustang, Supercar)
     const vehicleManager = new SakuraVehicleManager();
+    vehicleManager.setEnvironmentMap(
+      envRT.texture,
+      0.92 * initialAtmo.dayFactor + 0.68 * initialAtmo.sunsetFactor + 0.4 * initialAtmo.nightFactor,
+    );
     scene.add(vehicleManager.group);
+    scene.add(vehicleManager.smokeGroup);
+
+    const carPhysics = new RealisticCarPhysics();
+    const carAudio = new CarAudioSynth();
+    carAudio.setMuted(propsRef.current.audioMuted);
+    carAudioRef.current = carAudio;
 
     const sound = new VikikiSoundSynth();
     sound.setMuted(propsRef.current.audioMuted);
@@ -375,37 +399,61 @@ export function VikikiViewport(props: VikikiViewportProps) {
       renderer.compile(scene, camera);
     }
 
-    // Spawn at Iconic Shinkai Slope Overlook (facing South toward Bay, Enoden Train & Sea Candle!)
+    // Spawn at Iconic Anime Bay Overlook (facing South toward Shiozaki Bay, Enoden Tram & Enomura Island!)
     const startSpot = VIKIKI_FAST_TRAVEL_SPOTS[0];
-    const playerPos = new THREE.Vector3(
-      startSpot.x,
-      world.getGroundHeightAt(startSpot.x, startSpot.z),
-      startSpot.z,
-    );
+    const startY =
+      startSpot.preserveY && startSpot.y !== undefined
+        ? startSpot.y
+        : world.getGroundHeightAt(startSpot.x, startSpot.z, startSpot.y);
+    const playerPos = new THREE.Vector3(startSpot.x, startY, startSpot.z);
     let velY = 0;
     let isGrounded = true;
-    let yaw = startSpot.yaw; // 0 = looking South (+Z) down the coastal hill toward Vikiki Bay!
-    let pitch = -0.1;
+    let isSwimming = false;
+    let wasCameraUnderwater = false;
+    let yaw = startSpot.yaw;
+    let pitch = startSpot.pitch ?? -0.105;
     let bodyYaw = yaw;
     let perspective: CameraPerspective = 'tpp';
     let activeVehicle: SakuraVehicleId | null = null;
     let activeCarSkin: CarSkinId = vehicleManager.getCarSkin();
     let vehicleSpeed = 0;
     let vehicleSteerVisual = 0;
-    let vehicleWheelAngle = 0;
+    let carTerrainPitch = 0;
+    let lastManualLookMs = 0;
+    let carHudGear = 1;
+    let carHudRpm = 0.14;
+    let carHudDrifting = false;
+    const carTelemetryScratch: CarPhysicsDriveTelemetry = {
+      signedSpeed: 0,
+      steerVisual: 0,
+      isBraking: false,
+      driftIntensity: 0,
+      burnoutIntensity: 0,
+      suspPitch: 0,
+      suspRoll: 0,
+      suspHeave: 0,
+      terrainPitch: 0,
+    };
+    const isFourWheelCarId = (v: SakuraVehicleId | null): boolean =>
+      v === 'gtr' || v === 'mustang' || v === 'supercar';
     let isRidingTrain = false;
     let isSitting = false;
     let sitYaw = 0;
     let ramuneBoostTimer = 0;
     let boostBtnHeld = false;
     let animTime = 0;
-    let toastMessage: string | null = 'Welcome to Vikiki Coast (1.6 km × 1.6 km) — Ride a bike or board the Enoden train!';
+    let toastMessage: string | null =
+      'Welcome to Vikiki Coast (2 km × 2 km) — Explore 45 roads, University, Downtown & Shiozaki Bay!';
     let toastTimer = 5.5;
     let pointerLocked = false;
     let draggingMouse = false;
     let lastMouseX = 0;
     let lastMouseY = 0;
-    let currentCamPos = new THREE.Vector3(playerPos.x, playerPos.y + 4, playerPos.z - 6);
+    const currentCamPos = new THREE.Vector3(
+      playerPos.x - Math.sin(yaw) * 5.2,
+      playerPos.y + 2.6,
+      playerPos.z - Math.cos(yaw) * 5.2,
+    );
 
     const showToast = (msg: string, sec = 4.0) => {
       toastMessage = msg;
@@ -421,7 +469,8 @@ export function VikikiViewport(props: VikikiViewportProps) {
       if (code === 'Space' && isGrounded && !isRidingTrain) {
         if (isSitting) {
           isSitting = false;
-        } else {
+        } else if (!isFourWheelCarId(activeVehicle)) {
+          // For 4-wheel cars, Space is Handbrake Drift!
           velY = activeVehicle ? 7.6 : 8.8;
           isGrounded = false;
         }
@@ -431,7 +480,7 @@ export function VikikiViewport(props: VikikiViewportProps) {
         performInteract();
       } else if (code === 'KeyB') {
         sound.playBell(1560, true);
-        showToast('Ring-ring! Coastal bicycle bell', 1.8);
+        showToast('Ring-ring! Coastal horn', 1.8);
       } else if (code === 'Digit1') {
         selectVehicle(null);
       } else if (code === 'Digit2') {
@@ -441,6 +490,10 @@ export function VikikiViewport(props: VikikiViewportProps) {
       } else if (code === 'Digit4') {
         selectVehicle('hoverboard');
       } else if (code === 'Digit5') {
+        selectVehicle('gtr');
+      } else if (code === 'Digit6') {
+        selectVehicle('mustang');
+      } else if (code === 'Digit7') {
         selectVehicle('supercar');
       }
     };
@@ -453,14 +506,23 @@ export function VikikiViewport(props: VikikiViewportProps) {
       isSitting = false;
       activeVehicle = activeVehicle === v ? null : v;
       vehicleSpeed = 0;
+      carTerrainPitch = 0;
+      if (isFourWheelCarId(activeVehicle)) {
+        carPhysics.reset(bodyYaw, 0, 0);
+      }
       vehicleManager.setActiveVehicle(activeVehicle);
       if (activeVehicle) {
         const displayName =
-          activeVehicle === 'supercar'
-            ? CAR_SKINS[activeCarSkin].name
+          activeVehicle === 'mustang'
+            ? CAR_SKINS[vehicleManager.getMustangSkin()].name
             : SAKURA_VEHICLES[activeVehicle].name;
         sound.playBell(1320, false);
-        showToast(`Mounted ${displayName} — Shift to boost, B for bell`, 2.8);
+        showToast(
+          isFourWheelCarId(activeVehicle)
+            ? `${displayName} — W/S Throttle & Brake · A/D Steer · Space Drift · Shift Nitro`
+            : `Mounted ${displayName} — Shift to boost, B for bell`,
+          3.2,
+        );
       } else {
         showToast('Walking on foot', 1.8);
       }
@@ -471,7 +533,41 @@ export function VikikiViewport(props: VikikiViewportProps) {
       activeCarSkin = skinId;
       vehicleManager.setCarSkin(skinId);
       saveCarSkin(skinId);
+      const targetVehicle = CAR_SKINS[skinId].vehicleId;
+      if (activeVehicle !== targetVehicle) {
+        isRidingTrain = false;
+        isSitting = false;
+        activeVehicle = targetVehicle;
+        carPhysics.reset(bodyYaw, carPhysics.vx, carPhysics.vz);
+        vehicleManager.setActiveVehicle(targetVehicle, true);
+      }
       showToast(`Car skin: ${CAR_SKINS[skinId].name}`, 2.4);
+    };
+
+    const selectStudioVehicle = (carId: CarId, skinOverride?: CarSkinConfig) => {
+      if (!(carId in CARS)) return;
+      isRidingTrain = false;
+      isSitting = false;
+      const wasCar = isFourWheelCarId(activeVehicle);
+      vehicleManager.setStudioVehicle(carId, skinOverride);
+      activeVehicle = vehicleManager.getActiveVehicle();
+      carTerrainPitch = 0;
+      if (!wasCar) {
+        carPhysics.reset(bodyYaw, 0, 0);
+      } else {
+        carPhysics.reset(bodyYaw, carPhysics.vx, carPhysics.vz);
+      }
+      const meta = CARS[carId];
+      sound.playBell(1320, false);
+      showToast(
+        `${meta.fullName} (${meta.horsepower}) — W/S Gas & Brake · A/D Steer · Space Drift · Shift Boost`,
+        3.4,
+      );
+    };
+
+    const updateStudioSkin = (patch: Partial<CarSkinConfig>) => {
+      const nextSkin: CarSkinConfig = { ...vehicleManager.getActiveStudioSkin(), ...patch };
+      vehicleManager.applyStudioSkin(nextSkin);
     };
 
     const performInteract = () => {
@@ -492,7 +588,8 @@ export function VikikiViewport(props: VikikiViewportProps) {
         if (isRidingTrain) {
           isRidingTrain = false;
           world.getTrainTransform(_trainPos);
-          playerPos.set(_trainPos.x, 2.75, _trainPos.z + 5.2);
+          const exitY = world.getGroundHeightAt(_trainPos.x, _trainPos.z + 5.2, _trainPos.y + 1.5);
+          playerPos.set(_trainPos.x, exitY + 0.15, _trainPos.z + 5.2);
           showToast('Stepped off the Vikiki-Enoden Coastal Train', 2.6);
         } else {
           activeVehicle = null;
@@ -515,7 +612,7 @@ export function VikikiViewport(props: VikikiViewportProps) {
         showToast(`Omikuji Fortune: ${fortune}`, 5.2);
       } else if (near.kind === 'harbor_bell') {
         sound.playShrineBell();
-        showToast('Harbor fog bell echoes across West Cape Marina & Vikiki Bay!', 3.8);
+        showToast('Harbor fog bell echoes across Shiozaki Harbor & Bay!', 3.8);
       } else if (near.kind === 'vending') {
         sound.playPop();
         ramuneBoostTimer = 25;
@@ -533,20 +630,6 @@ export function VikikiViewport(props: VikikiViewportProps) {
         bodyYaw = sitYaw;
         yaw = sitYaw;
         showToast('Relaxing with a coastal breeze — Move or press Space / E to stand up', 3.4);
-      } else if (near.kind === 'seacandle_up') {
-        activeVehicle = null;
-        vehicleManager.setActiveVehicle(null);
-        playerPos.set(0, 82.1, 445 - 6.5);
-        velY = 0;
-        yaw = Math.PI; // Look back over the 330m Sea Bridge, crescent bay & coastal hillside!
-        pitch = -0.14;
-        sound.playTrainChime();
-        showToast('Welcome to the 82m Sea Candle Sky Observatory! 360° Vikiki panorama.', 4.5);
-      } else if (near.kind === 'seacandle_down') {
-        playerPos.set(0, world.getGroundHeightAt(0, 424), 424);
-        velY = 0;
-        sound.playPop();
-        showToast('Returned to Vikiki-Enoshima Island Summit Plaza', 2.8);
       }
     };
 
@@ -556,13 +639,42 @@ export function VikikiViewport(props: VikikiViewportProps) {
       isRidingTrain = false;
       isSitting = false;
       velY = 0;
-      const gy = world.getGroundHeightAt(sp.x, sp.z);
-      playerPos.set(sp.x, gy + 0.15, sp.z);
+      const targetY =
+        sp.preserveY && sp.y !== undefined
+          ? sp.y
+          : world.getGroundHeightAt(sp.x, sp.z, sp.y) + 0.15;
+      playerPos.set(sp.x, targetY, sp.z);
       yaw = sp.yaw;
       bodyYaw = sp.yaw;
-      pitch = -0.08;
+      pitch = sp.pitch ?? -0.08;
+      if (isFourWheelCarId(activeVehicle)) {
+        carPhysics.reset(bodyYaw, 0, 0);
+      }
+      currentCamPos.set(
+        playerPos.x - Math.sin(yaw) * 5.2,
+        playerPos.y + 2.4,
+        playerPos.z - Math.cos(yaw) * 5.2,
+      );
       sound.playPop();
       showToast(`Fast traveled to ${sp.name}`, 2.8);
+    };
+
+    const cycleShaderStyle = () => {
+      shaderStyle =
+        shaderStyle === 'realistic'
+          ? 'aesthetic'
+          : shaderStyle === 'aesthetic'
+            ? 'original'
+            : 'realistic';
+      world.setShaderStyle(shaderStyle);
+      postPipeline.setShaderStyle(shaderStyle);
+      const label =
+        shaderStyle === 'realistic'
+          ? 'Natural Coastal Film'
+          : shaderStyle === 'aesthetic'
+            ? 'Aesthetic Dreamy Glow'
+            : 'Classic Fast PBR';
+      showToast(`Visual Style: ${label}`, 2.4);
     };
 
     // Mouse Look (Pointer Lock OR Click-and-Drag fallback)
@@ -584,6 +696,9 @@ export function VikikiViewport(props: VikikiViewportProps) {
       if (pointerLocked) {
         yaw -= e.movementX * 0.0024 * sensScale;
         pitch = THREE.MathUtils.clamp(pitch - e.movementY * 0.0022 * sensScale, -1.15, 1.15);
+        if (Math.abs(e.movementX) > 1 || Math.abs(e.movementY) > 1) {
+          lastManualLookMs = performance.now();
+        }
       } else if (draggingMouse) {
         const dx = e.clientX - lastMouseX;
         const dy = e.clientY - lastMouseY;
@@ -591,6 +706,9 @@ export function VikikiViewport(props: VikikiViewportProps) {
         lastMouseY = e.clientY;
         yaw -= dx * 0.0042 * sensScale;
         pitch = THREE.MathUtils.clamp(pitch - dy * 0.0038 * sensScale, -1.15, 1.15);
+        if (Math.abs(dx) > 0.5 || Math.abs(dy) > 0.5) {
+          lastManualLookMs = performance.now();
+        }
       }
     };
 
@@ -605,13 +723,16 @@ export function VikikiViewport(props: VikikiViewportProps) {
     propsRef.current.commandRef.current = {
       selectVehicle,
       selectCarSkin,
+      selectStudioVehicle,
+      updateStudioSkin,
+      cycleShaderStyle,
       togglePerspective: () => {
         perspective = perspective === 'tpp' ? 'fpp' : 'tpp';
       },
       triggerJump: () => {
         if (isSitting) {
           isSitting = false;
-        } else if (isGrounded && !isRidingTrain) {
+        } else if (isGrounded && !isRidingTrain && !isFourWheelCarId(activeVehicle)) {
           velY = activeVehicle ? 7.6 : 8.8;
           isGrounded = false;
         }
@@ -645,19 +766,16 @@ export function VikikiViewport(props: VikikiViewportProps) {
       camera.aspect = viewW / viewH;
       camera.updateProjectionMatrix();
       renderer.setSize(viewW, viewH, false);
+      postPipeline.setSize(viewW, viewH, renderer.getPixelRatio());
     };
     const ro = new ResizeObserver(syncSize);
     ro.observe(container);
     window.addEventListener('resize', syncSize);
 
-    // Atmosphere smooth color targets
-    const _tBg = new THREE.Color(initialAtmo.skyHorizonHex);
-    const _tFog = new THREE.Color(initialAtmo.fogHex);
-    const _tHemiSky = new THREE.Color(initialAtmo.hemiSkyHex);
-    const _tHemiGnd = new THREE.Color(initialAtmo.hemiGroundHex);
-    const _tSun = new THREE.Color(initialAtmo.sunHex);
+    // Atmosphere poll state
     let lastAtmoPoll = performance.now();
     let lastPreset = propsRef.current.timePreset;
+    let lastAppliedTod = initialAtmo.tod;
     let targetAtmo = initialAtmo;
 
     // Main Render Loop (with Software WebGL fence pacing)
@@ -709,35 +827,37 @@ export function VikikiViewport(props: VikikiViewportProps) {
         const touchRad = computeTouchSensitivityRad(propsRef.current.graphics.cameraSensitivity, 1);
         yaw -= mobileInput.lookDeltaX * touchRad;
         pitch = THREE.MathUtils.clamp(pitch - mobileInput.lookDeltaY * touchRad, -1.15, 1.15);
+        lastManualLookMs = now;
         mobileInput.lookDeltaX = 0;
         mobileInput.lookDeltaY = 0;
       }
 
-      // Poll & smoothly transition Time-of-Day atmosphere (Summer Day / Golden Sunset / Coastal Night)
+      // Poll & transition Time-of-Day atmosphere (Summer Day / Coastal Morning / Golden Sunset / Coastal Night)
       const preset = propsRef.current.timePreset;
       if (preset !== lastPreset || now - lastAtmoPoll >= 2000) {
         lastPreset = preset;
         lastAtmoPoll = now;
         targetAtmo = evaluateVikikiAtmosphere(preset);
-        _tBg.setHex(targetAtmo.skyHorizonHex);
-        _tFog.setHex(targetAtmo.fogHex);
-        _tHemiSky.setHex(targetAtmo.hemiSkyHex);
-        _tHemiGnd.setHex(targetAtmo.hemiGroundHex);
-        _tSun.setHex(targetAtmo.sunHex);
+        if (targetAtmo.tod !== lastAppliedTod) {
+          lastAppliedTod = targetAtmo.tod;
+          world.setAtmosphere(targetAtmo.tod);
+          postPipeline.setAtmosphere(targetAtmo.tod, world.getSunPosition());
+        }
       }
-      const atmoBlend = 1 - Math.exp(-3.2 * dt);
-      bgColor.lerp(_tBg, atmoBlend);
-      fog.color.lerp(_tFog, atmoBlend);
-      hemiLight.color.lerp(_tHemiSky, atmoBlend);
-      hemiLight.groundColor.lerp(_tHemiGnd, atmoBlend);
-      hemiLight.intensity = THREE.MathUtils.damp(hemiLight.intensity, targetAtmo.hemiIntensity, 3.2, dt);
-      sunLight.color.lerp(_tSun, atmoBlend);
-      sunLight.intensity = THREE.MathUtils.damp(sunLight.intensity, targetAtmo.sunIntensity, 3.2, dt);
       renderer.toneMappingExposure = THREE.MathUtils.damp(
         renderer.toneMappingExposure,
         targetAtmo.exposure,
         3.2,
         dt,
+      );
+      scene.environmentIntensity = THREE.MathUtils.damp(
+        scene.environmentIntensity,
+        0.16 * targetAtmo.dayFactor + 0.08 * targetAtmo.sunsetFactor,
+        3.2,
+        dt,
+      );
+      vehicleManager.setEnvironmentIntensityScale(
+        0.92 * targetAtmo.dayFactor + 0.68 * targetAtmo.sunsetFactor + 0.4 * targetAtmo.nightFactor,
       );
 
       // Compute directional movement input (Keyboard + Mobile Joystick)
@@ -751,7 +871,7 @@ export function VikikiViewport(props: VikikiViewportProps) {
         inFwd += mobileInput.moveY;
         inRight += mobileInput.moveX;
       }
-      const hasMoveInput = Math.hypot(inFwd, inRight) > 0.08;
+      const hasMoveInput = Math.hypot(inFwd, inRight) > 0.08 || mobileDriveInput.active;
       if (isSitting && hasMoveInput) {
         isSitting = false;
       }
@@ -760,11 +880,18 @@ export function VikikiViewport(props: VikikiViewportProps) {
         keys.has('ShiftLeft') ||
         keys.has('ShiftRight') ||
         boostBtnHeld ||
-        mobileInput.sprinting;
+        mobileInput.sprinting ||
+        mobileDriveInput.boost;
       const ramuneMult = ramuneBoostTimer > 0 ? 1.35 : 1.0;
 
       // Update Player Movement / Vehicle / Train Riding
       let speedMps = 0;
+      let usingRealisticCarPhys = false;
+      const prevCarX = playerPos.x;
+      const prevCarZ = playerPos.z;
+      const wasGrounded = isGrounded;
+      const prevVelY = velY;
+
       if (isRidingTrain) {
         const tr = world.getTrainTransform(_trainPos);
         // Sit on scenic open roof / cab deck of Enoden coastal train!
@@ -786,10 +913,105 @@ export function VikikiViewport(props: VikikiViewportProps) {
           .addScaledVector(_camRight, inRight);
         if (_moveWish.lengthSq() > 1) _moveWish.normalize();
 
-        if (activeVehicle) {
+        if (activeVehicle && isFourWheelCarId(activeVehicle)) {
+          usingRealisticCarPhys = true;
+          const driveProfile = getStudioVehicleDriveProfile(vehicleManager.getActiveCarId());
+          const throttleCmd = THREE.MathUtils.clamp(
+            Math.max(inFwd, mobileDriveInput.throttle),
+            0,
+            1,
+          );
+          const brakeCmd = THREE.MathUtils.clamp(
+            Math.max(-inFwd, mobileDriveInput.brake),
+            0,
+            1,
+          );
+          const steerCmd = THREE.MathUtils.clamp(-inRight + mobileDriveInput.steer, -1, 1); // +1 = Left (A), -1 = Right (D)
+          const handbrakeHeld = keys.has('Space') || mobileDriveInput.handbrake;
+          const carFrame = carPhysics.step(dt, playerPos.x, playerPos.z, isGrounded, {
+            throttle: throttleCmd,
+            brake: brakeCmd,
+            steer: steerCmd,
+            handbrake: handbrakeHeld,
+            boost: sprintHeld,
+            maxSpeed: driveProfile.maxSpeed * ramuneMult,
+            boostSpeed: driveProfile.boostSpeed * ramuneMult,
+            accel: driveProfile.accel,
+          });
+          playerPos.x = carFrame.posX;
+          playerPos.z = carFrame.posZ;
+          bodyYaw = carFrame.heading;
+          vehicleSpeed = carFrame.forwardSpeed;
+          vehicleSteerVisual = carFrame.steerVisual;
+          mobileDriveInput.liveSteerFeedback = carFrame.steerVisual;
+          speedMps = carFrame.speedAbs;
+          carHudGear = carFrame.gear;
+          carHudRpm = carFrame.rpm;
+          carHudDrifting = carFrame.isDrifting;
+
+          carTelemetryScratch.signedSpeed = carFrame.forwardSpeed;
+          carTelemetryScratch.steerVisual = carFrame.steerVisual;
+          carTelemetryScratch.isBraking = carFrame.isBraking;
+          carTelemetryScratch.driftIntensity = carFrame.driftIntensity;
+          carTelemetryScratch.burnoutIntensity = carFrame.burnoutIntensity;
+          carTelemetryScratch.suspPitch = carFrame.suspPitch;
+          carTelemetryScratch.suspRoll = carFrame.suspRoll;
+          carTelemetryScratch.suspHeave = carFrame.suspHeave;
+
+          // Engine + turbo/V8 + tire screech audio!
+          const audioProfile = driveProfile.soundProfile;
+          carAudio.update(
+            true,
+            audioProfile,
+            carFrame.rpm,
+            throttleCmd,
+            sprintHeld && throttleCmd > 0.1,
+            Math.max(carFrame.driftIntensity, carFrame.burnoutIntensity * 0.85),
+            carFrame.justShiftedUp,
+          );
+
+          // Gentle chase-camera auto-follow behind the car heading when user isn't rotating mouse
+          if (now - lastManualLookMs > 900 && Math.abs(carFrame.forwardSpeed) > 1.2) {
+            let yawDiff = carFrame.heading - yaw;
+            while (yawDiff > Math.PI) yawDiff -= Math.PI * 2;
+            while (yawDiff < -Math.PI) yawDiff += Math.PI * 2;
+            const followRate = carFrame.forwardSpeed > 0 ? 3.8 : 1.6;
+            yaw += yawDiff * (1 - Math.exp(-followRate * dt));
+          }
+        } else if (activeVehicle) {
           const spec = SAKURA_VEHICLES[activeVehicle];
           const maxSpd = (sprintHeld ? spec.boostSpeed : spec.maxSpeed) * ramuneMult;
-          if (_moveWish.lengthSq() > 0.01) {
+          if (mobileDriveInput.active) {
+            const targetSpd =
+              mobileDriveInput.throttle > 0.05
+                ? maxSpd * mobileDriveInput.throttle
+                : mobileDriveInput.brake > 0.05
+                  ? -Math.min(7.5, maxSpd * 0.45) * mobileDriveInput.brake
+                  : 0;
+            vehicleSpeed = THREE.MathUtils.damp(
+              vehicleSpeed,
+              targetSpd,
+              mobileDriveInput.brake > 0.05 && vehicleSpeed > 0.5 ? 10.0 : 5.2,
+              dt,
+            );
+            const steerDir = vehicleSpeed >= -0.05 ? 1 : -1;
+            if (Math.abs(vehicleSpeed) > 0.3) {
+              bodyYaw += mobileDriveInput.steer * Math.min(3.2, spec.turnRate * 0.48) * steerDir * dt;
+            }
+            vehicleSteerVisual = THREE.MathUtils.damp(
+              vehicleSteerVisual,
+              mobileDriveInput.steer * 0.55,
+              11,
+              dt,
+            );
+            mobileDriveInput.liveSteerFeedback = mobileDriveInput.steer;
+            if (now - lastManualLookMs > 900 && Math.abs(vehicleSpeed) > 1.0) {
+              let yawDiff = bodyYaw - yaw;
+              while (yawDiff > Math.PI) yawDiff -= Math.PI * 2;
+              while (yawDiff < -Math.PI) yawDiff += Math.PI * 2;
+              yaw += yawDiff * (1 - Math.exp(-3.4 * dt));
+            }
+          } else if (_moveWish.lengthSq() > 0.01) {
             const wishYaw = Math.atan2(_moveWish.x, _moveWish.z);
             let diff = wishYaw - bodyYaw;
             while (diff > Math.PI) diff -= Math.PI * 2;
@@ -802,14 +1024,15 @@ export function VikikiViewport(props: VikikiViewportProps) {
               dt,
             );
             vehicleSpeed = THREE.MathUtils.damp(vehicleSpeed, maxSpd, 4.5, dt);
+            mobileDriveInput.liveSteerFeedback = THREE.MathUtils.clamp(vehicleSteerVisual * 1.8, -1, 1);
           } else {
             vehicleSteerVisual = THREE.MathUtils.damp(vehicleSteerVisual, 0, 8, dt);
             vehicleSpeed = THREE.MathUtils.damp(vehicleSpeed, 0, 5.2, dt);
+            mobileDriveInput.liveSteerFeedback = 0;
           }
           playerPos.x += Math.sin(bodyYaw) * vehicleSpeed * dt;
           playerPos.z += Math.cos(bodyYaw) * vehicleSpeed * dt;
           speedMps = Math.abs(vehicleSpeed);
-          vehicleWheelAngle += vehicleSpeed * dt * 2.1;
         } else {
           const walkSpd = (sprintHeld ? 13.8 : 7.8) * ramuneMult;
           if (_moveWish.lengthSq() > 0.01) {
@@ -824,26 +1047,75 @@ export function VikikiViewport(props: VikikiViewportProps) {
           }
         }
 
-        // Gravity & Grounding on terrain, bridge, piers, and Sea Candle sky deck
-        velY -= 22.0 * dt;
-        playerPos.y += velY * dt;
+        // Clamp inside 2 km x 2 km world bounds
+        const maxBound = VIKIKI_WORLD_HALF - 25;
+        playerPos.x = THREE.MathUtils.clamp(playerPos.x, -maxBound, maxBound);
+        playerPos.z = THREE.MathUtils.clamp(playerPos.z, -maxBound, maxBound);
+
+        // Gravity, Coastal Swimming Buoyancy & Grounding on terrain, stairs, bridges, piers, and interiors
+        const oceanY = world.getOceanSurfaceY(playerPos.x, playerPos.z, elapsed);
         world.resolveHorizontalCollision(
           playerPos,
-          activeVehicle ? SAKURA_VEHICLES[activeVehicle].collisionRadius : 0.48,
+          usingRealisticCarPhys
+            ? getStudioVehicleDriveProfile(vehicleManager.getActiveCarId()).collisionRadius
+            : activeVehicle
+              ? SAKURA_VEHICLES[activeVehicle].collisionRadius
+              : 0.48,
         );
-        const groundY = world.getGroundHeightAt(playerPos.x, playerPos.z, playerPos.y);
-        if (playerPos.y <= groundY) {
-          playerPos.y = groundY;
-          velY = 0;
-          isGrounded = true;
-        } else if (playerPos.y - groundY < 0.45 && velY <= 0) {
-          // Smooth downhill slope hugging so cycling down Shinkai Slope never bounces!
-          playerPos.y = groundY;
-          velY = 0;
-          isGrounded = true;
-        } else {
-          isGrounded = false;
+        if (usingRealisticCarPhys) {
+          carPhysics.syncAfterCollision(playerPos.x - prevCarX, playerPos.z - prevCarZ, dt);
         }
+        const groundY = world.getGroundHeightAt(playerPos.x, playerPos.z, playerPos.y);
+        const swimTargetY = oceanY - 1.15;
+        if (!activeVehicle && groundY < swimTargetY - 0.15 && playerPos.y <= oceanY - 0.35) {
+          isSwimming = true;
+          isGrounded = true;
+          velY = 0;
+          playerPos.y = THREE.MathUtils.damp(playerPos.y, swimTargetY, 6.5, dt);
+        } else {
+          isSwimming = false;
+          velY -= 22.0 * dt;
+          playerPos.y += velY * dt;
+          if (playerPos.y <= groundY) {
+            playerPos.y = groundY;
+            if (!wasGrounded && usingRealisticCarPhys && prevVelY < -3.0) {
+              carPhysics.triggerLandingImpact(prevVelY);
+            }
+            velY = 0;
+            isGrounded = true;
+          } else if (playerPos.y - groundY < 0.45 && velY <= 0) {
+            // Smooth downhill slope hugging so driving down Shiozaki Slope never bounces!
+            playerPos.y = groundY;
+            velY = 0;
+            isGrounded = true;
+          } else {
+            isGrounded = false;
+          }
+        }
+
+        // Sample front vs rear axle road elevation so the car hugs Shinkai Slope & Sea Bridge naturally!
+        if (usingRealisticCarPhys) {
+          const sinB = Math.sin(bodyYaw);
+          const cosB = Math.cos(bodyYaw);
+          const frontY = world.getGroundHeightAt(
+            playerPos.x + sinB * 1.35,
+            playerPos.z + cosB * 1.35,
+            playerPos.y + 0.7,
+          );
+          const rearY = world.getGroundHeightAt(
+            playerPos.x - sinB * 1.35,
+            playerPos.z - cosB * 1.35,
+            playerPos.y + 0.7,
+          );
+          const rawPitch = THREE.MathUtils.clamp(Math.atan2(rearY - frontY, 2.7), -0.36, 0.36);
+          carTerrainPitch = THREE.MathUtils.damp(carTerrainPitch, rawPitch, 11, dt);
+          carTelemetryScratch.terrainPitch = carTerrainPitch;
+        }
+      }
+
+      if (!usingRealisticCarPhys) {
+        carAudio.update(false, 'gtr', 0.14, 0, false, 0, false);
+        carHudDrifting = false;
       }
 
       // Animate Character Rig & Rideable Vehicle Model
@@ -856,9 +1128,10 @@ export function VikikiViewport(props: VikikiViewportProps) {
           dt,
           playerPos,
           bodyYaw,
-          vehicleSpeed,
+          Math.abs(vehicleSpeed),
           vehicleSteerVisual,
-          sprintHeld && vehicleSpeed > 3,
+          sprintHeld && Math.abs(vehicleSpeed) > 3,
+          usingRealisticCarPhys ? carTelemetryScratch : undefined,
         );
         if (riderPose) {
           playerRig.root.position.set(
@@ -866,7 +1139,12 @@ export function VikikiViewport(props: VikikiViewportProps) {
             playerPos.y + riderPose.worldOffsetY,
             playerPos.z + Math.cos(bodyYaw) * riderPose.worldOffsetForward,
           );
-          playerRig.root.rotation.set(0, bodyYaw, 0);
+          playerRig.root.rotation.order = 'YXZ';
+          playerRig.root.rotation.set(
+            riderPose.worldPitchX ?? 0,
+            bodyYaw,
+            riderPose.worldRollZ ?? 0,
+          );
           playerRig.applyPose(
             riderPose.pose,
             riderPose.rootOffsetY,
@@ -881,10 +1159,16 @@ export function VikikiViewport(props: VikikiViewportProps) {
             },
           );
         }
-        playerRig.root.visible = perspective === 'tpp';
+        const hideDriver =
+          riderPose?.hideDriver !== undefined
+            ? riderPose.hideDriver
+            : Boolean(SAKURA_VEHICLES[activeVehicle].hideDriver);
+        playerRig.root.visible = perspective === 'tpp' && !hideDriver;
       } else {
+        vehicleManager.updateSmokePool(dt);
         vehicleManager.setActiveVehicle(null);
         playerRig.root.position.copy(playerPos);
+        playerRig.root.rotation.order = 'YXZ';
         playerRig.root.rotation.set(0, bodyYaw, 0);
         const animName = isSitting
           ? 'campfireSit'
@@ -902,20 +1186,23 @@ export function VikikiViewport(props: VikikiViewportProps) {
 
       // Smooth Chase / First-Person Camera
       if (perspective === 'fpp') {
-        camera.position.set(playerPos.x, playerPos.y + 1.62, playerPos.z);
+        camera.position.set(playerPos.x, playerPos.y + (usingRealisticCarPhys ? 1.18 : 1.62), playerPos.z);
         _lookAtPt.set(
           playerPos.x + Math.sin(yaw) * Math.cos(pitch) * 18,
-          playerPos.y + 1.62 + Math.sin(pitch) * 18,
+          playerPos.y + (usingRealisticCarPhys ? 1.18 : 1.62) + Math.sin(pitch) * 18,
           playerPos.z + Math.cos(yaw) * Math.cos(pitch) * 18,
         );
         camera.lookAt(_lookAtPt);
       } else {
         const camDist = activeVehicle
-          ? SAKURA_VEHICLES[activeVehicle].cameraDist
+          ? (usingRealisticCarPhys
+              ? getStudioVehicleDriveProfile(vehicleManager.getActiveCarId()).cameraDist
+              : SAKURA_VEHICLES[activeVehicle].cameraDist) +
+            (usingRealisticCarPhys && sprintHeld ? 0.55 : 0)
           : isRidingTrain
             ? 8.5
             : 5.2;
-        const camHeight = activeVehicle ? 2.45 : isRidingTrain ? 3.2 : 2.1;
+        const camHeight = activeVehicle ? (usingRealisticCarPhys ? 2.18 : 2.45) : isRidingTrain ? 3.2 : 2.1;
         _tppTarget.set(playerPos.x, playerPos.y + camHeight, playerPos.z);
         const horizDist = Math.cos(pitch) * camDist;
         _camGoal.set(
@@ -932,17 +1219,28 @@ export function VikikiViewport(props: VikikiViewportProps) {
         camera.lookAt(_tppTarget);
       }
 
-      // Dynamic FOV widening when cycling/driving fast!
-      const targetFov = activeVehicle ? 64 + Math.min(12, speedMps * 0.28) : 64;
+      // Dynamic FOV widening when driving fast or boosting!
+      const targetFov = activeVehicle
+        ? 63 + Math.min(15, speedMps * 0.30 + (sprintHeld && speedMps > 5 ? 3.5 : 0))
+        : 64;
       if (Math.abs(camera.fov - targetFov) > 0.08) {
         camera.fov = THREE.MathUtils.damp(camera.fov, targetFov, 6, dt);
         camera.updateProjectionMatrix();
       }
 
-      // Update Vikiki 1.6 km Coastal World (ocean waves, Enoden train, crossing gates, clouds, seagulls)
-      world.update(dt, elapsed, camera.position, targetAtmo, sunLight);
+      // Underwater camera fog & refraction check
+      const camOceanY = world.getOceanSurfaceY(camera.position.x, camera.position.z, elapsed);
+      const camUnderwater = camera.position.y < camOceanY - 0.08;
+      if (camUnderwater !== wasCameraUnderwater) {
+        wasCameraUnderwater = camUnderwater;
+        world.setUnderwaterFog(camUnderwater);
+      }
+      postPipeline.setUnderwater(camUnderwater, elapsed);
 
-      renderer.render(scene, camera);
+      // Update Vikiki 2 km x 2 km Coastal World (ocean, swaying grass/trees, trams, monorail, boats, seagulls)
+      world.update(dt, elapsed, camera.position, playerPos);
+
+      postPipeline.render(camera);
 
       if (!notifiedReady) {
         notifiedReady = true;
@@ -961,13 +1259,20 @@ export function VikikiViewport(props: VikikiViewportProps) {
         propsRef.current.onHudUpdate({
           zoneName: world.getZoneName(playerPos.x, playerPos.z),
           phaseLabel: targetAtmo.phaseLabel,
+          shaderStyle,
           perspective,
           activeVehicle,
           activeCarSkin,
+          activeCarId: vehicleManager.getActiveCarId(),
+          activeCarSkinConfig: vehicleManager.getActiveStudioSkin(),
           speedKmh: Math.round(speedMps * 3.6),
+          carGear: usingRealisticCarPhys ? carHudGear : undefined,
+          carRpm: usingRealisticCarPhys ? carHudRpm : undefined,
+          carDrifting: usingRealisticCarPhys ? carHudDrifting : undefined,
           isRidingTrain,
           isSitting,
-          onSkyDeck: playerPos.y >= 78,
+          isSwimming,
+          onSkyDeck: playerPos.y >= 40,
           nearbyInteractable: nearby,
           toastMessage,
           playerX: playerPos.x,
@@ -1003,11 +1308,13 @@ export function VikikiViewport(props: VikikiViewportProps) {
       renderer.domElement.removeEventListener('webglcontextlost', handleContextLost);
       renderer.domElement.removeEventListener('webglcontextrestored', handleContextRestored);
       propsRef.current.commandRef.current = null;
+      carAudioRef.current = null;
+      carAudio.dispose();
       sound.dispose();
       vehicleManager.dispose();
       playerRig.dispose();
+      postPipeline.dispose();
       world.dispose();
-      disposeVikikiTextureCache();
       envRT.dispose();
       renderer.dispose();
       if (renderer.domElement.parentNode === container) {

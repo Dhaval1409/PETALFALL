@@ -30,6 +30,7 @@ import {
 import type { ArenaWeaponId } from '../types/arena';
 import type { AnimationName } from '../types/rig';
 import {
+  mobileDriveInput,
   mobileInput,
   resetMobileInput,
   resetMobileMove,
@@ -67,6 +68,8 @@ export interface MobileControlsProps {
   showLayoutEditor?: boolean;
   onOpenGraphicsSettings?: () => void;
   forceShow?: boolean;
+  /** True while player is driving a vehicle (suppresses jump button behind gas/brake pedals) */
+  drivingActive?: boolean;
 }
 
 const fireKey = (type: 'keydown' | 'keyup', key: string) => {
@@ -764,6 +767,7 @@ function DynamicTouchSurfaces({
           className="fixed left-0 bottom-0 w-1/2 top-[18%] pointer-events-auto touch-none"
           style={{ WebkitTapHighlightColor: 'transparent' }}
           onPointerDown={(e) => {
+            if (mobileDriveInput.ownsLeftSurface) return;
             if (e.pointerType === 'mouse' && !allowMouseRef.current) return;
             if (movePointerIdRef.current !== null) return;
             if (lookPointerIdRef.current === e.pointerId) return;
@@ -944,6 +948,7 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
   showLayoutEditor = true,
   onOpenGraphicsSettings,
   forceShow,
+  drivingActive = false,
 }) => {
   const isTouch = useTouchDevice();
   const [run, setRun] = useState(false);
@@ -1239,8 +1244,8 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
             </HudItem>
           )}
 
-          {/* Compact Jump Button (38px) */}
-          {(onJump || editing) && (
+          {/* Compact Jump Button (38px) — hidden while driving so it never overlaps gas/brake pedals */}
+          {((onJump && !drivingActive) || editing) && (
             <HudItem {...common('jump')}>
               <RoundBtn
                 size={38}
