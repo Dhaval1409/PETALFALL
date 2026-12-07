@@ -146,6 +146,15 @@ const INITIAL_ARENA_HUD: ArenaHudSnapshot = {
   nearbyCycleStandName: null,
   nearbyParkedCycle: false,
   isCycleTransitioning: false,
+  isPhotoMode: false,
+  photoSpotId: null,
+  photoSpotName: null,
+  photoAngle: 'selfie',
+  photoFilter: 'original',
+  photoPose: null,
+  photoZoom: 1,
+  nearbyPhotoSpotId: null,
+  nearbyPhotoSpotName: null,
   zoneToast: null,
   playerX: 6,
   playerY: 0,
@@ -1241,7 +1250,7 @@ export default function App() {
             }}
             recentChatMessages={social.globalMessages}
           />
-          {effectiveGtaEnabled && (
+          {effectiveGtaEnabled && !arenaHud.isPhotoMode && (
             <GtaHudOverlay
               gtaEnabled={effectiveGtaEnabled}
               wanted={gta.myWanted}
@@ -1258,7 +1267,7 @@ export default function App() {
               onClearBag={gta.clearBag}
             />
           )}
-          {!arenaHud.isDead && (
+          {!arenaHud.isDead && !arenaHud.isPhotoMode && (
             <MobileControls
               onJump={() => arenaCommandRef.current?.triggerJump()}
               onToggleCamera={() => arenaCommandRef.current?.togglePerspective()}
@@ -1294,7 +1303,12 @@ export default function App() {
             />
           )}
           <DrivingControlsOverlay
-            visible={Boolean(arenaHud.activeVehicle) && !arenaHud.isDead && !arenaHud.isRidingMetro}
+            visible={
+              Boolean(arenaHud.activeVehicle) &&
+              !arenaHud.isDead &&
+              !arenaHud.isRidingMetro &&
+              !arenaHud.isPhotoMode
+            }
             isCarPhysics={
               arenaHud.activeVehicle === 'gtr' ||
               arenaHud.activeVehicle === 'mustang' ||

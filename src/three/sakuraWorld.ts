@@ -71,12 +71,25 @@ export interface SakuraCycleStandBayPose {
   bayIndex: number;
 }
 
+export interface SakuraPhotoSpot {
+  id: string;
+  name: string;
+  subtitle: string;
+  x: number;
+  y: number;
+  z: number;
+  playerYaw: number;
+  defaultPitch: number;
+  defaultDist: number;
+}
+
 export interface SakuraWorld {
   root: THREE.Group;
   botSpawnPoints: THREE.Vector3[];
   jumpPads: Array<{ position: THREE.Vector3; radius: number; impulse: number }>;
   benches: SakuraBenchSpot[];
   cycleStands: SakuraCycleStand[];
+  photoSpots: SakuraPhotoSpot[];
   findNearestBench: (x: number, y: number, z: number, maxDist?: number) => SakuraBenchSpot | null;
   findNearestCycleStand: (
     x: number,
@@ -84,6 +97,12 @@ export interface SakuraWorld {
     z: number,
     maxDist?: number,
   ) => SakuraCycleStand | null;
+  findNearestPhotoSpot: (
+    x: number,
+    y: number,
+    z: number,
+    maxDist?: number,
+  ) => SakuraPhotoSpot | null;
   getCycleStandBayPose: (standId: string, bayIndex: number) => SakuraCycleStandBayPose | null;
   setCycleStandBayVisible: (standId: string, bayIndex: number, visible: boolean) => void;
   findBestCycleStandBay: (
@@ -3580,6 +3599,139 @@ export function buildSakuraWorld(maxAniso = 4): SakuraWorld {
     });
   }
 
+  // ---------- 4 Interactive 3D Scenic Photo / Selfie Spots (Sakura Park, Pagoda, Tokyo Tower, Petalfall Station) ----------
+  const photoSpots: SakuraPhotoSpot[] = [
+    {
+      id: 'sakura-park-photo',
+      name: 'Sakura Park',
+      subtitle: 'Cherry Blossom Grove',
+      x: -73.5,
+      y: groundAt(-73.5, -15.5),
+      z: -15.5,
+      playerYaw: 0.06,
+      defaultPitch: -0.06,
+      defaultDist: 4.5,
+    },
+    {
+      id: 'pagoda-photo',
+      name: 'Pagoda Temple',
+      subtitle: 'Crimson Five-Story Pagoda',
+      x: 99.0,
+      y: groundAt(99.0, 50.5),
+      z: 50.5,
+      playerYaw: -PI * 0.72,
+      defaultPitch: -0.14,
+      defaultDist: 5.2,
+    },
+    {
+      id: 'tokyo-tower-photo',
+      name: 'Tokyo Tower',
+      subtitle: 'Skyline Spire Viewpoint',
+      x: -134.0,
+      y: groundAt(-134.0, -225.0),
+      z: -225.0,
+      playerYaw: 0.08,
+      defaultPitch: -0.22,
+      defaultDist: 5.4,
+    },
+    {
+      id: 'petalfall-station-photo',
+      name: 'Petalfall Station',
+      subtitle: 'Lantern Platform Memories',
+      x: -84.5,
+      y: 0.72,
+      z: 226.5,
+      playerYaw: PI * 0.5,
+      defaultPitch: -0.05,
+      defaultDist: 4.4,
+    },
+  ];
+
+  {
+    const ringOuterMat = new THREE.MeshBasicMaterial({
+      color: 0xf472b6,
+      transparent: true,
+      opacity: 0.72,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -4,
+      polygonOffsetUnits: -4,
+    });
+    const ringInnerMat = new THREE.MeshBasicMaterial({
+      color: 0xfef08a,
+      transparent: true,
+      opacity: 0.52,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -5,
+      polygonOffsetUnits: -5,
+    });
+    const tripodMat = M(0x334155, 0.35, 0.78);
+    const camBodyMat = M(0x111827, 0.42, 0.55);
+    const camLensMat = M(0x38bdf8, 0.12, 0.85);
+    const camLedMat = E(0xff6ea8, 1.8);
+
+    const outerRingGeo = new THREE.RingGeometry(1.05, 1.24, 32);
+    outerRingGeo.rotateX(-PI / 2);
+    const innerRingGeo = new THREE.RingGeometry(0.68, 0.76, 28);
+    innerRingGeo.rotateX(-PI / 2);
+    const legGeo = new THREE.CylinderGeometry(0.018, 0.014, 1.38, 6);
+    const headGeo = new THREE.CylinderGeometry(0.065, 0.055, 0.1, 10);
+    const bodyGeo = new THREE.BoxGeometry(0.28, 0.18, 0.15);
+    const lensGeo = new THREE.CylinderGeometry(0.068, 0.072, 0.14, 12);
+    lensGeo.rotateX(PI / 2);
+    const ledGeo = new THREE.SphereGeometry(0.022, 8, 8);
+
+    photoSpots.forEach((ps) => {
+      const g = new THREE.Group();
+      g.position.set(ps.x, ps.y, ps.z);
+      g.rotation.y = ps.playerYaw;
+
+      const outerRing = new THREE.Mesh(outerRingGeo, ringOuterMat);
+      outerRing.position.y = 0.05;
+      g.add(outerRing);
+
+      const innerRing = new THREE.Mesh(innerRingGeo, ringInnerMat);
+      innerRing.position.y = 0.055;
+      g.add(innerRing);
+
+      // Stylized 3D Camera Tripod placed cleanly to the front-right of the selfie pad
+      const tripod = new THREE.Group();
+      tripod.position.set(1.38, 0, 1.35);
+      tripod.rotation.y = PI + 0.58;
+
+      for (let i = 0; i < 3; i++) {
+        const ang = (i / 3) * TAU;
+        const leg = new THREE.Mesh(legGeo, tripodMat);
+        leg.position.set(Math.cos(ang) * 0.18, 0.66, Math.sin(ang) * 0.18);
+        leg.rotation.z = Math.cos(ang) * 0.22;
+        leg.rotation.x = -Math.sin(ang) * 0.22;
+        tripod.add(leg);
+      }
+
+      const head = new THREE.Mesh(headGeo, tripodMat);
+      head.position.set(0, 1.34, 0);
+      tripod.add(head);
+
+      const body = new THREE.Mesh(bodyGeo, camBodyMat);
+      body.position.set(0, 1.46, 0);
+      tripod.add(body);
+
+      const lens = new THREE.Mesh(lensGeo, camLensMat);
+      lens.position.set(0, 1.46, 0.12);
+      tripod.add(lens);
+
+      const led = new THREE.Mesh(ledGeo, camLedMat);
+      led.position.set(0.09, 1.52, 0.08);
+      tripod.add(led);
+
+      g.add(tripod);
+      root.add(g);
+    });
+  }
+
   // ---------- flush 3-seater benches, streetlamps, lanterns, strings ----------
   {
     const bs: InstSpec[] = [];
@@ -4221,6 +4373,17 @@ export function buildSakuraWorld(maxAniso = 4): SakuraWorld {
       x.stroke();
     });
 
+    // Scenic Photo Spots (pink-gold camera pins)
+    photoSpots.forEach((ps) => {
+      x.fillStyle = '#f472b6';
+      x.beginPath();
+      x.arc(mx(ps.x), mz(ps.z), 3.1, 0, TAU);
+      x.fill();
+      x.strokeStyle = '#fef08a';
+      x.lineWidth = 1.2;
+      x.stroke();
+    });
+
     // Labels
     x.fillStyle = '#f8fafc';
     x.font = 'bold 8px sans-serif';
@@ -4570,14 +4733,38 @@ export function buildSakuraWorld(maxAniso = 4): SakuraWorld {
     return bestIdx >= 0 ? bestIdx : 1;
   };
 
+  const findNearestPhotoSpot = (
+    x: number,
+    y: number,
+    z: number,
+    maxDist = 4.6,
+  ): SakuraPhotoSpot | null => {
+    let best: SakuraPhotoSpot | null = null;
+    let bestDistSq = maxDist * maxDist;
+    for (let i = 0; i < photoSpots.length; i++) {
+      const ps = photoSpots[i];
+      if (Math.abs(y - ps.y) > 2.8) continue;
+      const dx = x - ps.x;
+      const dz = z - ps.z;
+      const dSq = dx * dx + dz * dz;
+      if (dSq < bestDistSq) {
+        bestDistSq = dSq;
+        best = ps;
+      }
+    }
+    return best;
+  };
+
   return {
     root,
     botSpawnPoints,
     jumpPads: [],
     benches: interactiveBenches,
     cycleStands,
+    photoSpots,
     findNearestBench,
     findNearestCycleStand,
+    findNearestPhotoSpot,
     getCycleStandBayPose,
     setCycleStandBayVisible,
     findBestCycleStandBay,

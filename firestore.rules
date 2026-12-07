@@ -334,6 +334,7 @@ service cloud.firestore {
           'uid', 'roomId', 'displayName', 'bodyType', 'skinColor', 'hairStyle', 'hairColor',
           'faceExpression', 'outfitId', 'x', 'y', 'z', 'yaw', 'anim', 'emote', 'inPvpZone',
           'weapon', 'hp', 'isDead', 'lastShotMs',
+          'cycleState', 'cycleX', 'cycleY', 'cycleZ', 'cycleYaw', 'cycleSpeed',
           'isAdmin', 'updatedAtMs', 'updatedAt'
         ]) &&
         isValidId(data.uid) && data.uid == userId && data.uid == request.auth.uid &&
@@ -356,6 +357,12 @@ service cloud.firestore {
         (!('hp' in data) || (data.hp is number && data.hp >= 0 && data.hp <= 100)) &&
         (!('isDead' in data) || data.isDead is bool) &&
         (!('lastShotMs' in data) || (data.lastShotMs is number && data.lastShotMs >= 0)) &&
+        (!('cycleState' in data) || data.cycleState in ['none', 'riding', 'parked']) &&
+        (!('cycleX' in data) || (data.cycleX is number && data.cycleX >= -1200 && data.cycleX <= 1200)) &&
+        (!('cycleY' in data) || (data.cycleY is number && data.cycleY >= -100 && data.cycleY <= 500)) &&
+        (!('cycleZ' in data) || (data.cycleZ is number && data.cycleZ >= -1200 && data.cycleZ <= 1200)) &&
+        (!('cycleYaw' in data) || (data.cycleYaw is number && data.cycleYaw >= -100 && data.cycleYaw <= 100)) &&
+        (!('cycleSpeed' in data) || (data.cycleSpeed is number && data.cycleSpeed >= 0 && data.cycleSpeed <= 60)) &&
         data.isAdmin is bool &&
         data.updatedAtMs is number && data.updatedAtMs >= 0 &&
         data.updatedAt is timestamp && data.updatedAt == request.time;

@@ -35,7 +35,11 @@ import {
   mobileInput,
   resetMobileInput,
 } from '../three/mobileInputBus';
-import { computeEffectivePixelRatio, type GraphicsSettings } from '../types/graphics';
+import {
+  computeEffectivePixelRatio,
+  shouldEnableDynamicResolution,
+  type GraphicsSettings,
+} from '../types/graphics';
 import { AdaptivePerfController } from '../three/adaptivePerf';
 import type {
   DeadIncomingHit,
@@ -332,7 +336,7 @@ export function DeadTdmViewport(props: DeadTdmViewportProps) {
     const initW = Math.max(1, Math.floor(mount.clientWidth || window.innerWidth));
     const initH = Math.max(1, Math.floor(mount.clientHeight || window.innerHeight));
     const renderer = new THREE.WebGLRenderer({
-      antialias: !isMobileTouch && graphics.preset !== 'low',
+      antialias: graphics.preset !== 'low',
       powerPreference: 'high-performance',
       preserveDrawingBuffer: false,
       stencil: false,
@@ -355,7 +359,7 @@ export function DeadTdmViewport(props: DeadTdmViewportProps) {
 
     const maxAniso = Math.min(
       renderer.capabilities.getMaxAnisotropy(),
-      isMobileOrLow ? 2 : 8,
+      graphics.preset === 'low' ? 4 : 16,
     );
 
     const scene = new THREE.Scene();
@@ -1852,7 +1856,7 @@ export function DeadTdmViewport(props: DeadTdmViewportProps) {
       const drsStepped = perfCtrl.recordFrame(
         rawFrameMs,
         gfx.fpsLimit,
-        isMobileTouch || gfx.pvpBoost,
+        shouldEnableDynamicResolution(gfx, isMobileTouch, true),
       );
       syncViewportSize(drsStepped);
 

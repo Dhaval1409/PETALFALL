@@ -198,6 +198,37 @@ export function computeEffectivePixelRatio(
     typeof window !== 'undefined' &&
     (window.matchMedia?.('(pointer: coarse)').matches ||
       (navigator.maxTouchPoints > 0 && Math.min(window.innerWidth, window.innerHeight) < 900));
-  const maxDpr = isMobileTouch ? Math.min(nativeDpr, 1.25) : Math.min(nativeDpr, 1.75);
-  return Math.max(0.55, Math.min(resolutionScale, maxDpr));
+
+  // Native Max / Ultra: render at full crisp native screen pixel density (up to 3.0 DPR on phones)
+  if (resolutionScale >= 1.9) {
+    return Math.max(1, Math.min(nativeDpr, isMobileTouch ? 3.0 : 2.5));
+  }
+
+  // HD preset (~1.35): crisp high-DPI scaling without blurring phone textures
+  if (resolutionScale >= 1.25) {
+    const hdTarget = isMobileTouch
+      ? Math.max(2.0, nativeDpr * 0.78)
+      : Math.max(resolutionScale, nativeDpr * 0.85);
+    return Math.max(1, Math.min(nativeDpr, Math.min(hdTarget, isMobileTouch ? 2.4 : 2.0)));
+  }
+
+  // Standard / Battery-Saver scales (65% – 100%) relative to a crisp base DPR
+  const refDpr = Math.min(nativeDpr, isMobileTouch ? 2.0 : 1.75);
+  return Math.max(0.65, Math.min(nativeDpr, Math.round(refDpr * resolutionScale * 100) / 100));
+}
+
+/**
+ * Only apply dynamic resolution scaling on Smooth/Balanced presets.
+ * Whenever the user selects HD, Ultra, or Max resolution (>= 1.25), lock their
+ * chosen resolution strictly at 100% so textures never turn blurry.
+ */
+export function shouldEnableDynamicResolution(
+  gfx: GraphicsSettings,
+  isMobileTouch: boolean,
+  inPvpZone = false,
+): boolean {
+  if (gfx.resolutionScale >= 1.25 || gfx.preset === 'high' || gfx.preset === 'ultra') {
+    return false;
+  }
+  return isMobileTouch || (gfx.pvpBoost && inPvpZone);
 }

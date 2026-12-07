@@ -295,7 +295,7 @@ export function VikikiViewport(props: VikikiViewportProps) {
       (navigator.maxTouchPoints > 0 && window.innerWidth < 1100);
 
     const renderer = new THREE.WebGLRenderer({
-      antialias: !isSoftwareGl && !isMobileTouch && initialGfx.preset !== 'low',
+      antialias: !isSoftwareGl && initialGfx.preset !== 'low',
       powerPreference: 'high-performance',
       preserveDrawingBuffer: false,
       stencil: false,
@@ -322,7 +322,10 @@ export function VikikiViewport(props: VikikiViewportProps) {
     renderer.domElement.addEventListener('webglcontextlost', handleContextLost);
     renderer.domElement.addEventListener('webglcontextrestored', handleContextRestored);
 
-    const maxAniso = Math.min(renderer.capabilities.getMaxAnisotropy(), isMobileTouch ? 2 : 8);
+    const maxAniso = Math.min(
+      renderer.capabilities.getMaxAnisotropy(),
+      initialGfx.preset === 'low' ? 4 : 16,
+    );
 
     const initialAtmo = evaluateVikikiAtmosphere(propsRef.current.timePreset);
     renderer.toneMappingExposure = initialAtmo.exposure;

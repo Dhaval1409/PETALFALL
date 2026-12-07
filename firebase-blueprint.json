@@ -300,6 +300,12 @@
         "hp": { "type": "number" },
         "isDead": { "type": "boolean" },
         "lastShotMs": { "type": "number" },
+        "cycleState": { "type": "string", "enum": ["none", "riding", "parked"] },
+        "cycleX": { "type": "number" },
+        "cycleY": { "type": "number" },
+        "cycleZ": { "type": "number" },
+        "cycleYaw": { "type": "number" },
+        "cycleSpeed": { "type": "number" },
         "isAdmin": { "type": "boolean" },
         "updatedAtMs": { "type": "number" },
         "updatedAt": { "type": "string", "format": "date-time" }

@@ -3,9 +3,11 @@ import {
   ArrowDown,
   ArrowUp,
   Bike,
+  Camera,
   Car,
   Crosshair,
   Eye,
+  EyeOff,
   Flame,
   Map as MapIcon,
   MessageCircle,
@@ -29,6 +31,8 @@ import type {
   ArenaCommandBridge,
   ArenaHudSnapshot,
   ArenaWeaponId,
+  PhotoModeAngle,
+  PhotoModeFilter,
 } from '../types/arena';
 import {
   ARENA_WEAPON_LIST,
@@ -73,6 +77,39 @@ const QUICK_EMOTES: Array<{ id: AnimationName; label: string }> = [
   { id: 'griddy', label: 'Griddy' },
 ];
 
+const PHOTO_SCENIC_SPOTS: Array<{ id: string; label: string }> = [
+  { id: 'sakura-park-photo', label: 'Sakura Park' },
+  { id: 'pagoda-photo', label: 'Pagoda' },
+  { id: 'tokyo-tower-photo', label: 'Tokyo Tower' },
+  { id: 'petalfall-station-photo', label: 'Petalfall Station' },
+];
+
+const PHOTO_ANGLE_OPTIONS: Array<{ id: PhotoModeAngle; label: string }> = [
+  { id: 'selfie', label: 'Selfie' },
+  { id: 'scenic', label: 'Scenic' },
+  { id: 'lowHero', label: 'Low Hero' },
+  { id: 'freeOrbit', label: 'Free Orbit' },
+];
+
+const PHOTO_POSE_OPTIONS: Array<{ id: AnimationName | null; label: string }> = [
+  { id: null, label: 'Natural' },
+  { id: 'wave', label: 'Wave' },
+  { id: 'cheer', label: 'Cheer' },
+  { id: 'salute', label: 'Salute' },
+  { id: 'dab', label: 'Dab' },
+  { id: 'sit', label: 'Sit' },
+  { id: 'dance', label: 'Dance' },
+  { id: 'siuuu', label: 'Siuuu' },
+];
+
+const PHOTO_FILTER_OPTIONS: Array<{ id: PhotoModeFilter; label: string; dot: string }> = [
+  { id: 'original', label: 'Original', dot: '#e2e8f0' },
+  { id: 'sakura', label: 'Sakura', dot: '#f472b6' },
+  { id: 'golden', label: 'Golden', dot: '#fbbf24' },
+  { id: 'pastel', label: 'Pastel', dot: '#f9a8d4' },
+  { id: 'neon', label: 'Neon', dot: '#38bdf8' },
+];
+
 const PVP_SPOTS = FAST_TRAVEL_SPOTS.filter((s) => s.isPvp);
 const SAFE_SPOTS = FAST_TRAVEL_SPOTS.filter((s) => !s.isPvp);
 
@@ -102,6 +139,12 @@ export function ArenaHud({
   const [garageOpen, setGarageOpen] = useState(false);
   const [bubbleChatOpen, setBubbleChatOpen] = useState(false);
   const [chatDraft, setChatDraft] = useState('');
+  const [photoUiHidden, setPhotoUiHidden] = useState(false);
+  const [photoWatermark, setPhotoWatermark] = useState(true);
+  const [photoTab, setPhotoTab] = useState<'spots' | 'camera' | 'pose' | 'filter'>('spots');
+  const [shutterFlash, setShutterFlash] = useState(false);
+  const [capturedThumb, setCapturedThumb] = useState<string | null>(null);
+  const captureToastTimerRef = useRef<number | null>(null);
   const chatInputRef = useRef<HTMLInputElement | null>(null);
   const [isTouch, setIsTouch] = useState<boolean>(detectTouchHud);
   const minimapCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -112,6 +155,35 @@ export function ArenaHud({
       ? { dx: existing.dx || 0, dy: existing.dy || 0, scale: existing.scale || 1, editing: Boolean(existing.editing) }
       : { dx: 0, dy: 0, scale: 1, editing: false };
   });
+
+  const handleTakePhoto = () => {
+    const dataUrl = commands?.capturePhotoScreenshot?.(photoWatermark) ?? null;
+    setShutterFlash(true);
+    window.setTimeout(() => setShutterFlash(false), 210);
+    if (dataUrl) {
+      setCapturedThumb(dataUrl);
+      if (captureToastTimerRef.current) window.clearTimeout(captureToastTimerRef.current);
+      captureToastTimerRef.current = window.setTimeout(() => {
+        setCapturedThumb(null);
+      }, 4200);
+    }
+  };
+
+  useEffect(() => {
+    if (!hud.isPhotoMode) {
+      setPhotoUiHidden(false);
+    } else {
+      setMapOpen(false);
+      setGarageOpen(false);
+      setBubbleChatOpen(false);
+    }
+  }, [hud.isPhotoMode]);
+
+  useEffect(() => {
+    return () => {
+      if (captureToastTimerRef.current) window.clearTimeout(captureToastTimerRef.current);
+    };
+  }, []);
 
   const submitBubbleChat = (rawText: string) => {
     const cleaned = rawText.replace(/\s+/g, ' ').trim();
@@ -152,7 +224,7 @@ export function ArenaHud({
     return () => window.removeEventListener('hudMapLayout', onMapLayout);
   }, []);
 
-  // Toggle Sakura Map [M], Garage [G], and Roblox Overhead Bubble Chat [/]
+  // Toggle Sakura Map [M], Garage [G], Roblox Bubble Chat [/], and Photo Mode [H] Hide UI
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -160,6 +232,16 @@ export function ArenaHud({
         if (e.code === 'Escape' && bubbleChatOpen) {
           setBubbleChatOpen(false);
           target.blur();
+        }
+        return;
+      }
+      if (hud.isPhotoMode) {
+        if (e.code === 'KeyH' && !e.repeat) {
+          e.preventDefault();
+          setPhotoUiHidden((prev) => !prev);
+        } else if (e.code === 'Space' && !e.repeat) {
+          e.preventDefault();
+          handleTakePhoto();
         }
         return;
       }
@@ -202,7 +284,7 @@ export function ArenaHud({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isAdmin, mapOpen, garageOpen, bubbleChatOpen, hud.inPvpZone, hud.isDead, hud.isRidingMetro]);
+  }, [isAdmin, mapOpen, garageOpen, bubbleChatOpen, hud.inPvpZone, hud.isDead, hud.isRidingMetro, hud.isPhotoMode, photoWatermark]);
 
   // Redraw live Sakura Circular Radar & Full Map Drawer throttled to ~8Hz so 2D canvas doesn't bottleneck mobile FPS
   const lastRadarDrawRef = useRef({ time: 0, x: Number.NaN, z: Number.NaN, yaw: Number.NaN, bots: -1 });
@@ -235,6 +317,287 @@ export function ArenaHud({
   const arScopeOpacity = Math.min(1, Math.max(0, (hud.scopeBlend - 0.28) / 0.45));
   const abilityReady = hud.abilityCooldown <= 0.05;
   const hpPct = Math.max(0, Math.min(100, (hud.hp / hud.maxHp) * 100));
+
+  const isPhotoMode = Boolean(hud.isPhotoMode);
+  const canPoseInPhoto = !hud.activeVehicle && !hud.isSittingOnBench;
+
+  if (isPhotoMode) {
+    return (
+      <div className="fixed inset-0 z-20 pointer-events-none select-none overflow-hidden">
+        {/* Crisp Shutter Flash Overlay */}
+        {shutterFlash && (
+          <div className="fixed inset-0 z-50 bg-white/85 pointer-events-none transition-opacity duration-150" />
+        )}
+
+        {/* Polaroid Saved PNG Toast */}
+        {capturedThumb && (
+          <div
+            className="fixed z-40 pointer-events-auto flex items-center gap-2.5 p-2 rounded-xl bg-[#0b0e18]/95 border border-pink-300/50 shadow-[0_14px_36px_rgba(0,0,0,0.65)]"
+            style={{
+              right: 'calc(14px + env(safe-area-inset-right, 0px))',
+              top: 'calc(58px + env(safe-area-inset-top, 0px))',
+            }}
+          >
+            <img
+              src={capturedThumb}
+              alt="Captured Sakura City photo"
+              className="w-20 h-12 object-cover rounded-lg border border-white/25"
+            />
+            <div className="pr-1.5">
+              <div className="text-[11px] font-extrabold text-pink-200">Photo Saved!</div>
+              <div className="text-[10px] text-slate-300">Clean PNG downloaded</div>
+            </div>
+          </div>
+        )}
+
+        {/* Subtle Camera Viewfinder Corner Brackets (hidden when UI is hidden) */}
+        {!photoUiHidden && (
+          <div className="fixed inset-5 sm:inset-8 pointer-events-none opacity-65">
+            <div className="absolute top-0 left-0 w-7 h-7 border-t-2 border-l-2 border-pink-200/80 rounded-tl-md" />
+            <div className="absolute top-0 right-0 w-7 h-7 border-t-2 border-r-2 border-pink-200/80 rounded-tr-md" />
+            <div className="absolute bottom-0 left-0 w-7 h-7 border-b-2 border-l-2 border-pink-200/80 rounded-bl-md" />
+            <div className="absolute bottom-0 right-0 w-7 h-7 border-b-2 border-r-2 border-pink-200/80 rounded-br-md" />
+          </div>
+        )}
+
+        {/* When UI is hidden: minimal floating Show UI + Quick Shutter pill */}
+        {photoUiHidden ? (
+          <div
+            className="fixed z-30 flex items-center gap-1.5 pointer-events-auto"
+            style={{
+              right: 'calc(12px + env(safe-area-inset-right, 0px))',
+              bottom: 'calc(12px + env(safe-area-inset-bottom, 0px))',
+            }}
+          >
+            <button
+              type="button"
+              onClick={handleTakePhoto}
+              className="h-9 px-3.5 rounded-full bg-pink-500/90 hover:bg-pink-400 border border-pink-200/60 text-white text-xs font-extrabold flex items-center gap-1.5 shadow-lg cursor-pointer active:scale-95 transition"
+            >
+              <Camera className="w-3.5 h-3.5" />
+              <span>Snap</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setPhotoUiHidden(false)}
+              className="h-9 px-3 rounded-full bg-[#0b0e18]/85 hover:bg-[#171e32] border border-white/25 text-white text-xs font-semibold flex items-center gap-1.5 shadow-lg cursor-pointer active:scale-95 transition"
+            >
+              <Eye className="w-3.5 h-3.5 text-pink-300" />
+              <span>Show UI [H]</span>
+            </button>
+          </div>
+        ) : (
+          <>
+            {/* Top Bar: Active Spot Badge + Hide UI / Watermark / Exit */}
+            <div
+              className="fixed left-3 right-3 sm:left-5 sm:right-5 z-30 flex items-center justify-between gap-2 pointer-events-auto"
+              style={{ top: 'calc(10px + env(safe-area-inset-top, 0px))' }}
+            >
+              <div className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-[#0b0e18]/88 border border-pink-300/40 shadow-lg min-w-0">
+                <Camera className="w-3.5 h-3.5 text-pink-300 shrink-0" />
+                <span className="text-xs font-extrabold text-white truncate">
+                  {hud.photoSpotName ?? 'Sakura Photo Mode'}
+                </span>
+                <span className="hidden sm:inline text-[10px] text-slate-400">
+                  · Drag to orbit · Scroll to zoom
+                </span>
+              </div>
+
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setPhotoWatermark((w) => !w)}
+                  className={`h-8 px-2.5 rounded-full border text-[11px] font-bold cursor-pointer transition ${
+                    photoWatermark
+                      ? 'bg-pink-500/25 border-pink-300/55 text-pink-100'
+                      : 'bg-[#0b0e18]/85 border-white/20 text-slate-300'
+                  }`}
+                >
+                  Stamp: {photoWatermark ? 'ON' : 'OFF'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPhotoUiHidden(true)}
+                  title="Hide HUD [H]"
+                  className="h-8 px-2.5 rounded-full bg-[#0b0e18]/88 hover:bg-[#182035] border border-white/25 text-white text-[11px] font-bold flex items-center gap-1 cursor-pointer transition"
+                >
+                  <EyeOff className="w-3.5 h-3.5 text-slate-300" />
+                  <span className="hidden sm:inline">Hide UI [H]</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => commands?.exitPhotoMode?.()}
+                  title="Exit Photo Mode [P / Esc]"
+                  className="h-8 px-3 rounded-full bg-rose-600/90 hover:bg-rose-500 border border-rose-200/45 text-white text-[11px] font-extrabold flex items-center gap-1 cursor-pointer transition"
+                >
+                  <X className="w-3.5 h-3.5" />
+                  <span>Exit</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Bottom-Center Compact Photo Studio Dock (Zero backdrop-blur) */}
+            <div
+              onMouseDown={(e) => e.stopPropagation()}
+              onTouchStart={(e) => e.stopPropagation()}
+              className="fixed left-1/2 -translate-x-1/2 z-30 pointer-events-auto w-[min(680px,95vw)] rounded-2xl bg-[#0b0e18]/92 border border-pink-300/35 px-3 py-2.5 shadow-[0_18px_46px_rgba(0,0,0,0.72)] flex flex-col gap-2"
+              style={{ bottom: 'calc(12px + env(safe-area-inset-bottom, 0px))' }}
+            >
+              {/* Tabs + Big Shutter Row */}
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1 overflow-x-auto">
+                  {(
+                    [
+                      { id: 'spots', label: 'Scenic Spots' },
+                      { id: 'camera', label: 'Angle & Zoom' },
+                      { id: 'pose', label: 'Poses' },
+                      { id: 'filter', label: 'Filters' },
+                    ] as const
+                  ).map((t) => (
+                    <button
+                      key={t.id}
+                      type="button"
+                      onClick={() => setPhotoTab(t.id)}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold whitespace-nowrap cursor-pointer transition ${
+                        photoTab === t.id
+                          ? 'bg-pink-500 text-white'
+                          : 'bg-white/[0.06] text-slate-300 hover:bg-white/[0.12] hover:text-white'
+                      }`}
+                    >
+                      {t.label}
+                    </button>
+                  ))}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={handleTakePhoto}
+                  title="Capture Clean Zero-HUD PNG [Space]"
+                  className="h-9 px-4 rounded-full bg-gradient-to-r from-pink-500 to-rose-500 hover:from-pink-400 hover:to-rose-400 border border-pink-100/60 text-white text-xs font-extrabold flex items-center gap-1.5 shadow-[0_6px_20px_rgba(244,63,94,0.45)] cursor-pointer active:scale-95 transition shrink-0"
+                >
+                  <Camera className="w-4 h-4" />
+                  <span>Take Photo</span>
+                </button>
+              </div>
+
+              {/* Active Tab Controls */}
+              {photoTab === 'spots' && (
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                  {PHOTO_SCENIC_SPOTS.map((sp) => {
+                    const active = hud.photoSpotId === sp.id;
+                    return (
+                      <button
+                        key={sp.id}
+                        type="button"
+                        onClick={() => commands?.goToPhotoSpot?.(sp.id)}
+                        className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-bold truncate cursor-pointer transition ${
+                          active
+                            ? 'bg-pink-500/25 border-pink-300 text-white'
+                            : 'bg-white/[0.05] border-white/12 text-slate-200 hover:bg-white/[0.12]'
+                        }`}
+                      >
+                        {sp.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              {photoTab === 'camera' && (
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-1 flex-wrap">
+                    {PHOTO_ANGLE_OPTIONS.map((a) => {
+                      const active = (hud.photoAngle ?? 'selfie') === a.id;
+                      return (
+                        <button
+                          key={a.id}
+                          type="button"
+                          onClick={() => commands?.setPhotoAngle?.(a.id)}
+                          className={`px-2.5 py-1 rounded-lg border text-[11px] font-bold cursor-pointer transition ${
+                            active
+                              ? 'bg-sky-400 text-slate-950 border-sky-200'
+                              : 'bg-white/[0.05] border-white/12 text-slate-200 hover:bg-white/[0.12]'
+                          }`}
+                        >
+                          {a.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <label className="flex items-center gap-2 text-[11px] font-semibold text-slate-200">
+                    <span>Zoom</span>
+                    <input
+                      type="range"
+                      min={0.55}
+                      max={1.85}
+                      step={0.03}
+                      value={hud.photoZoom ?? 1}
+                      onChange={(e) => commands?.setPhotoZoom?.(parseFloat(e.target.value))}
+                      className="w-28 accent-pink-400 cursor-pointer"
+                    />
+                  </label>
+                </div>
+              )}
+
+              {photoTab === 'pose' && (
+                <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+                  {!canPoseInPhoto ? (
+                    <span className="text-[11px] text-pink-200/90 px-1 py-1">
+                      Posing on your {hud.isSittingOnBench ? 'bench seat' : 'Sakura Cycle'}! Dismount to use standing poses.
+                    </span>
+                  ) : (
+                    PHOTO_POSE_OPTIONS.map((p) => {
+                      const active = (hud.photoPose ?? null) === p.id;
+                      return (
+                        <button
+                          key={p.label}
+                          type="button"
+                          onClick={() => commands?.setPhotoPose?.(p.id)}
+                          className={`px-2.5 py-1 rounded-lg border text-[11px] font-bold whitespace-nowrap cursor-pointer transition ${
+                            active
+                              ? 'bg-amber-400 text-slate-950 border-amber-200'
+                              : 'bg-white/[0.05] border-white/12 text-slate-200 hover:bg-white/[0.12]'
+                          }`}
+                        >
+                          {p.label}
+                        </button>
+                      );
+                    })
+                  )}
+                </div>
+              )}
+
+              {photoTab === 'filter' && (
+                <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+                  {PHOTO_FILTER_OPTIONS.map((f) => {
+                    const active = (hud.photoFilter ?? 'original') === f.id;
+                    return (
+                      <button
+                        key={f.id}
+                        type="button"
+                        onClick={() => commands?.setPhotoFilter?.(f.id)}
+                        className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-bold whitespace-nowrap cursor-pointer transition ${
+                          active
+                            ? 'bg-white text-slate-950 border-white'
+                            : 'bg-white/[0.05] border-white/12 text-slate-200 hover:bg-white/[0.12]'
+                        }`}
+                      >
+                        <span
+                          className="w-2.5 h-2.5 rounded-full border border-black/30 shrink-0"
+                          style={{ backgroundColor: f.dot }}
+                        />
+                        <span>{f.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </>
+        )}
+      </div>
+    );
+  }
 
   return (
     <div className="fixed inset-0 z-10 pointer-events-none select-none overflow-hidden">
@@ -383,30 +746,51 @@ export function ArenaHud({
               : 'calc(124px + env(safe-area-inset-top, 0px))',
           }}
         >
-          <button
-            type="button"
-            onClick={() => {
-              setBubbleChatOpen((prev) => {
-                const next = !prev;
-                if (next) {
-                  if (document.pointerLockElement) document.exitPointerLock?.();
-                  requestAnimationFrame(() => chatInputRef.current?.focus());
-                }
-                return next;
-              });
-            }}
-            title="Roblox-Style Head Bubble Chat [/]"
-            className={`flex items-center gap-1.5 rounded-full border font-bold shadow-[0_4px_12px_rgba(0,0,0,0.45)] cursor-pointer active:scale-95 transition ${
-              isTouch ? 'h-8 px-2.5 text-[10.5px]' : 'h-8 px-3 text-[11px]'
-            } ${
-              bubbleChatOpen
-                ? 'bg-white text-slate-950 border-white'
-                : 'bg-[#0b1120]/82 hover:bg-[#152038] border-white/30 text-white'
-            }`}
-          >
-            <MessageCircle className={`w-3.5 h-3.5 shrink-0 ${bubbleChatOpen ? 'text-slate-900' : 'text-sky-300'}`} />
-            <span>{bubbleChatOpen ? 'Close Chat' : isTouch ? 'Chat' : 'Chat [/]'}</span>
-          </button>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                setBubbleChatOpen((prev) => {
+                  const next = !prev;
+                  if (next) {
+                    if (document.pointerLockElement) document.exitPointerLock?.();
+                    requestAnimationFrame(() => chatInputRef.current?.focus());
+                  }
+                  return next;
+                });
+              }}
+              title="Roblox-Style Head Bubble Chat [/]"
+              className={`flex items-center gap-1.5 rounded-full border font-bold shadow-[0_4px_12px_rgba(0,0,0,0.45)] cursor-pointer active:scale-95 transition ${
+                isTouch ? 'h-8 px-2.5 text-[10.5px]' : 'h-8 px-3 text-[11px]'
+              } ${
+                bubbleChatOpen
+                  ? 'bg-white text-slate-950 border-white'
+                  : 'bg-[#0b1120]/82 hover:bg-[#152038] border-white/30 text-white'
+              }`}
+            >
+              <MessageCircle className={`w-3.5 h-3.5 shrink-0 ${bubbleChatOpen ? 'text-slate-900' : 'text-sky-300'}`} />
+              <span>{bubbleChatOpen ? 'Close Chat' : isTouch ? 'Chat' : 'Chat [/]'}</span>
+            </button>
+
+            {!hud.inPvpZone && !hud.isRidingMetro && !hud.isCycleTransitioning && (
+              <button
+                type="button"
+                onClick={() => {
+                  setBubbleChatOpen(false);
+                  setMapOpen(false);
+                  setGarageOpen(false);
+                  commands?.enterPhotoMode?.();
+                }}
+                title="Open Interactive Photo Mode & Selfie Spots [P]"
+                className={`flex items-center gap-1.5 rounded-full bg-[#1a0d1d]/86 hover:bg-pink-600/90 border border-pink-300/50 text-pink-100 font-bold shadow-[0_4px_12px_rgba(0,0,0,0.45)] cursor-pointer active:scale-95 transition ${
+                  isTouch ? 'h-8 px-2.5 text-[10.5px]' : 'h-8 px-3 text-[11px]'
+                }`}
+              >
+                <Camera className="w-3.5 h-3.5 text-pink-300 shrink-0" />
+                <span>{isTouch ? 'Photo' : 'Photo [P]'}</span>
+              </button>
+            )}
+          </div>
 
           {bubbleChatOpen && (
             <div
@@ -976,6 +1360,29 @@ export function ArenaHud({
                     ))}
                   </div>
                 </div>
+
+                <div>
+                  <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-pink-300 mb-1.5">
+                    <Camera className="w-3.5 h-3.5" />
+                    <span>Scenic Selfie &amp; Photo Spots [P]</span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {PHOTO_SCENIC_SPOTS.map((ps) => (
+                      <button
+                        key={ps.id}
+                        type="button"
+                        onClick={() => {
+                          setMapOpen(false);
+                          commands?.goToPhotoSpot?.(ps.id);
+                        }}
+                        className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-pink-500/15 hover:bg-pink-500/30 border border-pink-300/40 text-left text-xs font-semibold text-pink-100 cursor-pointer transition-colors"
+                      >
+                        <Camera className="w-3.5 h-3.5 text-pink-300 shrink-0" />
+                        <span className="truncate">{ps.label}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
               </div>
             </div>
           </div>
@@ -1116,14 +1523,34 @@ export function ArenaHud({
         </div>
       )}
 
-      {/* 8B. Sakura City Cycle Stand, Parked Cycle & Bench Interactive Prompts (Zero Blur, Tappable on Mobile & Desktop) */}
+      {/* 8B. Sakura City Cycle Stand, Parked Cycle, Bench & Scenic Photo Spot Prompts (Zero Blur) */}
       {!hud.isDead &&
         !hud.inPvpZone &&
         !hud.isRidingMetro &&
         !hud.metroPrompt &&
         !hud.isCycleTransitioning &&
-        (hud.nearbyParkedCycle || hud.nearbyCycleStandName || hud.isSittingOnBench || hud.nearbyBenchLabel) && (
+        (hud.nearbyParkedCycle ||
+          hud.nearbyCycleStandName ||
+          hud.isSittingOnBench ||
+          hud.nearbyBenchLabel ||
+          hud.nearbyPhotoSpotName) && (
           <div className="fixed top-14 sm:top-20 left-1/2 -translate-x-1/2 z-20 pointer-events-auto flex flex-wrap items-center justify-center gap-2 max-w-[92vw]">
+            {hud.nearbyPhotoSpotName && (
+              <div className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-[#1f0d22]/92 border border-pink-300/70 text-[11px] sm:text-xs text-white shadow-lg">
+                <Camera className="w-4 h-4 text-pink-300 shrink-0" />
+                <span className="font-semibold whitespace-nowrap hidden sm:inline">
+                  {hud.nearbyPhotoSpotName}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => commands?.enterPhotoMode?.(hud.nearbyPhotoSpotId)}
+                  className="px-3 py-1 rounded-full bg-pink-400 hover:bg-pink-300 text-slate-950 font-extrabold text-[11px] cursor-pointer active:scale-95 transition whitespace-nowrap"
+                >
+                  Open Photo Spot [P]
+                </button>
+              </div>
+            )}
+
             {hud.nearbyParkedCycle && !hud.activeVehicle && (
               <div className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-[#08171c]/90 border border-emerald-300/65 text-[11px] sm:text-xs text-white shadow-lg">
                 <Bike className="w-4 h-4 text-emerald-300 shrink-0" />
@@ -1426,6 +1853,15 @@ export function ArenaHud({
                   </span>
                 </button>
               )}
+
+              <button
+                type="button"
+                onClick={() => commands?.enterPhotoMode?.()}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-pink-500/25 border border-pink-300/55 hover:bg-pink-500/40 text-pink-100 text-xs font-semibold cursor-pointer whitespace-nowrap"
+              >
+                <Camera className="w-3.5 h-3.5" />
+                <span>Photo Mode [P]</span>
+              </button>
 
               <button
                 type="button"

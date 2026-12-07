@@ -24,6 +24,7 @@ const HEARTBEAT_INTERVAL_MS = 12_000;
 const OVERFLOW_MIGRATION_COOLDOWN_MS = 8_000;
 
 export type RemoteAnimState = 'idle' | 'walk' | 'run' | 'jump';
+export type RemoteCycleState = 'none' | 'riding' | 'parked';
 
 export interface RemoteArenaPlayer {
   uid: string;
@@ -46,6 +47,12 @@ export interface RemoteArenaPlayer {
   hp: number;
   isDead: boolean;
   lastShotMs: number;
+  cycleState: RemoteCycleState;
+  cycleX: number;
+  cycleY: number;
+  cycleZ: number;
+  cycleYaw: number;
+  cycleSpeed: number;
   isAdmin: boolean;
   updatedAtMs: number;
 }
@@ -62,6 +69,12 @@ export interface LocalArenaPose {
   hp: number;
   isDead: boolean;
   lastShotMs: number;
+  cycleState?: RemoteCycleState;
+  cycleX?: number;
+  cycleY?: number;
+  cycleZ?: number;
+  cycleYaw?: number;
+  cycleSpeed?: number;
 }
 
 export interface IncomingPvpHit {
@@ -166,6 +179,12 @@ export function useAreaMultiplayer({
     hp: 100,
     isDead: false,
     lastShotMs: 0,
+    cycleState: 'none',
+    cycleX: 0,
+    cycleY: 0,
+    cycleZ: 0,
+    cycleYaw: 0,
+    cycleSpeed: 0,
   });
 
   const appearanceRef = useRef({
@@ -215,6 +234,13 @@ export function useAreaMultiplayer({
           hp: Math.round(clampNum(pose.hp, 0, 100)),
           isDead: Boolean(pose.isDead),
           lastShotMs: Math.max(0, Math.round(Number.isFinite(pose.lastShotMs) ? pose.lastShotMs : 0)),
+          cycleState:
+            pose.cycleState === 'riding' || pose.cycleState === 'parked' ? pose.cycleState : 'none',
+          cycleX: Math.round(clampNum(pose.cycleX ?? 0, -1200, 1200) * 100) / 100,
+          cycleY: Math.round(clampNum(pose.cycleY ?? 0, -100, 500) * 100) / 100,
+          cycleZ: Math.round(clampNum(pose.cycleZ ?? 0, -1200, 1200) * 100) / 100,
+          cycleYaw: Math.round(clampNum(pose.cycleYaw ?? 0, -100, 100) * 1000) / 1000,
+          cycleSpeed: Math.round(clampNum(pose.cycleSpeed ?? 0, 0, 60) * 10) / 10,
           isAdmin: Boolean(look.isAdmin),
           updatedAtMs: Date.now(),
           updatedAt: serverTimestamp(),
@@ -392,6 +418,15 @@ export function useAreaMultiplayer({
               hp: typeof data.hp === 'number' ? clampNum(data.hp, 0, 100) : 100,
               isDead: Boolean(data.isDead),
               lastShotMs: typeof data.lastShotMs === 'number' ? data.lastShotMs : 0,
+              cycleState:
+                data.cycleState === 'riding' || data.cycleState === 'parked'
+                  ? data.cycleState
+                  : 'none',
+              cycleX: typeof data.cycleX === 'number' ? clampNum(data.cycleX, -1200, 1200) : 0,
+              cycleY: typeof data.cycleY === 'number' ? clampNum(data.cycleY, -100, 500) : 0,
+              cycleZ: typeof data.cycleZ === 'number' ? clampNum(data.cycleZ, -1200, 1200) : 0,
+              cycleYaw: typeof data.cycleYaw === 'number' ? clampNum(data.cycleYaw, -100, 100) : 0,
+              cycleSpeed: typeof data.cycleSpeed === 'number' ? clampNum(data.cycleSpeed, 0, 60) : 0,
               isAdmin: Boolean(data.isAdmin),
               updatedAtMs,
             });
@@ -508,6 +543,7 @@ export function useAreaMultiplayer({
         pose.isDead !== prev.isDead ||
         pose.inPvpZone !== prev.inPvpZone ||
         pose.lastShotMs !== prev.lastShotMs ||
+        (pose.cycleState ?? 'none') !== (prev.cycleState ?? 'none') ||
         Math.abs(pose.hp - prev.hp) >= 5 ||
         (pose.hp <= 0 && prev.hp > 0);
 
@@ -515,7 +551,10 @@ export function useAreaMultiplayer({
         Math.hypot(pose.x - prev.x, pose.z - prev.z) > 0.14 ||
         Math.abs(pose.y - prev.y) > 0.14 ||
         Math.abs(pose.yaw - prev.yaw) > 0.09 ||
-        pose.anim !== prev.anim;
+        pose.anim !== prev.anim ||
+        ((pose.cycleState ?? 'none') === 'parked' &&
+          Math.hypot((pose.cycleX ?? 0) - (prev.cycleX ?? 0), (pose.cycleZ ?? 0) - (prev.cycleZ ?? 0)) >
+            0.25);
 
       lastPoseRef.current = pose;
 

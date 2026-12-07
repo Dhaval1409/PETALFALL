@@ -22,7 +22,7 @@ export class AdaptivePerfController {
 
   constructor(isMobile: boolean) {
     this.isMobile = isMobile;
-    this.minScale = isMobile ? 0.62 : 0.72;
+    this.minScale = isMobile ? 0.8 : 0.85;
   }
 
   /**

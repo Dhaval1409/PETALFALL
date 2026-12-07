@@ -9,9 +9,17 @@ import type {
   CameraPerspective,
   CarSkinId,
   KillFeedEntry,
+  PhotoModeAngle,
+  PhotoModeFilter,
   SakuraVehicleId,
 } from '../types/arena';
-import { ARENA_WEAPONS, CAR_SKINS, SAKURA_VEHICLES, saveCarSkin } from '../types/arena';
+import {
+  ARENA_WEAPONS,
+  CAR_SKINS,
+  PHOTO_FILTER_CSS,
+  SAKURA_VEHICLES,
+  saveCarSkin,
+} from '../types/arena';
 import type {
   AccessoriesState,
   AnimationName,
@@ -38,12 +46,14 @@ import {
   type SakuraBenchSeat,
   type SakuraBenchSpot,
   type SakuraCycleStand,
+  type SakuraPhotoSpot,
 } from '../three/sakuraWorld';
 import {
   stepCycleTransition,
   type CycleTransitionFrame,
   type CycleTransitionState,
 } from '../three/cycleTransitionAnim';
+import { RemotePlayerCycle } from '../three/remoteCycleMesh';
 import { RobloxChatBubbleStack } from '../three/robloxChatBubble';
 import { FAST_TRAVEL_SPOTS } from '../three/sakuraTextures';
 import {
@@ -62,13 +72,18 @@ import {
   mobileInput,
   resetMobileInput,
 } from '../three/mobileInputBus';
-import { computeEffectivePixelRatio, type GraphicsSettings } from '../types/graphics';
+import {
+  computeEffectivePixelRatio,
+  shouldEnableDynamicResolution,
+  type GraphicsSettings,
+} from '../types/graphics';
 import { AdaptivePerfController } from '../three/adaptivePerf';
 import type {
   IncomingPvpHit,
   LocalArenaPose,
   OutgoingPvpHit,
   RemoteArenaPlayer,
+  RemoteCycleState,
 } from '../hooks/useAreaMultiplayer';
 import {
   GtaWorldRenderer,
@@ -377,7 +392,7 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
 
     const initialGfx = propsRef.current.graphics;
     const renderer = new THREE.WebGLRenderer({
-      antialias: !isSoftwareGl && !isMobileTouch && initialGfx.preset !== 'low',
+      antialias: !isSoftwareGl && initialGfx.preset !== 'low',
       powerPreference: 'high-performance',
       preserveDrawingBuffer: false,
       stencil: false,
@@ -394,10 +409,10 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
     const initialShadows =
       !isSoftwareGl &&
       initialGfx.shadows !== 'off' &&
-      (!isMobileTouch || initialGfx.preset === 'ultra');
+      (!isMobileTouch || initialGfx.preset === 'high' || initialGfx.preset === 'ultra');
     renderer.shadowMap.enabled = initialShadows;
     renderer.shadowMap.type =
-      !isMobileTouch && initialGfx.shadows === 'soft'
+      initialGfx.shadows === 'soft'
         ? THREE.PCFSoftShadowMap
         : THREE.BasicShadowMap;
     container.appendChild(renderer.domElement);
@@ -413,7 +428,7 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
 
     const maxAniso = Math.min(
       renderer.capabilities.getMaxAnisotropy(),
-      isMobileTouch || initialGfx.preset === 'low' ? 2 : 8,
+      initialGfx.preset === 'low' ? 4 : 16,
     );
 
     // Real-time Day / Sunrise / Sunset / Night atmosphere for Sakura Village & Hospital
@@ -726,6 +741,7 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
       displayName: string;
       root: THREE.Group;
       rig: RobloxCharacterRig;
+      cycle: RemotePlayerCycle;
       weapons: Record<ArenaWeaponId, ArenaWeaponModelHandle> | null;
       nameplate: ReusableNameplate;
       chatBubble: RobloxChatBubbleStack;
@@ -747,6 +763,12 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
       meleeSwing: number;
       killCreditCooldownMs: number;
       animPhase: number;
+      cycleState: RemoteCycleState;
+      cyclePos: THREE.Vector3;
+      cycleYaw: number;
+      cycleSpeed: number;
+      cycleTerrainPitch: number;
+      cycleTerrainRoll: number;
     }
 
     const remotePlayersGroup = new THREE.Group();
@@ -777,14 +799,31 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
       lastOptimisticChatMs = performance.now();
     };
 
-    // Interactive Sakura City 3-Seater Benches & Free Travel Cycle Stands
+    // Interactive Sakura City 3-Seater Benches, Free Travel Cycle Stands & Scenic Photo Spots
     let isSittingOnBench = false;
     let activeBench: SakuraBenchSpot | null = null;
     let activeBenchSeat: SakuraBenchSeat | null = null;
     let benchStandGraceTimer = 0;
     let nearbyBench: SakuraBenchSpot | null = null;
     let nearbyCycleStand: SakuraCycleStand | null = null;
+    let nearbyPhotoSpot: SakuraPhotoSpot | null = null;
     let interactScanTimer = 0;
+
+    // Interactive Photo Mode / Selfie Spot Studio State
+    let isPhotoMode = false;
+    let activePhotoSpot: SakuraPhotoSpot | null = null;
+    let photoAngle: PhotoModeAngle = 'selfie';
+    let photoFilter: PhotoModeFilter = 'original';
+    let photoPose: AnimationName | null = null;
+    let photoPoseTime = 0;
+    let photoZoom = 1.0;
+    let photoOrbitYaw = 0.22;
+    let photoOrbitPitch = 0.08;
+    let photoCamInit = false;
+    const _photoCamPosCur = new THREE.Vector3();
+    const _photoCamLookCur = new THREE.Vector3();
+    const _photoCamPosTarget = new THREE.Vector3();
+    const _photoCamLookTarget = new THREE.Vector3();
 
     // Realistic 3D Cycle Pick-Up / Drop Animation & Persistent Visible Parked Cycle
     interface ParkedCycleRecord {
@@ -817,7 +856,7 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
     let flyVerticalCmd: -1 | 0 | 1 = 0;
 
     const isGtaActive = () => Boolean(propsRef.current.isAdmin && propsRef.current.gtaEnabled);
-    const isArmedNow = () => inPvpZone && !isRidingMetro && !activeVehicle && !isAdminFlying;
+    const isArmedNow = () => inPvpZone && !isRidingMetro && !activeVehicle && !isAdminFlying && !isPhotoMode;
 
     const ensureRemoteWeapons = (vis: RemotePlayerVisual): Record<ArenaWeaponId, ArenaWeaponModelHandle> => {
       if (vis.weapons) return vis.weapons;
@@ -840,6 +879,8 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
 
     const disposeRemoteVisual = (vis: RemotePlayerVisual) => {
       remotePlayersGroup.remove(vis.root);
+      remotePlayersGroup.remove(vis.cycle.group);
+      vis.cycle.dispose();
       if (vis.weapons) {
         Object.values(vis.weapons).forEach((w) => {
           w.group.parent?.remove(w.group);
@@ -1543,6 +1584,282 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
       startCyclePickupFromStand(stand);
     };
 
+    // =========================================================================
+    // INTERACTIVE PHOTO MODE / SELFIE SPOTS
+    // =========================================================================
+    const applyPhotoCanvasFilter = () => {
+      renderer.domElement.style.filter = isPhotoMode ? PHOTO_FILTER_CSS[photoFilter] : '';
+    };
+
+    const applyPhotoAnglePreset = (angle: PhotoModeAngle) => {
+      photoAngle = angle;
+      if (angle === 'selfie') {
+        photoOrbitYaw = 0.22;
+        photoOrbitPitch = 0.08;
+        photoZoom = 0.92;
+      } else if (angle === 'scenic') {
+        photoOrbitYaw = 0.44;
+        photoOrbitPitch = 0.14;
+        photoZoom = 1.24;
+      } else if (angle === 'lowHero') {
+        photoOrbitYaw = -0.34;
+        photoOrbitPitch = -0.15;
+        photoZoom = 0.98;
+      }
+      hudDirty = true;
+    };
+
+    const playCameraShutterSound = () => {
+      if (propsRef.current.audioMuted) return;
+      try {
+        const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+        if (!AudioCtx) return;
+        const ctx = new AudioCtx();
+        const nowT = ctx.currentTime;
+        const bufSize = Math.floor(ctx.sampleRate * 0.055);
+        const buf = ctx.createBuffer(1, bufSize, ctx.sampleRate);
+        const ch = buf.getChannelData(0);
+        for (let i = 0; i < bufSize; i++) {
+          const env = Math.exp(-i / (bufSize * 0.22));
+          ch[i] = (Math.random() * 2 - 1) * env * 0.5;
+        }
+        const noise = ctx.createBufferSource();
+        noise.buffer = buf;
+        const bp = ctx.createBiquadFilter();
+        bp.type = 'bandpass';
+        bp.frequency.setValueAtTime(2400, nowT);
+        bp.Q.setValueAtTime(1.1, nowT);
+        const gain = ctx.createGain();
+        gain.gain.setValueAtTime(0.32, nowT);
+        gain.gain.exponentialRampToValueAtTime(0.001, nowT + 0.06);
+        noise.connect(bp);
+        bp.connect(gain);
+        gain.connect(ctx.destination);
+        noise.start(nowT);
+        noise.stop(nowT + 0.06);
+        setTimeout(() => {
+          void ctx.close();
+        }, 160);
+      } catch {
+        // Ignore audio context autoplay restrictions
+      }
+    };
+
+    const goToPhotoSpot = (spotId: string) => {
+      if (isDead) return;
+      if (inPvpZone) {
+        showZoneToast('📸 Exit Hospital PVP Zone to use Sakura Photo Spots!', 2.4);
+        return;
+      }
+      if (isRidingMetro) {
+        showZoneToast('🚇 Exit the Sakura Metro first to visit a Photo Spot!', 2.4);
+        return;
+      }
+      if (cycleAnim) return;
+      const spot = world.photoSpots.find((s) => s.id === spotId);
+      if (!spot) return;
+
+      if (isSittingOnBench) standUpFromBench(false);
+      if (isAdminFlying) {
+        isAdminFlying = false;
+        flyVerticalCmd = 0;
+      }
+      // Keep Sakura Cycle if riding one (so you can pose with your bicycle!), otherwise dismount cars cleanly
+      if (activeVehicle && activeVehicle !== 'cycle') {
+        activeVehicle = null;
+        vehicleManager.setActiveVehicle(null);
+      }
+
+      if (document.pointerLockElement === renderer.domElement) {
+        document.exitPointerLock?.();
+      }
+
+      playerPos.set(spot.x, spot.y, spot.z);
+      playerVel.set(0, 0, 0);
+      isAirborne = false;
+      isSliding = false;
+      showcaseEmote = null;
+      bodyYaw = spot.playerYaw;
+      yaw = spot.playerYaw + Math.PI;
+      vehicleVisualY = spot.y;
+      terrainFollower.reset(spot.y);
+
+      activePhotoSpot = spot;
+      isPhotoMode = true;
+      photoCamInit = false;
+      perspective = 'tpp';
+      isAimToggled = false;
+      isLeftMouseHeld = false;
+      isRightMouseHeld = false;
+      photoPose = activeVehicle === 'cycle' ? null : 'wave';
+      photoPoseTime = 0;
+      applyPhotoAnglePreset('selfie');
+      applyPhotoCanvasFilter();
+      showZoneToast(`📸 ${spot.name} — ${spot.subtitle}`, 2.6);
+      hudDirty = true;
+    };
+
+    const enterPhotoMode = (spotId?: string | null) => {
+      if (isDead) return;
+      if (inPvpZone) {
+        showZoneToast('📸 Photo Mode is available in Sakura City Safe Zone!', 2.4);
+        return;
+      }
+      if (isRidingMetro) {
+        showZoneToast('🚇 Step off the Sakura Metro to open Photo Mode!', 2.4);
+        return;
+      }
+      if (cycleAnim) return;
+
+      if (spotId) {
+        goToPhotoSpot(spotId);
+        return;
+      }
+
+      if (document.pointerLockElement === renderer.domElement) {
+        document.exitPointerLock?.();
+      }
+      playerVel.set(0, 0, 0);
+      isSliding = false;
+      isAimToggled = false;
+      isLeftMouseHeld = false;
+      isRightMouseHeld = false;
+      perspective = 'tpp';
+
+      // If standing near a scenic Photo Spot, lock onto its framing automatically!
+      const nearSpot = world.findNearestPhotoSpot(playerPos.x, playerPos.y, playerPos.z, 5.2);
+      if (nearSpot) {
+        activePhotoSpot = nearSpot;
+        if (!isSittingOnBench) {
+          bodyYaw = nearSpot.playerYaw;
+          yaw = nearSpot.playerYaw + Math.PI;
+        }
+        photoPose = activeVehicle === 'cycle' || isSittingOnBench ? null : 'wave';
+      } else {
+        activePhotoSpot = null;
+        photoPose = showcaseEmote;
+      }
+
+      isPhotoMode = true;
+      photoPoseTime = 0;
+      photoCamInit = false;
+      applyPhotoAnglePreset(nearSpot ? 'selfie' : 'scenic');
+      applyPhotoCanvasFilter();
+      hudDirty = true;
+    };
+
+    const exitPhotoMode = () => {
+      if (!isPhotoMode) return;
+      isPhotoMode = false;
+      activePhotoSpot = null;
+      photoPose = null;
+      photoCamInit = false;
+      applyPhotoCanvasFilter();
+      hudDirty = true;
+    };
+
+    const setPhotoPoseCmd = (pose: AnimationName | null) => {
+      if (!isPhotoMode) return;
+      if (activeVehicle === 'cycle' || isSittingOnBench) {
+        photoPose = null;
+      } else {
+        photoPose = pose;
+        photoPoseTime = 0;
+      }
+      hudDirty = true;
+    };
+
+    const setPhotoFilterCmd = (filter: PhotoModeFilter) => {
+      photoFilter = filter;
+      applyPhotoCanvasFilter();
+      hudDirty = true;
+    };
+
+    const setPhotoZoomCmd = (zoom: number) => {
+      photoZoom = THREE.MathUtils.clamp(zoom, 0.55, 1.85);
+      hudDirty = true;
+    };
+
+    const capturePhotoScreenshot = (includeWatermark = true): string | null => {
+      // Temporarily hide floating chat bubbles and remote nameplates so the PNG is cinema-clean!
+      const prevLocalBubbleVis = localBubbleAnchor.visible;
+      localBubbleAnchor.visible = false;
+      const savedRemoteUi: Array<{ vis: RemotePlayerVisual; np: boolean; cb: boolean }> = [];
+      for (const vis of remoteVisuals.values()) {
+        savedRemoteUi.push({
+          vis,
+          np: vis.nameplate.sprite.visible,
+          cb: vis.chatBubble.group.visible,
+        });
+        vis.nameplate.sprite.visible = false;
+        vis.chatBubble.setVisible(false);
+      }
+
+      // Render fresh WebGL frame immediately before capturing the drawing buffer
+      renderer.render(scene, camera);
+
+      const srcCanvas = renderer.domElement;
+      const outW = srcCanvas.width || 1280;
+      const outH = srcCanvas.height || 720;
+      const offscreen = document.createElement('canvas');
+      offscreen.width = outW;
+      offscreen.height = outH;
+      const ctx = offscreen.getContext('2d');
+      let dataUrl: string | null = null;
+
+      if (ctx) {
+        const cssFilter = PHOTO_FILTER_CSS[photoFilter];
+        if (cssFilter && cssFilter !== 'none') {
+          ctx.filter = cssFilter;
+        }
+        ctx.drawImage(srcCanvas, 0, 0, outW, outH);
+        ctx.filter = 'none';
+
+        if (includeWatermark) {
+          const pad = Math.max(18, Math.round(outW * 0.02));
+          const titleSize = Math.max(18, Math.round(outW * 0.017));
+          const subSize = Math.max(12, Math.round(outW * 0.0105));
+          ctx.save();
+          ctx.textAlign = 'right';
+          ctx.textBaseline = 'bottom';
+          ctx.shadowColor = 'rgba(10, 8, 22, 0.85)';
+          ctx.shadowBlur = 10;
+          ctx.fillStyle = 'rgba(255, 241, 248, 0.94)';
+          ctx.font = `900 ${titleSize}px "Inter", system-ui, sans-serif`;
+          ctx.fillText('PETALFALL · SAKURA CITY', outW - pad, outH - pad - subSize - 4);
+          ctx.fillStyle = 'rgba(249, 168, 212, 0.92)';
+          ctx.font = `700 ${subSize}px "Inter", system-ui, sans-serif`;
+          const spotTag = activePhotoSpot ? activePhotoSpot.name : zoneName;
+          ctx.fillText(spotTag.toUpperCase(), outW - pad, outH - pad);
+          ctx.restore();
+        }
+
+        try {
+          dataUrl = offscreen.toDataURL('image/png');
+          const link = document.createElement('a');
+          const slug = (activePhotoSpot?.id ?? 'sakura-city').replace(/[^a-z0-9-]/gi, '-');
+          link.download = `petalfall-${slug}-${Date.now()}.png`;
+          link.href = dataUrl;
+          document.body.appendChild(link);
+          link.click();
+          document.body.removeChild(link);
+        } catch {
+          dataUrl = null;
+        }
+      }
+
+      // Restore floating UI & render normal frame
+      localBubbleAnchor.visible = prevLocalBubbleVis;
+      for (let i = 0; i < savedRemoteUi.length; i++) {
+        const s = savedRemoteUi[i];
+        s.vis.nameplate.sprite.visible = s.np;
+        s.vis.chatBubble.setVisible(s.cb);
+      }
+      renderer.render(scene, camera);
+      playCameraShutterSound();
+      return dataUrl;
+    };
+
     const selectCarSkin = (skinId: CarSkinId) => {
       if (!(skinId in CAR_SKINS)) return;
       activeCarSkin = skinId;
@@ -1915,6 +2232,7 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
     const teleportToSpot = (spotId: string) => {
       const spot = FAST_TRAVEL_SPOTS.find((s) => s.id === spotId);
       if (!spot) return;
+      if (isPhotoMode) exitPhotoMode();
       if (isRidingMetro) exitMetroCar(true);
       isAdminFlying = false;
       flyVerticalCmd = 0;
@@ -2546,6 +2864,14 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
       switchBenchSeat,
       interactCycleStand,
       pushLocalChatBubble,
+      enterPhotoMode,
+      exitPhotoMode,
+      setPhotoAngle: applyPhotoAnglePreset,
+      setPhotoFilter: setPhotoFilterCmd,
+      setPhotoPose: setPhotoPoseCmd,
+      setPhotoZoom: setPhotoZoomCmd,
+      goToPhotoSpot,
+      capturePhotoScreenshot,
       selectVehicle(id: SakuraVehicleId | null) {
         if (!propsRef.current.isAdmin && id !== null && id !== 'cycle') return;
         selectVehicle(id);
@@ -2605,6 +2931,14 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
 
     const onCanvasMouseDown = (e: MouseEvent) => {
       if (isDead) return;
+      if (isPhotoMode) {
+        if (e.button === 0) {
+          isDragLooking = true;
+          lastMouseX = e.clientX;
+          lastMouseY = e.clientY;
+        }
+        return;
+      }
       if (e.button === 0) {
         if (!pointerLocked) {
           try {
@@ -2658,6 +2992,22 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
     };
 
     const onWindowMouseMove = (e: MouseEvent) => {
+      if (isPhotoMode) {
+        if (isDragLooking) {
+          const dx = e.clientX - lastMouseX;
+          const dy = e.clientY - lastMouseY;
+          lastMouseX = e.clientX;
+          lastMouseY = e.clientY;
+          photoOrbitYaw -= dx * 0.0065;
+          photoOrbitPitch = THREE.MathUtils.clamp(photoOrbitPitch + dy * 0.0052, -0.34, 0.92);
+          if (photoAngle !== 'freeOrbit' && (Math.abs(dx) > 1.5 || Math.abs(dy) > 1.5)) {
+            photoAngle = 'freeOrbit';
+            hudDirty = true;
+          }
+        }
+        return;
+      }
+
       const sensScale = computeCameraSensitivityScale(
         propsRef.current.graphics.cameraSensitivity,
       );
@@ -2694,7 +3044,7 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
     const onCanvasTouchStart = (e: TouchEvent) => {
       if (isDead) return;
       if (lookTouchId !== null) return;
-      const halfW = window.innerWidth * 0.5;
+      const halfW = isPhotoMode ? 0 : window.innerWidth * 0.5;
       for (let i = 0; i < e.changedTouches.length; i++) {
         const touch = e.changedTouches[i];
         if (touch && touch.clientX >= halfW) {
@@ -2716,6 +3066,15 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
           const dy = t.clientY - lastTouchY;
           lastTouchX = t.clientX;
           lastTouchY = t.clientY;
+          if (isPhotoMode) {
+            photoOrbitYaw -= dx * 0.0075;
+            photoOrbitPitch = THREE.MathUtils.clamp(photoOrbitPitch + dy * 0.006, -0.34, 0.92);
+            if (photoAngle !== 'freeOrbit' && (Math.abs(dx) > 1.5 || Math.abs(dy) > 1.5)) {
+              photoAngle = 'freeOrbit';
+              hudDirty = true;
+            }
+            break;
+          }
           const touchSens = computeTouchSensitivityRad(
             propsRef.current.graphics.cameraSensitivity,
             getLookScopeMultiplier(),
@@ -2744,6 +3103,12 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
     };
 
     const onCanvasWheel = (e: WheelEvent) => {
+      if (isPhotoMode) {
+        e.preventDefault();
+        photoZoom = THREE.MathUtils.clamp(photoZoom + e.deltaY * 0.0008, 0.55, 1.85);
+        hudDirty = true;
+        return;
+      }
       if (!inPvpZone || isDead || isRidingMetro) return;
       if (activeWeapon === 'surgeBlaster' && (isRightMouseHeld || isAimToggled)) {
         e.preventDefault();
@@ -2763,6 +3128,24 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
+
+      if (e.code === 'KeyP' && !e.repeat && !isDead) {
+        e.preventDefault();
+        if (isPhotoMode) {
+          exitPhotoMode();
+        } else {
+          enterPhotoMode();
+        }
+        return;
+      }
+
+      if (isPhotoMode) {
+        if (e.code === 'Escape') {
+          e.preventDefault();
+          exitPhotoMode();
+        }
+        return;
+      }
 
       keys.add(e.code);
 
@@ -2943,12 +3326,12 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
       const gfx = propsRef.current.graphics;
       const pvpTrim = gfx.pvpBoost && inPvpZone;
 
-      // 1. Dynamic Shadows (Off / Fast 1024 / Soft 2048; Mobile keeps shadows Off except Ultra Fast 1024)
+      // 1. Dynamic Shadows (Off / Fast 1024 / Soft 2048; respects HD & Ultra on both Mobile and Desktop)
       const desiredShadows: 'off' | 'fast' | 'soft' = isSoftwareGl
         ? 'off'
         : isMobileTouch
-          ? gfx.preset === 'ultra' && gfx.shadows !== 'off' && !pvpTrim
-            ? 'fast'
+          ? gfx.shadows !== 'off' && !pvpTrim && (gfx.preset === 'high' || gfx.preset === 'ultra')
+            ? gfx.shadows
             : 'off'
           : pvpTrim && gfx.preset !== 'ultra'
             ? 'off'
@@ -2974,9 +3357,15 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
         renderer.shadowMap.needsUpdate = true;
       }
 
-      // 2. Camera Far Draw Distance + matching atmospheric fog density
-      const mobileCap = isMobileTouch ? 460 : gfx.drawDistance;
-      const desiredFar = pvpTrim ? Math.min(mobileCap, 420) : Math.min(mobileCap, gfx.drawDistance);
+      // 2. Camera Far Draw Distance + matching atmospheric fog density (respects HD/Ultra on mobile!)
+      const mobileCap = isMobileTouch
+        ? gfx.preset === 'ultra'
+          ? 1800
+          : gfx.preset === 'high'
+            ? 1050
+            : 520
+        : gfx.drawDistance;
+      const desiredFar = pvpTrim ? Math.min(mobileCap, 460) : Math.min(mobileCap, gfx.drawDistance);
       if (Math.abs(desiredFar - appliedFar) > 5) {
         appliedFar = desiredFar;
         camera.far = desiredFar;
@@ -3068,7 +3457,7 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
       const drsStepped = perfCtrl.recordFrame(
         rawFrameMs,
         gfx.fpsLimit,
-        !isSoftwareGl && (isMobileTouch || gfx.pvpBoost),
+        !isSoftwareGl && shouldEnableDynamicResolution(gfx, isMobileTouch, inPvpZone),
       );
       syncViewportSize(drsStepped);
       syncLiveGraphics();
@@ -3276,10 +3665,10 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
       const keyStrafe =
         (keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0) -
         (keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0);
-      const forwardCmd = isDead
+      const forwardCmd = isDead || isPhotoMode
         ? 0
         : THREE.MathUtils.clamp(keyFwd + mobileInput.moveY, -1, 1);
-      const strafeCmd = isDead
+      const strafeCmd = isDead || isPhotoMode
         ? 0
         : THREE.MathUtils.clamp(keyStrafe + mobileInput.moveX, -1, 1);
 
@@ -3301,7 +3690,7 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
         if (benchStandGraceTimer > 0) {
           benchStandGraceTimer = Math.max(0, benchStandGraceTimer - dt);
         }
-        if (benchStandGraceTimer <= 0 && (Math.abs(forwardCmd) > 0.3 || Math.abs(strafeCmd) > 0.3)) {
+        if (!isPhotoMode && benchStandGraceTimer <= 0 && (Math.abs(forwardCmd) > 0.3 || Math.abs(strafeCmd) > 0.3)) {
           standUpFromBench(true);
         } else {
           playerPos.set(
@@ -3316,7 +3705,12 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
         }
       }
 
-      if (!isDead && cycleAnim) {
+      if (!isDead && isPhotoMode) {
+        // Hold character steady for clean Selfie / Scenic photography framing
+        playerVel.set(0, 0, 0);
+        horizSpeed = 0;
+        isAirborne = false;
+      } else if (!isDead && cycleAnim) {
         // Real 3D Cycle Pick-Up (stand roll-out / ground lift + leg-over-saddle) & Drop (dismount + kickstand / bay park)
         const animNow = cycleAnim;
         const cf = stepCycleTransition(animNow, dt, (gx, gz, ry) => world.getGroundHeightAt(gx, gz, ry));
@@ -3862,24 +4256,32 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
       scopeBlend = THREE.MathUtils.damp(scopeBlend, wantsScope ? 1 : 0, 14, dt);
       perspectiveBlend = THREE.MathUtils.damp(perspectiveBlend, perspective === 'fpp' ? 1 : 0, 10, dt);
 
-      // Dynamic Camera FOV (with speed sense when driving cars!)
+      // Dynamic Camera FOV (with speed sense when driving cars, portrait lens in Photo Mode!)
       let targetFov = isDead
         ? 68
-        : usingRealisticCarPhys
-          ? 64 + Math.min(15, horizSpeed * 0.30 + (isVehicleBoosting ? 3.5 : 0))
-          : THREE.MathUtils.lerp(65, 75, slideBlend);
-      if (!isDead && armedLoopNow && activeWeapon === 'surgeBlaster' && scopeBlend > 0.01) {
+        : isPhotoMode
+          ? photoAngle === 'selfie'
+            ? 50
+            : photoAngle === 'scenic'
+              ? 64
+              : photoAngle === 'lowHero'
+                ? 58
+                : 56
+          : usingRealisticCarPhys
+            ? 64 + Math.min(15, horizSpeed * 0.30 + (isVehicleBoosting ? 3.5 : 0))
+            : THREE.MathUtils.lerp(65, 75, slideBlend);
+      if (!isDead && !isPhotoMode && armedLoopNow && activeWeapon === 'surgeBlaster' && scopeBlend > 0.01) {
         const scopedFov = scopeZoomIndex === 1 ? (spec.secondaryScopeFov ?? 10) : spec.adsFov;
         targetFov = THREE.MathUtils.lerp(targetFov, scopedFov, scopeBlend);
-      } else if (!isDead && armedLoopNow && activeWeapon === 'surgeGun' && scopeBlend > 0.01) {
+      } else if (!isDead && !isPhotoMode && armedLoopNow && activeWeapon === 'surgeGun' && scopeBlend > 0.01) {
         targetFov = THREE.MathUtils.lerp(targetFov, spec.adsFov, scopeBlend);
       }
       if (Math.abs(camera.fov - targetFov) > 0.05) {
-        camera.fov = THREE.MathUtils.damp(camera.fov, targetFov, usingRealisticCarPhys ? 7 : 14, dt);
+        camera.fov = THREE.MathUtils.damp(camera.fov, targetFov, usingRealisticCarPhys ? 7 : 12, dt);
         camera.updateProjectionMatrix();
       }
 
-      // 5. Camera Placement (True First-Person Killer POV while dead; TPP/FPP + Scope while alive)
+      // 5. Camera Placement (True First-Person Killer POV while dead; Photo Studio Camera; TPP/FPP + Scope while alive)
       let effectiveFirstPerson = 0;
       let finalArm = 4.8;
       let killerFppWeapon: ArenaWeaponId = 'surgeGun';
@@ -3956,6 +4358,63 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
         camera.position.copy(spectateCamPos);
         camera.lookAt(spectateLookAt);
         _crosshairWorldPt.copy(spectateLookAt);
+      } else if (isPhotoMode) {
+        // Interactive Photo Studio Camera: Selfie / Scenic Wide / Low Hero / 360° Free Orbit + Zoom
+        const baseY = activeVehicle ? vehicleVisualY : playerPos.y;
+        const baseDist =
+          photoAngle === 'selfie'
+            ? 2.75
+            : photoAngle === 'scenic'
+              ? 5.6
+              : photoAngle === 'lowHero'
+                ? 3.85
+                : 4.35;
+        const dist = baseDist * photoZoom;
+        const pivotY =
+          photoAngle === 'selfie'
+            ? 1.44
+            : photoAngle === 'scenic'
+              ? 1.52
+              : photoAngle === 'lowHero'
+                ? 0.92
+                : 1.36;
+        const lookY =
+          photoAngle === 'selfie'
+            ? 1.4
+            : photoAngle === 'scenic'
+              ? 1.85
+              : photoAngle === 'lowHero'
+                ? 1.98
+                : 1.38;
+
+        const camAzimuth = bodyYaw + photoOrbitYaw;
+        const cosEl = Math.cos(photoOrbitPitch);
+        const cx = playerPos.x + Math.sin(camAzimuth) * cosEl * dist;
+        const cz = playerPos.z + Math.cos(camAzimuth) * cosEl * dist;
+        const groundAtCam = world.getGroundHeightAt(cx, cz, baseY);
+        const cy = Math.max(groundAtCam + 0.34, baseY + pivotY + Math.sin(photoOrbitPitch) * dist);
+
+        _photoCamPosTarget.set(cx, cy, cz);
+        _photoCamLookTarget.set(playerPos.x, baseY + lookY, playerPos.z);
+
+        if (!photoCamInit) {
+          _photoCamPosCur.copy(_photoCamPosTarget);
+          _photoCamLookCur.copy(_photoCamLookTarget);
+          photoCamInit = true;
+        } else {
+          _photoCamPosCur.x = THREE.MathUtils.damp(_photoCamPosCur.x, _photoCamPosTarget.x, 9, dt);
+          _photoCamPosCur.y = THREE.MathUtils.damp(_photoCamPosCur.y, _photoCamPosTarget.y, 9, dt);
+          _photoCamPosCur.z = THREE.MathUtils.damp(_photoCamPosCur.z, _photoCamPosTarget.z, 9, dt);
+          _photoCamLookCur.x = THREE.MathUtils.damp(_photoCamLookCur.x, _photoCamLookTarget.x, 10, dt);
+          _photoCamLookCur.y = THREE.MathUtils.damp(_photoCamLookCur.y, _photoCamLookTarget.y, 10, dt);
+          _photoCamLookCur.z = THREE.MathUtils.damp(_photoCamLookCur.z, _photoCamLookTarget.z, 10, dt);
+        }
+
+        camera.position.copy(_photoCamPosCur);
+        camera.lookAt(_photoCamLookCur);
+        _crosshairWorldPt.copy(_photoCamLookCur);
+        effectiveFirstPerson = 0;
+        finalArm = dist;
       } else {
         const baseEye = isSeatedInMetro || isSittingOnBench ? 1.24 : 1.62;
         const targetEyeY = THREE.MathUtils.lerp(baseEye, 0.95, slideBlend);
@@ -4106,6 +4565,9 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
           bodyYaw = carT.ry + METRO_SEATS[metroSeatIdx].faceYaw;
           playerRig.root.rotation.y = bodyYaw;
         }
+      } else if (isPhotoMode && !isDead) {
+        // Keep avatar facing scenic framing direction while orbiting camera freely in Photo Mode
+        playerRig.root.rotation.y = bodyYaw;
       } else if (cycleAnim && !isDead) {
         // Keep avatar heading aligned to bicycle mount/dismount choreography (camera can orbit freely!)
         playerRig.root.rotation.y = bodyYaw;
@@ -4121,16 +4583,20 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
         const toAimZ = _crosshairWorldPt.z - playerPos.z;
         const toAimXZ = Math.hypot(toAimX, toAimZ);
         const aimBodyYaw = toAimXZ > 2.0 ? Math.atan2(toAimX, toAimZ) : yaw + Math.PI;
-        const isFreeForwardRun =
-          !armedLoopNow ||
-          (!isSliding &&
-            combatReadyBlend < 0.2 &&
-            horizSpeed > 1.2 &&
-            forwardCmd >= 0 &&
-            (displayedWeapon === 'surgeGun' || displayedWeapon === 'surgeBlaster'));
-        const freeRunYaw =
-          isFreeForwardRun && horizSpeed > 0.8 ? Math.atan2(playerVel.x, playerVel.z) : yaw + Math.PI;
-        const targetBodyYaw = armedLoopNow && combatReadyBlend > 0.15 ? aimBodyYaw : freeRunYaw;
+        let targetBodyYaw = bodyYaw;
+
+        if (armedLoopNow && (combatReadyBlend > 0.15 || isAimingNow || perspective === 'fpp')) {
+          // Hospital PVP aiming/firing/FPP: align body crisply with crosshair aim
+          targetBodyYaw = aimBodyYaw;
+        } else if (!armedLoopNow && perspective === 'fpp' && !activeVehicle) {
+          // Safe Zone FPP on foot: turn body with first-person view
+          targetBodyYaw = yaw + Math.PI;
+        } else if (horizSpeed > 0.45) {
+          // Third-person movement (on foot or riding cycle/scooter): smoothly face travel direction
+          targetBodyYaw = Math.atan2(playerVel.x, playerVel.z);
+        }
+        // When standing still or stopped in TPP, keep bodyYaw unchanged so dragging the screen
+        // orbits the camera 360° freely around your character (to view your face or pose with friends!)
 
         let diffBody = targetBodyYaw - bodyYaw;
         while (diffBody > Math.PI) diffBody -= Math.PI * 2;
@@ -4141,6 +4607,21 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
 
       if (isDead) {
         // Keep knocked-out pose while waiting for Hospital respawn
+      } else if (isPhotoMode && photoPose && !activeVehicle && !isSittingOnBench) {
+        photoPoseTime += dt;
+        const frame = evaluateAnimationFrame(photoPose, photoPoseTime, _zeroPose);
+        playerRig.applyPose(frame.pose, frame.rootOffsetY, dt, propsRef.current.hairPhysics, false, {
+          offsetX: frame.rootOffsetX,
+          offsetZ: frame.rootOffsetZ,
+          pitchX: frame.rootPitchX,
+          yawY: frame.rootYawY,
+          directRootRotation: frame.directRootRotation,
+        });
+        playerRig.updateAccessories(photoPose, photoPoseTime, true, dt);
+        playerStageProps.update(photoPose, photoPoseTime, true, dt);
+        tppWeapons.surgeGun.group.visible = false;
+        tppWeapons.surgeBlaster.group.visible = false;
+        tppWeapons.scissors.group.visible = false;
       } else if (isAdminFlying) {
         flyAnimTime += dt * (horizSpeed > 6 ? 1.35 : 1.0);
         const flyFrame = evaluateAnimationFrame('fly', flyAnimTime, _zeroPose);
@@ -4786,11 +5267,15 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
           root.add(chatBubble.group);
           remotePlayersGroup.add(root);
 
+          const cycle = new RemotePlayerCycle(rp.uid);
+          remotePlayersGroup.add(cycle.group);
+
           vis = {
             uid: rp.uid,
             displayName: rp.displayName,
             root,
             rig,
+            cycle,
             weapons: null,
             nameplate,
             chatBubble,
@@ -4812,6 +5297,12 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
             meleeSwing: 0,
             killCreditCooldownMs: 0,
             animPhase: Math.random() * 6,
+            cycleState: rp.cycleState,
+            cyclePos: new THREE.Vector3(rp.cycleX, rp.cycleY, rp.cycleZ),
+            cycleYaw: rp.cycleYaw,
+            cycleSpeed: rp.cycleSpeed,
+            cycleTerrainPitch: 0,
+            cycleTerrainRoll: 0,
           };
           if (rp.inPvpZone) {
             ensureRemoteWeapons(vis);
@@ -4831,6 +5322,9 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
           vis.weapon = rp.weapon;
           vis.hp = rp.hp;
           vis.isDead = rp.isDead;
+          vis.cycleState = rp.cycleState;
+          vis.cyclePos.set(rp.cycleX, rp.cycleY, rp.cycleZ);
+          vis.cycleSpeed = rp.cycleSpeed;
 
           // Sync predicted HP cleanly on respawn or when server HP catches up
           if (wasDead && !rp.isDead) {
@@ -4896,16 +5390,47 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
         while (yawDiff < -Math.PI) yawDiff += Math.PI * 2;
         vis.root.rotation.y += yawDiff * lerpAlpha;
 
+        // Smooth cycle yaw toward networked bicycle heading
+        let cyDiff = rp.cycleYaw - vis.cycleYaw;
+        while (cyDiff > Math.PI) cyDiff -= Math.PI * 2;
+        while (cyDiff < -Math.PI) cyDiff += Math.PI * 2;
+        vis.cycleYaw += cyDiff * lerpAlpha;
+
         // Compute distance to local player for LOD culling (never cull active Killer POV target!)
         const isSpectatedKiller = isDead && killerType === 'remote' && killerUid === vis.uid;
         const rdx = vis.root.position.x - playerPos.x;
         const rdz = vis.root.position.z - playerPos.z;
         const distSq = rdx * rdx + rdz * rdz;
 
+        // Handle parked remote bicycles independently so friends' parked bikes stay visible even if they walked away
+        const isRemoteRidingCycle = vis.cycleState === 'riding' && !vis.inPvpZone && !vis.isDead;
+        const isRemoteParkedCycle = vis.cycleState === 'parked' && !vis.inPvpZone;
+        if (isRemoteParkedCycle) {
+          const bdx = vis.cyclePos.x - playerPos.x;
+          const bdz = vis.cyclePos.z - playerPos.z;
+          const bikeDistSq = bdx * bdx + bdz * bdz;
+          if (bikeDistSq <= CULL_DIST_SQ) {
+            const sf = Math.sin(rp.cycleYaw);
+            const cf = Math.cos(rp.cycleYaw);
+            const hF = world.getGroundHeightAt(vis.cyclePos.x + sf * 0.66, vis.cyclePos.z + cf * 0.66, vis.cyclePos.y);
+            const hB = world.getGroundHeightAt(vis.cyclePos.x - sf * 0.66, vis.cyclePos.z - cf * 0.66, vis.cyclePos.y);
+            const hR = world.getGroundHeightAt(vis.cyclePos.x + cf * 0.42, vis.cyclePos.z - sf * 0.42, vis.cyclePos.y);
+            const hL = world.getGroundHeightAt(vis.cyclePos.x - cf * 0.42, vis.cyclePos.z + sf * 0.42, vis.cyclePos.y);
+            const pSlope = THREE.MathUtils.clamp(-Math.atan2(hF - hB, 1.32), -0.46, 0.46);
+            const rSlope = THREE.MathUtils.clamp(-Math.atan2(hR - hL, 0.84), -0.35, 0.35);
+            vis.cycle.updateParked(dt, vis.cyclePos.x, vis.cyclePos.y, vis.cyclePos.z, rp.cycleYaw, pSlope, rSlope);
+          } else {
+            vis.cycle.setVisible(false);
+          }
+        } else if (!isRemoteRidingCycle) {
+          vis.cycle.setVisible(false);
+        }
+
         vis.chatBubble.update(dt);
         if (!isSpectatedKiller && distSq > CULL_DIST_SQ) {
           vis.root.visible = false;
           vis.chatBubble.setVisible(false);
+          if (isRemoteRidingCycle) vis.cycle.setVisible(false);
           vis.lastShotMs = Math.max(vis.lastShotMs, rp.lastShotMs);
           continue;
         }
@@ -4969,6 +5494,40 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
           weapons.scissors.group.visible = showWeapon && vis.weapon === 'scissors';
         }
 
+        // Update remote player's riding bicycle every frame so wheels spin & tilt smoothly on hills
+        let remoteCyclePose: ReturnType<RemotePlayerCycle['updateRiding']> | null = null;
+        if (isRemoteRidingCycle) {
+          const sf = Math.sin(vis.cycleYaw);
+          const cf = Math.cos(vis.cycleYaw);
+          const bx = vis.root.position.x;
+          const by = vis.root.position.y;
+          const bz = vis.root.position.z;
+          const hF = world.getGroundHeightAt(bx + sf * 0.66, bz + cf * 0.66, by);
+          const hB = world.getGroundHeightAt(bx - sf * 0.66, bz - cf * 0.66, by);
+          const hR = world.getGroundHeightAt(bx + cf * 0.42, bz - sf * 0.42, by);
+          const hL = world.getGroundHeightAt(bx - cf * 0.42, bz + sf * 0.42, by);
+          const targetPitch = THREE.MathUtils.clamp(-Math.atan2(hF - hB, 1.32), -0.46, 0.46);
+          const targetRoll = THREE.MathUtils.clamp(-Math.atan2(hR - hL, 0.84), -0.35, 0.35);
+          vis.cycleTerrainPitch = THREE.MathUtils.damp(vis.cycleTerrainPitch, targetPitch, 10, dt);
+          vis.cycleTerrainRoll = THREE.MathUtils.damp(vis.cycleTerrainRoll, targetRoll, 10, dt);
+          remoteCyclePose = vis.cycle.updateRiding(
+            dt,
+            vis.root.position,
+            vis.cycleYaw,
+            vis.cycleSpeed,
+            vis.cycleTerrainPitch,
+            vis.cycleTerrainRoll,
+          );
+          vis.rig.root.position.set(0, 0.14, 0.18);
+          vis.rig.root.rotation.order = 'YXZ';
+          vis.rig.root.rotation.set(vis.cycleTerrainPitch, Math.PI, vis.cycleTerrainRoll);
+        } else {
+          vis.rig.root.position.set(0, 0, 0);
+          vis.rig.root.rotation.order = 'YXZ';
+          vis.rig.root.rotation.y = Math.PI;
+          vis.rig.root.rotation.z = 0;
+        }
+
         // Half-rate skeletal pose evaluation for distant players (55m–165m), always full-rate for spectated killer
         const shouldAnimateThisFrame =
           isSpectatedKiller || distSq < HALF_RATE_DIST_SQ || ((remoteFrameCounter + i) & 1) === 0;
@@ -4980,6 +5539,8 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
           vis.rig.root.rotation.x = THREE.MathUtils.lerp(vis.rig.root.rotation.x, -Math.PI * 0.48, lerpAlpha);
           const deadFrame = evaluateAnimationFrame('idle', vis.animPhase, _zeroPose);
           vis.rig.applyPose(deadFrame.pose, deadFrame.rootOffsetY, animDt, false, false);
+        } else if (remoteCyclePose) {
+          vis.rig.applyPose(remoteCyclePose, 0, animDt, false, false);
         } else if (vis.emote) {
           vis.rig.root.rotation.x = THREE.MathUtils.lerp(vis.rig.root.rotation.x, 0, lerpAlpha);
           vis.emoteTime += animDt;
@@ -5088,16 +5649,17 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
       localBubbleAnchor.position.copy(playerRig.root.position);
       const localBubbleYOffset = isSittingOnBench || isSeatedInMetro ? -0.24 : activeVehicle === 'cycle' ? 0.2 : 0;
       localChatBubble.update(dt, localBubbleYOffset);
-      localChatBubble.setVisible(!isDead && perspective === 'tpp');
+      localChatBubble.setVisible(!isDead && !isPhotoMode && perspective === 'tpp');
 
-      // Periodic lightweight scan for nearby interactive Benches, Parked Cycle & Free Cycle Stands (10Hz)
+      // Periodic lightweight scan for nearby interactive Benches, Parked Cycle, Cycle Stands & Photo Spots (10Hz)
       interactScanTimer += dt;
       if (interactScanTimer >= 0.1) {
         interactScanTimer = 0;
         const prevBenchId = nearbyBench?.id ?? null;
         const prevStandId = nearbyCycleStand?.id ?? null;
         const prevParkedNear = nearbyParkedCycle;
-        if (!isDead && !inPvpZone && !isRidingMetro && !isAdminFlying && !cycleAnim) {
+        const prevPhotoSpotId = nearbyPhotoSpot?.id ?? null;
+        if (!isDead && !inPvpZone && !isRidingMetro && !isAdminFlying && !cycleAnim && !isPhotoMode) {
           nearbyBench =
             !activeVehicle && !isSittingOnBench
               ? world.findNearestBench(playerPos.x, playerPos.y, playerPos.z, 3.6)
@@ -5112,21 +5674,24 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
             !activeVehicle || activeVehicle === 'cycle'
               ? world.findNearestCycleStand(playerPos.x, playerPos.y, playerPos.z, 5.2)
               : null;
+          nearbyPhotoSpot = world.findNearestPhotoSpot(playerPos.x, playerPos.y, playerPos.z, 4.8);
         } else {
           nearbyBench = null;
           nearbyCycleStand = null;
           nearbyParkedCycle = false;
+          nearbyPhotoSpot = null;
         }
         if (
           (nearbyBench?.id ?? null) !== prevBenchId ||
           (nearbyCycleStand?.id ?? null) !== prevStandId ||
-          nearbyParkedCycle !== prevParkedNear
+          nearbyParkedCycle !== prevParkedNear ||
+          (nearbyPhotoSpot?.id ?? null) !== prevPhotoSpotId
         ) {
           hudDirty = true;
         }
       }
 
-      // Publish local player's pose, weapon, HP, death state & lastShotMs to area room
+      // Publish local player's pose, weapon, HP, death state, lastShotMs & live cycle state to area room
       const localAnimState: LocalArenaPose['anim'] = isAirborne
         ? 'jump'
         : moveSpeedNorm > 0.62
@@ -5134,24 +5699,64 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
           : moveSpeedNorm > 0.08
             ? 'walk'
             : 'idle';
+      const localCycleState: RemoteCycleState =
+        !inPvpZone && !isDead && activeVehicle === 'cycle'
+          ? 'riding'
+          : !inPvpZone && parkedCycle !== null
+            ? 'parked'
+            : 'none';
+      const syncedYaw =
+        isSittingOnBench && activeBenchSeat
+          ? activeBenchSeat.yaw + Math.PI
+          : !armedLoopNow || activeVehicle || isPhotoMode
+            ? bodyYaw + Math.PI
+            : yaw;
       propsRef.current.onSyncLocalPose?.({
         x: playerPos.x,
-        y: playerPos.y,
+        y: activeVehicle === 'cycle' ? vehicleVisualY : playerPos.y,
         z: playerPos.z,
-        yaw: isSittingOnBench && activeBenchSeat ? activeBenchSeat.yaw + Math.PI : yaw,
+        yaw: syncedYaw,
         anim: localAnimState,
-        emote: isSittingOnBench
-          ? 'sit'
-          : isSeatedInMetro
+        emote: isPhotoMode
+          ? photoPose
+          : isSittingOnBench
             ? 'sit'
-            : isAdminFlying
-              ? 'fly'
-              : showcaseEmote,
+            : isSeatedInMetro
+              ? 'sit'
+              : isAdminFlying
+                ? 'fly'
+                : showcaseEmote,
         inPvpZone,
         weapon: activeWeapon,
         hp: Math.round(hp),
         isDead,
         lastShotMs,
+        cycleState: localCycleState,
+        cycleX:
+          localCycleState === 'riding'
+            ? playerPos.x
+            : localCycleState === 'parked' && parkedCycle
+              ? parkedCycle.x
+              : 0,
+        cycleY:
+          localCycleState === 'riding'
+            ? vehicleVisualY
+            : localCycleState === 'parked' && parkedCycle
+              ? parkedCycle.y
+              : 0,
+        cycleZ:
+          localCycleState === 'riding'
+            ? playerPos.z
+            : localCycleState === 'parked' && parkedCycle
+              ? parkedCycle.z
+              : 0,
+        cycleYaw:
+          localCycleState === 'riding'
+            ? bodyYaw
+            : localCycleState === 'parked' && parkedCycle
+              ? parkedCycle.yaw
+              : 0,
+        cycleSpeed: localCycleState === 'riding' ? Math.round(horizSpeed * 10) / 10 : 0,
       });
 
       if (killFeed.length > 0 && now - killFeed[killFeed.length - 1].timestamp > 4500) {
@@ -5221,6 +5826,15 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
           nearbyCycleStandName: nearbyCycleStand?.name ?? null,
           nearbyParkedCycle,
           isCycleTransitioning: Boolean(cycleAnim),
+          isPhotoMode,
+          photoSpotId: activePhotoSpot?.id ?? null,
+          photoSpotName: activePhotoSpot?.name ?? null,
+          photoAngle,
+          photoFilter,
+          photoPose,
+          photoZoom,
+          nearbyPhotoSpotId: nearbyPhotoSpot?.id ?? null,
+          nearbyPhotoSpotName: nearbyPhotoSpot?.name ?? null,
           zoneToast,
           playerX: playerPos.x,
           playerY: playerPos.y,

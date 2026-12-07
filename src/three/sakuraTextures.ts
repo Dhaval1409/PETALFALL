@@ -462,7 +462,7 @@ export function createSakuraBuildContext(
   const ct = (c: HTMLCanvasElement) => {
     const t = trackTex(new THREE.CanvasTexture(c));
     setCS(t);
-    t.anisotropy = Math.min(4, aniso);
+    t.anisotropy = Math.min(16, aniso);
     return t;
   };
 

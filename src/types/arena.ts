@@ -491,6 +491,18 @@ export interface FastTravelSpot {
   isPvp?: boolean;
 }
 
+export type PhotoModeAngle = 'selfie' | 'scenic' | 'lowHero' | 'freeOrbit';
+
+export type PhotoModeFilter = 'original' | 'sakura' | 'golden' | 'pastel' | 'neon';
+
+export const PHOTO_FILTER_CSS: Record<PhotoModeFilter, string> = {
+  original: 'none',
+  sakura: 'saturate(1.22) contrast(1.04) brightness(1.04) hue-rotate(-6deg)',
+  golden: 'sepia(0.24) saturate(1.32) contrast(1.06) brightness(1.03)',
+  pastel: 'saturate(0.9) contrast(0.94) brightness(1.1) hue-rotate(4deg)',
+  neon: 'saturate(1.48) contrast(1.16) brightness(0.98) hue-rotate(12deg)',
+};
+
 export interface ArenaHudSnapshot {
   hp: number;
   maxHp: number;
@@ -539,6 +551,16 @@ export interface ArenaHudSnapshot {
   nearbyCycleStandName?: string | null;
   nearbyParkedCycle?: boolean;
   isCycleTransitioning?: boolean;
+  // Interactive Photo Mode / Selfie Spots
+  isPhotoMode?: boolean;
+  photoSpotId?: string | null;
+  photoSpotName?: string | null;
+  photoAngle?: PhotoModeAngle;
+  photoFilter?: PhotoModeFilter;
+  photoPose?: AnimationName | null;
+  photoZoom?: number;
+  nearbyPhotoSpotId?: string | null;
+  nearbyPhotoSpotName?: string | null;
   activeVehicle?: SakuraVehicleId | null;
   activeCarSkin?: CarSkinId;
   activeCarId?: import('../three/vehicles/types').CarId;
@@ -597,6 +619,15 @@ export interface ArenaCommandBridge {
   switchBenchSeat?: () => void;
   interactCycleStand?: () => void;
   pushLocalChatBubble?: (text: string) => void;
+  // Interactive Photo Mode / Selfie Spots
+  enterPhotoMode?: (spotId?: string | null) => void;
+  exitPhotoMode?: () => void;
+  setPhotoAngle?: (angle: PhotoModeAngle) => void;
+  setPhotoFilter?: (filter: PhotoModeFilter) => void;
+  setPhotoPose?: (pose: AnimationName | null) => void;
+  setPhotoZoom?: (zoom: number) => void;
+  goToPhotoSpot?: (spotId: string) => void;
+  capturePhotoScreenshot?: (includeWatermark?: boolean) => string | null;
   drawMinimap: (canvas: HTMLCanvasElement) => void;
   requestPointerLock: () => void;
 }
