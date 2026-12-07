@@ -9,6 +9,8 @@ import {
   Eye,
   EyeOff,
   Flame,
+  Lock,
+  LogIn,
   Map as MapIcon,
   MessageCircle,
   Paintbrush,
@@ -53,6 +55,10 @@ interface ArenaHudProps {
   playerCount: number;
   maxPlayers: number;
   isAdmin: boolean;
+  isGuest?: boolean;
+  guestName?: string;
+  onGuestBlocked?: (featureLabel: string) => void;
+  onSignIn?: () => void;
   playerLevel: number;
   gtaEnabled?: boolean;
   onSendChatMessage?: (text: string) => void;
@@ -130,6 +136,10 @@ export function ArenaHud({
   playerCount,
   maxPlayers,
   isAdmin,
+  isGuest = false,
+  guestName = 'Guest',
+  onGuestBlocked,
+  onSignIn,
   playerLevel,
   gtaEnabled = false,
   onSendChatMessage,
@@ -247,6 +257,10 @@ export function ArenaHud({
       }
       if (e.key === '/') {
         e.preventDefault();
+        if (isGuest) {
+          onGuestBlocked?.('Live Head Bubble Chat');
+          return;
+        }
         setMapOpen(false);
         setGarageOpen(false);
         if (document.pointerLockElement) {
@@ -284,7 +298,7 @@ export function ArenaHud({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isAdmin, mapOpen, garageOpen, bubbleChatOpen, hud.inPvpZone, hud.isDead, hud.isRidingMetro, hud.isPhotoMode, photoWatermark]);
+  }, [isAdmin, isGuest, onGuestBlocked, mapOpen, garageOpen, bubbleChatOpen, hud.inPvpZone, hud.isDead, hud.isRidingMetro, hud.isPhotoMode, photoWatermark]);
 
   // Redraw live Sakura Circular Radar & Full Map Drawer throttled to ~8Hz so 2D canvas doesn't bottleneck mobile FPS
   const lastRadarDrawRef = useRef({ time: 0, x: Number.NaN, z: Number.NaN, yaw: Number.NaN, bots: -1 });
@@ -750,6 +764,10 @@ export function ArenaHud({
             <button
               type="button"
               onClick={() => {
+                if (isGuest) {
+                  onGuestBlocked?.('Live Head Bubble Chat');
+                  return;
+                }
                 setBubbleChatOpen((prev) => {
                   const next = !prev;
                   if (next) {
@@ -759,35 +777,53 @@ export function ArenaHud({
                   return next;
                 });
               }}
-              title="Roblox-Style Head Bubble Chat [/]"
+              title={isGuest ? 'Sign in to use Live Chat' : 'Roblox-Style Head Bubble Chat [/]'}
               className={`flex items-center gap-1.5 rounded-full border font-bold shadow-[0_4px_12px_rgba(0,0,0,0.45)] cursor-pointer active:scale-95 transition ${
                 isTouch ? 'h-8 px-2.5 text-[10.5px]' : 'h-8 px-3 text-[11px]'
               } ${
                 bubbleChatOpen
                   ? 'bg-white text-slate-950 border-white'
-                  : 'bg-[#0b1120]/82 hover:bg-[#152038] border-white/30 text-white'
+                  : isGuest
+                    ? 'bg-[#0b1120]/75 hover:bg-[#152038] border-amber-300/35 text-slate-200'
+                    : 'bg-[#0b1120]/82 hover:bg-[#152038] border-white/30 text-white'
               }`}
             >
-              <MessageCircle className={`w-3.5 h-3.5 shrink-0 ${bubbleChatOpen ? 'text-slate-900' : 'text-sky-300'}`} />
-              <span>{bubbleChatOpen ? 'Close Chat' : isTouch ? 'Chat' : 'Chat [/]'}</span>
+              {isGuest ? (
+                <Lock className="w-3 h-3 shrink-0 text-amber-300" />
+              ) : (
+                <MessageCircle className={`w-3.5 h-3.5 shrink-0 ${bubbleChatOpen ? 'text-slate-900' : 'text-sky-300'}`} />
+              )}
+              <span>{bubbleChatOpen ? 'Close Chat' : isTouch ? 'Chat' : isGuest ? 'Chat' : 'Chat [/]'}</span>
             </button>
 
             {!hud.inPvpZone && !hud.isRidingMetro && !hud.isCycleTransitioning && (
               <button
                 type="button"
                 onClick={() => {
+                  if (isGuest) {
+                    onGuestBlocked?.('Photo Mode & Selfie Spots');
+                    return;
+                  }
                   setBubbleChatOpen(false);
                   setMapOpen(false);
                   setGarageOpen(false);
                   commands?.enterPhotoMode?.();
                 }}
-                title="Open Interactive Photo Mode & Selfie Spots [P]"
-                className={`flex items-center gap-1.5 rounded-full bg-[#1a0d1d]/86 hover:bg-pink-600/90 border border-pink-300/50 text-pink-100 font-bold shadow-[0_4px_12px_rgba(0,0,0,0.45)] cursor-pointer active:scale-95 transition ${
+                title={isGuest ? 'Sign in to use Photo Mode & Selfie Spots' : 'Open Interactive Photo Mode & Selfie Spots [P]'}
+                className={`flex items-center gap-1.5 rounded-full border font-bold shadow-[0_4px_12px_rgba(0,0,0,0.45)] cursor-pointer active:scale-95 transition ${
                   isTouch ? 'h-8 px-2.5 text-[10.5px]' : 'h-8 px-3 text-[11px]'
+                } ${
+                  isGuest
+                    ? 'bg-[#1a0d1d]/75 hover:bg-[#2a152e] border-amber-300/35 text-slate-200'
+                    : 'bg-[#1a0d1d]/86 hover:bg-pink-600/90 border-pink-300/50 text-pink-100'
                 }`}
               >
-                <Camera className="w-3.5 h-3.5 text-pink-300 shrink-0" />
-                <span>{isTouch ? 'Photo' : 'Photo [P]'}</span>
+                {isGuest ? (
+                  <Lock className="w-3 h-3 text-amber-300 shrink-0" />
+                ) : (
+                  <Camera className="w-3.5 h-3.5 text-pink-300 shrink-0" />
+                )}
+                <span>{isTouch ? 'Photo' : isGuest ? 'Photo' : 'Photo [P]'}</span>
               </button>
             )}
           </div>
@@ -914,26 +950,48 @@ export function ArenaHud({
           } ${
             hud.inPvpZone
               ? 'bg-rose-950/78 border-rose-300/50 text-white'
-              : 'bg-black/55 border-white/35 text-white'
+              : isGuest
+                ? 'bg-[#0f1628]/88 border-amber-300/50 text-white'
+                : 'bg-black/55 border-white/35 text-white'
           }`}
         >
-          {hud.inPvpZone ? (
-            <Swords className="w-3 h-3 text-rose-300 shrink-0" />
-          ) : (
-            <Shield className="w-3 h-3 text-emerald-300 shrink-0" />
-          )}
-          <span className="uppercase font-bold whitespace-nowrap">
-            {hud.inPvpZone ? 'PVP' : 'Safe'}
-          </span>
-          <span className="opacity-45">·</span>
-          <span className="inline-flex items-center gap-0.5 font-mono text-[9.5px] text-emerald-200 whitespace-nowrap">
-            <Users className="w-2.5 h-2.5 shrink-0" />
-            <span>{playerCount}/{maxPlayers}</span>
-          </span>
-          {!isTouch && (
+          {isGuest ? (
             <>
-              <span className="opacity-45 hidden lg:inline">·</span>
-              <span className="text-white/85 truncate max-w-[130px] hidden lg:inline">{roomLabel}</span>
+              <Shield className="w-3 h-3 text-amber-300 shrink-0" />
+              <span className="font-bold text-amber-200 truncate max-w-[100px] sm:max-w-[140px]">
+                {guestName}
+              </span>
+              <span className="opacity-45">·</span>
+              <button
+                type="button"
+                onClick={() => onSignIn?.()}
+                className="pointer-events-auto inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white hover:bg-amber-100 text-slate-950 font-extrabold text-[9.5px] sm:text-[10.5px] cursor-pointer active:scale-95 transition whitespace-nowrap"
+              >
+                <LogIn className="w-2.5 h-2.5 shrink-0" />
+                <span>Sign In</span>
+              </button>
+            </>
+          ) : (
+            <>
+              {hud.inPvpZone ? (
+                <Swords className="w-3 h-3 text-rose-300 shrink-0" />
+              ) : (
+                <Shield className="w-3 h-3 text-emerald-300 shrink-0" />
+              )}
+              <span className="uppercase font-bold whitespace-nowrap">
+                {hud.inPvpZone ? 'PVP' : 'Safe'}
+              </span>
+              <span className="opacity-45">·</span>
+              <span className="inline-flex items-center gap-0.5 font-mono text-[9.5px] text-emerald-200 whitespace-nowrap">
+                <Users className="w-2.5 h-2.5 shrink-0" />
+                <span>{playerCount}/{maxPlayers}</span>
+              </span>
+              {!isTouch && (
+                <>
+                  <span className="opacity-45 hidden lg:inline">·</span>
+                  <span className="text-white/85 truncate max-w-[130px] hidden lg:inline">{roomLabel}</span>
+                </>
+              )}
             </>
           )}
         </div>
@@ -1317,8 +1375,10 @@ export function ArenaHud({
               <div className="md:col-span-7 flex flex-col gap-3">
                 <div>
                   <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-rose-300 mb-1.5">
-                    <Swords className="w-3.5 h-3.5" />
-                    <span>Sakura General Hospital (PVP Zone · Weapons Equipped)</span>
+                    {isGuest ? <Lock className="w-3.5 h-3.5 text-amber-300" /> : <Swords className="w-3.5 h-3.5" />}
+                    <span>
+                      Sakura General Hospital (PVP Zone{isGuest ? ' · Sign In Required' : ' · Weapons Equipped'})
+                    </span>
                   </div>
                   <div className="grid grid-cols-2 gap-1.5">
                     {PVP_SPOTS.map((spot) => (
@@ -1326,13 +1386,24 @@ export function ArenaHud({
                         key={spot.id}
                         type="button"
                         onClick={() => {
-                          commands?.teleportToSpot(spot.id);
                           setMapOpen(false);
+                          if (isGuest) {
+                            onGuestBlocked?.('Hospital PVP Arena');
+                            return;
+                          }
+                          commands?.teleportToSpot(spot.id);
                         }}
-                        className="flex items-center gap-2 px-3 py-2 rounded-lg bg-rose-500/15 hover:bg-rose-500/30 border border-rose-400/40 text-left text-xs font-semibold text-rose-100 cursor-pointer transition-colors"
+                        className={`flex items-center justify-between gap-2 px-3 py-2 rounded-lg border text-left text-xs font-semibold cursor-pointer transition-colors ${
+                          isGuest
+                            ? 'bg-white/[0.04] hover:bg-amber-500/15 border-amber-400/30 text-slate-300'
+                            : 'bg-rose-500/15 hover:bg-rose-500/30 border-rose-400/40 text-rose-100'
+                        }`}
                       >
-                        <span>{spot.icon}</span>
-                        <span className="truncate">{spot.name}</span>
+                        <span className="flex items-center gap-2 min-w-0">
+                          <span>{spot.icon}</span>
+                          <span className="truncate">{spot.name}</span>
+                        </span>
+                        {isGuest && <Lock className="w-3 h-3 text-amber-300 shrink-0" />}
                       </button>
                     ))}
                   </div>
@@ -1363,8 +1434,8 @@ export function ArenaHud({
 
                 <div>
                   <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-pink-300 mb-1.5">
-                    <Camera className="w-3.5 h-3.5" />
-                    <span>Scenic Selfie &amp; Photo Spots [P]</span>
+                    {isGuest ? <Lock className="w-3.5 h-3.5 text-amber-300" /> : <Camera className="w-3.5 h-3.5" />}
+                    <span>Scenic Selfie &amp; Photo Spots {isGuest ? '· Sign In Required' : '[P]'}</span>
                   </div>
                   <div className="grid grid-cols-2 gap-1.5">
                     {PHOTO_SCENIC_SPOTS.map((ps) => (
@@ -1373,12 +1444,23 @@ export function ArenaHud({
                         type="button"
                         onClick={() => {
                           setMapOpen(false);
+                          if (isGuest) {
+                            onGuestBlocked?.('Photo Mode & Selfie Spots');
+                            return;
+                          }
                           commands?.goToPhotoSpot?.(ps.id);
                         }}
-                        className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-pink-500/15 hover:bg-pink-500/30 border border-pink-300/40 text-left text-xs font-semibold text-pink-100 cursor-pointer transition-colors"
+                        className={`flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border text-left text-xs font-semibold cursor-pointer transition-colors ${
+                          isGuest
+                            ? 'bg-white/[0.04] hover:bg-amber-500/15 border-amber-400/30 text-slate-300'
+                            : 'bg-pink-500/15 hover:bg-pink-500/30 border-pink-300/40 text-pink-100'
+                        }`}
                       >
-                        <Camera className="w-3.5 h-3.5 text-pink-300 shrink-0" />
-                        <span className="truncate">{ps.label}</span>
+                        <span className="flex items-center gap-2 min-w-0">
+                          <Camera className="w-3.5 h-3.5 text-pink-300 shrink-0" />
+                          <span className="truncate">{ps.label}</span>
+                        </span>
+                        {isGuest && <Lock className="w-3 h-3 text-amber-300 shrink-0" />}
                       </button>
                     ))}
                   </div>
@@ -1537,48 +1619,94 @@ export function ArenaHud({
           <div className="fixed top-14 sm:top-20 left-1/2 -translate-x-1/2 z-20 pointer-events-auto flex flex-wrap items-center justify-center gap-2 max-w-[92vw]">
             {hud.nearbyPhotoSpotName && (
               <div className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-[#1f0d22]/92 border border-pink-300/70 text-[11px] sm:text-xs text-white shadow-lg">
-                <Camera className="w-4 h-4 text-pink-300 shrink-0" />
+                {isGuest ? (
+                  <Lock className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                ) : (
+                  <Camera className="w-4 h-4 text-pink-300 shrink-0" />
+                )}
                 <span className="font-semibold whitespace-nowrap hidden sm:inline">
                   {hud.nearbyPhotoSpotName}
                 </span>
                 <button
                   type="button"
-                  onClick={() => commands?.enterPhotoMode?.(hud.nearbyPhotoSpotId)}
-                  className="px-3 py-1 rounded-full bg-pink-400 hover:bg-pink-300 text-slate-950 font-extrabold text-[11px] cursor-pointer active:scale-95 transition whitespace-nowrap"
+                  onClick={() => {
+                    if (isGuest) {
+                      onGuestBlocked?.('Photo Mode & Selfie Spots');
+                      return;
+                    }
+                    commands?.enterPhotoMode?.(hud.nearbyPhotoSpotId);
+                  }}
+                  className={`px-3 py-1 rounded-full font-extrabold text-[11px] cursor-pointer active:scale-95 transition whitespace-nowrap ${
+                    isGuest
+                      ? 'bg-amber-300 hover:bg-amber-200 text-slate-950'
+                      : 'bg-pink-400 hover:bg-pink-300 text-slate-950'
+                  }`}
                 >
-                  Open Photo Spot [P]
+                  {isGuest ? 'Sign in for Photo Spot' : 'Open Photo Spot [P]'}
                 </button>
               </div>
             )}
 
             {hud.nearbyParkedCycle && !hud.activeVehicle && (
               <div className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-[#08171c]/90 border border-emerald-300/65 text-[11px] sm:text-xs text-white shadow-lg">
-                <Bike className="w-4 h-4 text-emerald-300 shrink-0" />
+                {isGuest ? (
+                  <Lock className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                ) : (
+                  <Bike className="w-4 h-4 text-emerald-300 shrink-0" />
+                )}
                 <span className="font-semibold whitespace-nowrap hidden sm:inline">
                   Parked Sakura Cycle
                 </span>
                 <button
                   type="button"
-                  onClick={() => commands?.interactCycleStand?.()}
-                  className="px-3 py-1 rounded-full bg-emerald-400 hover:bg-emerald-300 text-slate-950 font-extrabold text-[11px] cursor-pointer active:scale-95 transition whitespace-nowrap"
+                  onClick={() => {
+                    if (isGuest) {
+                      onGuestBlocked?.('Sakura Cycle Riding');
+                      return;
+                    }
+                    commands?.interactCycleStand?.();
+                  }}
+                  className={`px-3 py-1 rounded-full font-extrabold text-[11px] cursor-pointer active:scale-95 transition whitespace-nowrap ${
+                    isGuest
+                      ? 'bg-amber-300 hover:bg-amber-200 text-slate-950'
+                      : 'bg-emerald-400 hover:bg-emerald-300 text-slate-950'
+                  }`}
                 >
-                  Pick Up Cycle [E]
+                  {isGuest ? 'Sign in to Ride Cycle' : 'Pick Up Cycle [E]'}
                 </button>
               </div>
             )}
 
             {hud.nearbyCycleStandName && !hud.nearbyParkedCycle && (!hud.activeVehicle || hud.activeVehicle === 'cycle') && (
               <div className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-[#08171c]/90 border border-teal-300/60 text-[11px] sm:text-xs text-white shadow-lg">
-                <Bike className="w-4 h-4 text-teal-300 shrink-0" />
+                {isGuest ? (
+                  <Lock className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                ) : (
+                  <Bike className="w-4 h-4 text-teal-300 shrink-0" />
+                )}
                 <span className="font-semibold whitespace-nowrap hidden sm:inline">
                   {hud.nearbyCycleStandName}
                 </span>
                 <button
                   type="button"
-                  onClick={() => commands?.interactCycleStand?.()}
-                  className="px-3 py-1 rounded-full bg-teal-400 hover:bg-teal-300 text-slate-950 font-extrabold text-[11px] cursor-pointer active:scale-95 transition whitespace-nowrap"
+                  onClick={() => {
+                    if (isGuest) {
+                      onGuestBlocked?.('Sakura Cycle Riding');
+                      return;
+                    }
+                    commands?.interactCycleStand?.();
+                  }}
+                  className={`px-3 py-1 rounded-full font-extrabold text-[11px] cursor-pointer active:scale-95 transition whitespace-nowrap ${
+                    isGuest
+                      ? 'bg-amber-300 hover:bg-amber-200 text-slate-950'
+                      : 'bg-teal-400 hover:bg-teal-300 text-slate-950'
+                  }`}
                 >
-                  {hud.activeVehicle === 'cycle' ? 'Park Cycle [F]' : 'Pick Up Cycle [E]'}
+                  {isGuest
+                    ? 'Sign in to Ride Cycle'
+                    : hud.activeVehicle === 'cycle'
+                      ? 'Park Cycle [F]'
+                      : 'Pick Up Cycle [E]'}
                 </button>
               </div>
             )}
@@ -1809,24 +1937,41 @@ export function ArenaHud({
             <div className="flex items-center gap-3">
               <div className="flex items-center gap-1.5 text-xs font-semibold text-emerald-300">
                 <Shield className="w-4 h-4" />
-                <span>Safe Zone</span>
+                <span>{isGuest ? 'Guest Safe Zone' : 'Safe Zone'}</span>
               </div>
               <span className="hidden sm:inline text-slate-600">|</span>
-              <div className="hidden sm:flex items-center gap-2 font-mono-num text-[11px] text-slate-300">
-                <Users className="w-3.5 h-3.5 text-emerald-300" />
-                <span>
-                  {roomLabel} <strong className="text-white">{playerCount}/{maxPlayers}</strong>
-                </span>
-              </div>
+              {isGuest ? (
+                <div className="hidden sm:flex items-center gap-2 text-[11px] text-amber-200">
+                  <span className="font-mono font-bold">{guestName}</span>
+                  <span className="text-slate-400">· Walk, Benches &amp; Metro</span>
+                </div>
+              ) : (
+                <div className="hidden sm:flex items-center gap-2 font-mono-num text-[11px] text-slate-300">
+                  <Users className="w-3.5 h-3.5 text-emerald-300" />
+                  <span>
+                    {roomLabel} <strong className="text-white">{playerCount}/{maxPlayers}</strong>
+                  </span>
+                </div>
+              )}
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
-                onClick={() => commands?.teleportToSpot('hosp_gate')}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-rose-500 hover:bg-rose-400 text-white text-xs font-bold tracking-wide cursor-pointer transition-colors whitespace-nowrap"
+                onClick={() => {
+                  if (isGuest) {
+                    onGuestBlocked?.('Hospital PVP Arena');
+                    return;
+                  }
+                  commands?.teleportToSpot('hosp_gate');
+                }}
+                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold tracking-wide cursor-pointer transition-colors whitespace-nowrap ${
+                  isGuest
+                    ? 'bg-white/[0.08] hover:bg-amber-500/20 border border-amber-300/40 text-amber-100'
+                    : 'bg-rose-500 hover:bg-rose-400 text-white'
+                }`}
               >
-                <Swords className="w-3.5 h-3.5" />
+                {isGuest ? <Lock className="w-3.5 h-3.5 text-amber-300" /> : <Swords className="w-3.5 h-3.5" />}
                 <span>Enter Hospital PVP</span>
               </button>
 
@@ -1856,11 +2001,21 @@ export function ArenaHud({
 
               <button
                 type="button"
-                onClick={() => commands?.enterPhotoMode?.()}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-pink-500/25 border border-pink-300/55 hover:bg-pink-500/40 text-pink-100 text-xs font-semibold cursor-pointer whitespace-nowrap"
+                onClick={() => {
+                  if (isGuest) {
+                    onGuestBlocked?.('Photo Mode & Selfie Spots');
+                    return;
+                  }
+                  commands?.enterPhotoMode?.();
+                }}
+                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-semibold cursor-pointer whitespace-nowrap ${
+                  isGuest
+                    ? 'bg-white/[0.06] border-amber-300/35 hover:bg-amber-500/15 text-slate-200'
+                    : 'bg-pink-500/25 border-pink-300/55 hover:bg-pink-500/40 text-pink-100'
+                }`}
               >
-                <Camera className="w-3.5 h-3.5" />
-                <span>Photo Mode [P]</span>
+                {isGuest ? <Lock className="w-3.5 h-3.5 text-amber-300" /> : <Camera className="w-3.5 h-3.5" />}
+                <span>{isGuest ? 'Photo Mode' : 'Photo Mode [P]'}</span>
               </button>
 
               <button

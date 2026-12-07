@@ -28,6 +28,7 @@ interface LobbyTopBarProps {
   appMode: AppMode;
   onNavigate: (mode: AppMode) => void;
   user: User | null;
+  isGuest?: boolean;
   authBusy: boolean;
   isAdmin: boolean;
   hasUnlimitedCurrency: boolean;
@@ -57,6 +58,7 @@ export function LobbyTopBar({
   appMode,
   onNavigate,
   user,
+  isGuest = false,
   authBusy,
   isAdmin,
   hasUnlimitedCurrency,
@@ -147,9 +149,15 @@ export function LobbyTopBar({
               {isAdmin && <Crown className="w-2.5 h-2.5 lg:w-3 lg:h-3 text-amber-300 shrink-0" />}
             </div>
             <div className="flex items-center gap-1 text-[9px] lg:text-[10px] text-white/75 font-mono truncate">
-              <span className="truncate max-w-[58px] hidden xl:inline">{guildName || 'ELITE!ARMY'}</span>
-              <span className="hidden xl:inline" aria-hidden="true">·</span>
-              <span className="truncate">ID {gameId}</span>
+              {isGuest ? (
+                <span className="truncate text-amber-200/90">GUEST MODE</span>
+              ) : (
+                <>
+                  <span className="truncate max-w-[58px] hidden xl:inline">{guildName || 'ELITE!ARMY'}</span>
+                  <span className="hidden xl:inline" aria-hidden="true">·</span>
+                  <span className="truncate">ID {gameId}</span>
+                </>
+              )}
             </div>
           </div>
         </GameButton>
@@ -218,6 +226,10 @@ export function LobbyTopBar({
               <span>Admin</span>
             </GameButton>
           </>
+        ) : isGuest ? (
+          <div className="hidden md:flex items-center gap-1 px-2.5 h-7 rounded-full bg-amber-500/15 border border-amber-400/45 text-amber-200 text-[10px] font-mono font-bold uppercase tracking-wider whitespace-nowrap shrink-0">
+            <span>Guest</span>
+          </div>
         ) : (
           <div className="hidden md:flex items-center gap-1 px-2.5 h-7 rounded-full bg-emerald-500/15 border border-emerald-400/40 text-emerald-200 text-[10px] font-mono font-bold uppercase tracking-wider whitespace-nowrap shrink-0">
             <span>Beta</span>

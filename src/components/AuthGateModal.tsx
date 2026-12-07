@@ -1,32 +1,38 @@
-import { LogIn, ShieldCheck, Users } from 'lucide-react';
+import { Compass, LogIn, ShieldCheck, Shuffle, Users } from 'lucide-react';
 import { GameButton } from './GameButton';
 
 interface AuthGateModalProps {
   authBusy: boolean;
   authError: string | null;
+  guestName: string;
+  onShuffleGuestName: () => void;
+  onPlayAsGuest: () => void;
   onSignInWithGoogle: () => void;
 }
 
 export function AuthGateModal({
   authBusy,
   authError,
+  guestName,
+  onShuffleGuestName,
+  onPlayAsGuest,
   onSignInWithGoogle,
 }: AuthGateModalProps) {
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-md select-none">
-      <div className="w-[min(420px,94vw)] rounded-3xl bg-[#0c111e]/95 border border-white/25 p-6 sm:p-7 text-center shadow-[0_28px_80px_rgba(0,0,0,0.85)] space-y-5">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/75 select-none overflow-y-auto">
+      <div className="w-[min(430px,94vw)] rounded-3xl bg-[#0c111e]/96 border border-white/25 p-5 sm:p-6 text-center shadow-[0_28px_80px_rgba(0,0,0,0.85)] space-y-4">
         <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-500/15 border border-emerald-400/40 text-emerald-300 text-[11px] font-mono font-bold tracking-wider uppercase">
           <ShieldCheck className="w-3.5 h-3.5" />
-          <span>Public Beta · Verified Gmail Login</span>
+          <span>Public Beta · Free Browser 3D World</span>
         </div>
 
-        <div className="space-y-2">
+        <div className="space-y-1.5">
           <h1 className="font-display text-3xl sm:text-4xl font-black tracking-[0.08em] uppercase text-white">
             PETALFALL
           </h1>
           <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
-            Free 3D multiplayer browser arena in Sakura Village &amp; Hospital PVP. Sign in with
-            Google to claim your permanent name and drop into live 15-player rooms.
+            Explore Sakura City &amp; Hospital PVP right in your browser. Sign in with Google for
+            full multiplayer, or walk around right away as a Guest.
           </p>
         </div>
 
@@ -37,7 +43,7 @@ export function AuthGateModal({
           </div>
           <div className="p-2.5 rounded-xl bg-white/[0.04] border border-white/10 flex items-center gap-2">
             <ShieldCheck className="w-4 h-4 text-sky-300 shrink-0" />
-            <span>One permanent name per Gmail</span>
+            <span>Chat, Cycles &amp; Hospital PVP</span>
           </div>
         </div>
 
@@ -51,7 +57,7 @@ export function AuthGateModal({
           variant="active"
           disabled={authBusy}
           onClick={onSignInWithGoogle}
-          className="w-full h-12 px-5 rounded-full font-display text-sm font-black tracking-wider uppercase flex items-center justify-center gap-2.5 shadow-[0_10px_30px_rgba(255,255,255,0.22)]"
+          className="w-full h-11 px-5 rounded-full font-display text-sm font-black tracking-wider uppercase flex items-center justify-center gap-2.5 shadow-[0_10px_30px_rgba(255,255,255,0.22)]"
         >
           <svg viewBox="0 0 24 24" className="w-5 h-5 shrink-0" aria-hidden="true">
             <path
@@ -75,13 +81,55 @@ export function AuthGateModal({
           <LogIn className="w-4 h-4 shrink-0" />
         </GameButton>
 
-        <p className="text-[11px] text-slate-400">
-          Verified Gmail account required. Guest and fake accounts are disabled for live servers.
-        </p>
+        {/* Zero-Sign-Up Guest Visitor Option */}
+        <div className="pt-1 space-y-2.5">
+          <div className="flex items-center gap-2.5 text-[10px] font-mono uppercase tracking-widest text-slate-400">
+            <span className="h-px flex-1 bg-white/12" />
+            <span>or explore without signing up</span>
+            <span className="h-px flex-1 bg-white/12" />
+          </div>
+
+          <div className="p-3 rounded-2xl bg-white/[0.04] border border-white/14 space-y-2.5">
+            <div className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-xl bg-slate-950/70 border border-white/12">
+              <div className="text-left min-w-0">
+                <div className="text-[9.5px] font-mono uppercase tracking-wider text-slate-400">
+                  Random Guest Name
+                </div>
+                <div className="text-xs font-display font-bold text-amber-200 truncate">
+                  {guestName}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={onShuffleGuestName}
+                title="Pick another random guest name"
+                className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white/[0.08] hover:bg-white/[0.16] border border-white/15 text-[11px] font-semibold text-white cursor-pointer active:scale-95 transition shrink-0"
+              >
+                <Shuffle className="w-3.5 h-3.5 text-amber-300" />
+                <span>Random</span>
+              </button>
+            </div>
+
+            <button
+              type="button"
+              disabled={authBusy}
+              onClick={onPlayAsGuest}
+              className="w-full h-10 px-4 rounded-full bg-white/[0.1] hover:bg-white/[0.18] border border-white/25 text-white font-display text-xs sm:text-[13px] font-extrabold tracking-wider uppercase flex items-center justify-center gap-2 cursor-pointer active:scale-[0.99] transition"
+            >
+              <Compass className="w-4 h-4 text-emerald-300 shrink-0" />
+              <span>Play as Guest (Walk &amp; Explore)</span>
+            </button>
+
+            <p className="text-[10.5px] text-slate-400 leading-snug">
+              Guests can walk around Sakura City, sit on benches &amp; ride the metro. Sign in
+              anytime to unlock Chat, Cycles, Photo Mode &amp; PVP.
+            </p>
+          </div>
+        </div>
 
         <nav
           aria-label="Learn more about PETALFALL"
-          className="pt-3 border-t border-white/10 flex flex-wrap items-center justify-center gap-x-3 gap-y-1.5 text-[11px] text-slate-400"
+          className="pt-2.5 border-t border-white/10 flex flex-wrap items-center justify-center gap-x-3 gap-y-1.5 text-[11px] text-slate-400"
         >
           <a href="/about/" className="hover:text-white transition-colors">About PETALFALL</a>
           <span aria-hidden="true">·</span>

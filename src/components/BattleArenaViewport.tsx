@@ -55,7 +55,7 @@ import {
 } from '../three/cycleTransitionAnim';
 import { RemotePlayerCycle } from '../three/remoteCycleMesh';
 import { RobloxChatBubbleStack } from '../three/robloxChatBubble';
-import { FAST_TRAVEL_SPOTS } from '../three/sakuraTextures';
+import { FAST_TRAVEL_SPOTS, HOSPITAL_PVP_BOUNDS } from '../three/sakuraTextures';
 import {
   createArenaWeaponModel,
   FirstPersonWeaponRig,
@@ -112,6 +112,8 @@ export interface BattleArenaViewportProps {
   hairPhysics: boolean;
   audioMuted: boolean;
   isAdmin: boolean;
+  isGuest?: boolean;
+  onGuestBlocked?: (featureLabel: string) => void;
   graphics: GraphicsSettings;
   remotePlayersRef: MutableRefObject<RemoteArenaPlayer[]>;
   onSyncLocalPose?: (pose: LocalArenaPose) => void;
@@ -635,8 +637,11 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
 
     // Zone & Death/Respawn state
     let inPvpZone = false;
+    let lastGuestPvpBlockMs = 0;
     let zoneName = world.getZoneName(playerPos.x, playerPos.y, playerPos.z, false);
-    let zoneToast: string | null = '🌸 Welcome to Sakura Village (Safe Zone) — Enter Sakura Hospital for PVP!';
+    let zoneToast: string | null = propsRef.current.isGuest
+      ? '🌸 Exploring Sakura City as Guest — Walk, sit on benches & ride the Metro!'
+      : '🌸 Welcome to Sakura Village (Safe Zone) — Enter Sakura Hospital for PVP!';
     let zoneToastTimer = 4.2;
     let isDead = false;
     let respawnTimer = 0;
@@ -1465,6 +1470,12 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
 
     const selectVehicle = (vehicle: SakuraVehicleId | null) => {
       if (vehicle) {
+        if (propsRef.current.isGuest) {
+          propsRef.current.onGuestBlocked?.(
+            vehicle === 'cycle' ? 'Sakura Cycle Riding' : 'Vehicles',
+          );
+          return;
+        }
         if (isDead) return;
         if (inPvpZone) {
           showZoneToast('⚔️ Vehicles are disabled inside Hospital PVP Zone!', 2.4);
@@ -1555,6 +1566,10 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
 
     const interactCycleStand = () => {
       if (isDead || inPvpZone || isRidingMetro || cycleAnim) return;
+      if (propsRef.current.isGuest) {
+        propsRef.current.onGuestBlocked?.('Sakura Cycle Riding');
+        return;
+      }
       if (activeVehicle === 'cycle') {
         const nearSt = world.findNearestCycleStand(playerPos.x, playerPos.y, playerPos.z, 6.2);
         startCycleDrop(nearSt);
@@ -1647,6 +1662,10 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
 
     const goToPhotoSpot = (spotId: string) => {
       if (isDead) return;
+      if (propsRef.current.isGuest) {
+        propsRef.current.onGuestBlocked?.('Photo Mode & Selfie Spots');
+        return;
+      }
       if (inPvpZone) {
         showZoneToast('📸 Exit Hospital PVP Zone to use Sakura Photo Spots!', 2.4);
         return;
@@ -1701,6 +1720,10 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
 
     const enterPhotoMode = (spotId?: string | null) => {
       if (isDead) return;
+      if (propsRef.current.isGuest) {
+        propsRef.current.onGuestBlocked?.('Photo Mode & Selfie Spots');
+        return;
+      }
       if (inPvpZone) {
         showZoneToast('📸 Photo Mode is available in Sakura City Safe Zone!', 2.4);
         return;
@@ -1968,6 +1991,22 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
 
     const syncPvpZoneState = (silent = false) => {
       const nowInPvp = !isRidingMetro && world.isInHospitalPvpZone(playerPos.x, playerPos.z);
+      if (nowInPvp && propsRef.current.isGuest) {
+        // Strictly keep Guest Mode visitors in Safe Zone (PVP is disabled for guests)
+        playerPos.z = Math.min(playerPos.z, HOSPITAL_PVP_BOUNDS.z0 - 2.5);
+        playerPos.y = world.getGroundHeightAt(playerPos.x, playerPos.z, playerPos.y + 0.5);
+        playerVel.z = Math.min(0, playerVel.z);
+        inPvpZone = false;
+        disarmForSafeZone();
+        const nowMs = performance.now();
+        if (!silent && nowMs - lastGuestPvpBlockMs > 3200) {
+          lastGuestPvpBlockMs = nowMs;
+          showZoneToast('🔒 Hospital PVP requires sign-in — Exploring Safe Zone as Guest', 3.0);
+          propsRef.current.onGuestBlocked?.('Hospital PVP Arena');
+        }
+        hudDirty = true;
+        return;
+      }
       if (nowInPvp !== inPvpZone) {
         inPvpZone = nowInPvp;
         if (nowInPvp) {
@@ -2232,6 +2271,10 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
     const teleportToSpot = (spotId: string) => {
       const spot = FAST_TRAVEL_SPOTS.find((s) => s.id === spotId);
       if (!spot) return;
+      if (propsRef.current.isGuest && spot.isPvp) {
+        propsRef.current.onGuestBlocked?.('Hospital PVP Arena');
+        return;
+      }
       if (isPhotoMode) exitPhotoMode();
       if (isRidingMetro) exitMetroCar(true);
       isAdminFlying = false;

@@ -4,6 +4,7 @@ import {
   Bone,
   Crosshair,
   Eye,
+  Lock,
   Maximize2,
   Minimize2,
   Moon,
@@ -87,6 +88,7 @@ import { MobileControls, useTouchDevice } from './components/MobileControls';
 import { GameButton } from './components/GameButton';
 import { GraphicsSettingsModal } from './components/GraphicsSettingsModal';
 import { AuthGateModal } from './components/AuthGateModal';
+import { GuestSignInPromptModal } from './components/GuestSignInPromptModal';
 import { SetPermanentNameModal } from './components/SetPermanentNameModal';
 import { GameLoadingScreen } from './components/GameLoadingScreen';
 import {
@@ -284,6 +286,45 @@ function loadSavedCustomOutfits(): OutfitRecord[] {
   }
 }
 
+const GUEST_SESSION_STORAGE_KEY = 'petalfall-guest-session-v1';
+const GUEST_NAME_PREFIXES = [
+  'Guest',
+  'SakuraGuest',
+  'PetalWalker',
+  'TokyoGuest',
+  'BlossomGuest',
+  'ShibuyaGuest',
+];
+
+function generateRandomGuestName(): string {
+  const prefix = GUEST_NAME_PREFIXES[Math.floor(Math.random() * GUEST_NAME_PREFIXES.length)];
+  const num = 1000 + Math.floor(Math.random() * 9000);
+  return `${prefix}-${num}`;
+}
+
+function loadGuestSession(): { active: boolean; name: string } {
+  try {
+    const raw = window.sessionStorage.getItem(GUEST_SESSION_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as { active?: boolean; name?: string };
+      if (parsed && typeof parsed.name === 'string' && parsed.name.trim()) {
+        return { active: Boolean(parsed.active), name: parsed.name.trim() };
+      }
+    }
+  } catch {
+    // Ignore sessionStorage errors
+  }
+  return { active: false, name: generateRandomGuestName() };
+}
+
+function saveGuestSession(active: boolean, name: string): void {
+  try {
+    window.sessionStorage.setItem(GUEST_SESSION_STORAGE_KEY, JSON.stringify({ active, name }));
+  } catch {
+    // Ignore sessionStorage errors
+  }
+}
+
 export default function App() {
   const isTouch = useTouchDevice();
   const economy = usePlayerEconomy();
@@ -310,6 +351,37 @@ export default function App() {
   const [mailModalOpen, setMailModalOpen] = useState(false);
   const [mailModalTab, setMailModalTab] = useState<MailModalTab>('inbox');
   const [mailTargetGameId, setMailTargetGameId] = useState<string>('');
+
+  // Zero-Sign-Up Guest Visitor Mode (Walk, Sit on Benches & Ride Metro only; Chat/Cycles/PVP locked)
+  const initialGuestRef = useRef<{ active: boolean; name: string } | null>(null);
+  if (!initialGuestRef.current) {
+    initialGuestRef.current = loadGuestSession();
+  }
+  const [isGuest, setIsGuest] = useState<boolean>(initialGuestRef.current.active);
+  const [guestName, setGuestName] = useState<string>(initialGuestRef.current.name);
+  const [guestPromptFeature, setGuestPromptFeature] = useState<string | null>(null);
+  const isGuestActive = isGuest && !economy.user;
+
+  useEffect(() => {
+    if (economy.user) {
+      setIsGuest(false);
+      setGuestPromptFeature(null);
+      saveGuestSession(false, guestName);
+    }
+  }, [economy.user, guestName]);
+
+  const openGuestSignInPrompt = useCallback((featureLabel: string) => {
+    if (document.pointerLockElement) {
+      document.exitPointerLock?.();
+    }
+    setGuestPromptFeature(featureLabel);
+  }, []);
+
+  const handleShuffleGuestName = useCallback(() => {
+    const next = generateRandomGuestName();
+    setGuestName(next);
+    saveGuestSession(isGuest, next);
+  }, [isGuest]);
 
   const [arenaHud, setArenaHud] = useState<ArenaHudSnapshot>(INITIAL_ARENA_HUD);
   const [deadHud, setDeadHud] = useState<DeadTdmHudSnapshot>(INITIAL_DEAD_TDM_HUD);
@@ -670,41 +742,71 @@ export default function App() {
   );
 
   const handleOpenWorldChat = useCallback(() => {
+    if (isGuestActive) {
+      openGuestSignInPrompt('World Chat');
+      return;
+    }
     setChatModalTab('world');
     setChatTargetUid(null);
     setChatModalOpen(true);
-  }, []);
+  }, [isGuestActive, openGuestSignInPrompt]);
 
-  const handleOpenDirectChat = useCallback((targetUid: string) => {
-    setChatModalTab('direct');
-    setChatTargetUid(targetUid || null);
-    setChatModalOpen(true);
-  }, []);
+  const handleOpenDirectChat = useCallback(
+    (targetUid: string) => {
+      if (isGuestActive) {
+        openGuestSignInPrompt('Direct Chat');
+        return;
+      }
+      setChatModalTab('direct');
+      setChatTargetUid(targetUid || null);
+      setChatModalOpen(true);
+    },
+    [isGuestActive, openGuestSignInPrompt],
+  );
 
   const handleInspectProfile = useCallback(
     (uid: string) => {
+      if (isGuestActive) {
+        openGuestSignInPrompt('Player Profiles');
+        return;
+      }
       void social.inspectPlayerProfile(uid);
       setAppMode('profile');
     },
-    [social],
+    [isGuestActive, openGuestSignInPrompt, social],
   );
 
   const handleOpenOwnProfile = useCallback(() => {
+    if (isGuestActive) {
+      openGuestSignInPrompt('Battle Profile');
+      return;
+    }
     social.setInspectedProfile(null);
     setAppMode('profile');
-  }, [social]);
+  }, [isGuestActive, openGuestSignInPrompt, social]);
 
   const handleOpenMailInbox = useCallback(() => {
+    if (isGuestActive) {
+      openGuestSignInPrompt('Mail & Rewards');
+      return;
+    }
     setMailModalTab('inbox');
     setMailTargetGameId('');
     setMailModalOpen(true);
-  }, []);
+  }, [isGuestActive, openGuestSignInPrompt]);
 
-  const handleOpenSendGift = useCallback((targetGameId: string) => {
-    setMailModalTab('gift');
-    setMailTargetGameId(targetGameId);
-    setMailModalOpen(true);
-  }, []);
+  const handleOpenSendGift = useCallback(
+    (targetGameId: string) => {
+      if (isGuestActive) {
+        openGuestSignInPrompt('Sending Gifts');
+        return;
+      }
+      setMailModalTab('gift');
+      setMailTargetGameId(targetGameId);
+      setMailModalOpen(true);
+    },
+    [isGuestActive, openGuestSignInPrompt],
+  );
 
   // Persist user-added outfits cleanly to localStorage
   useEffect(() => {
@@ -1092,6 +1194,23 @@ export default function App() {
 
   const handleNavigate = useCallback(
     (next: AppMode) => {
+      if (isGuestActive && next !== 'lobby' && next !== 'arena' && next !== 'about') {
+        const labelMap: Record<AppMode, string> = {
+          lobby: 'Lobby',
+          arena: 'Sakura City',
+          about: 'About',
+          dead: '/DEAD 40-Kill TDM',
+          mall: 'Sakura Grand Mall',
+          character: 'Character Customization',
+          profile: 'Battle Profile',
+          studio: 'Vault & Outfit Studio',
+          royale: 'Luck Royale',
+          topup: 'Store & Top-Up',
+          vikiki: 'Vikiki Coast City',
+        };
+        openGuestSignInPrompt(labelMap[next] ?? 'this feature');
+        return;
+      }
       if (!economy.isAdmin && (next === 'royale' || next === 'topup' || next === 'studio' || next === 'vikiki')) {
         economy.showToast(
           next === 'vikiki' ? 'Vikiki Coast City is Admin-only!' : 'Coming Soon in Public Beta!',
@@ -1126,8 +1245,24 @@ export default function App() {
       }
       setAppMode(next);
     },
-    [economy],
+    [economy, isGuestActive, openGuestSignInPrompt],
   );
+
+  const handlePlayAsGuest = useCallback(() => {
+    saveGuestSession(true, guestName);
+    setIsGuest(true);
+    setGuestPromptFeature(null);
+    const isMobileTouch =
+      typeof window !== 'undefined' &&
+      (window.matchMedia?.('(pointer: coarse)').matches ||
+        (navigator.maxTouchPoints ?? 0) > 0);
+    if (isMobileTouch && !fullscreen.isFullscreen) {
+      void fullscreen.enterFullscreen(true);
+    }
+    setArenaMounted(false);
+    setArenaSceneReady(false);
+    setAppMode('arena');
+  }, [fullscreen, guestName]);
 
   const handleCycleTimeOfDay = useCallback(() => {
     setTimeOfDayMode((prev) => {
@@ -1182,7 +1317,8 @@ export default function App() {
     appMode !== 'vikiki' &&
     appMode !== 'mall' &&
     economy.authReady &&
-    !economy.user;
+    !economy.user &&
+    !isGuest;
   const needsNameSetup =
     appMode !== 'dead' &&
     appMode !== 'vikiki' &&
@@ -1191,6 +1327,10 @@ export default function App() {
     Boolean(economy.user) &&
     economy.userDocReady &&
     !economy.profile.nameLocked;
+
+  const displayProfile = isGuestActive
+    ? { ...economy.profile, displayName: guestName }
+    : economy.profile;
 
   return (
     <main className="fixed inset-0 w-full h-[100dvh] overflow-hidden bg-[#0a0d18] select-none">
@@ -1210,6 +1350,8 @@ export default function App() {
               hairPhysics={hairPhysics && graphicsSettings.preset !== 'low'}
               audioMuted={arenaAudioMuted}
               isAdmin={economy.isAdmin}
+              isGuest={isGuestActive}
+              onGuestBlocked={openGuestSignInPrompt}
               graphics={graphicsSettings}
               remotePlayersRef={areaMp.remotePlayersRef}
               onSyncLocalPose={areaMp.publishLocalPose}
@@ -1227,7 +1369,7 @@ export default function App() {
               onGtaNearbyStealChange={setGtaNearbySteal}
               timeOfDayMode={timeOfDayMode}
               localPlayerUid={social.myPublicProfile?.uid ?? economy.user?.uid ?? 'local'}
-              chatMessages={social.globalMessages}
+              chatMessages={isGuestActive ? [] : social.globalMessages}
               onHudUpdate={setArenaHud}
               commandRef={arenaCommandRef}
               onReady={handleArenaSceneReady}
@@ -1242,13 +1384,21 @@ export default function App() {
             playerCount={areaMp.playerCount}
             maxPlayers={areaMp.maxPlayers}
             isAdmin={economy.isAdmin}
+            isGuest={isGuestActive}
+            guestName={guestName}
+            onGuestBlocked={openGuestSignInPrompt}
+            onSignIn={() => openGuestSignInPrompt('Full Multiplayer Access')}
             playerLevel={social.myPublicProfile?.level ?? (economy.isAdmin ? 65 : 1)}
             gtaEnabled={effectiveGtaEnabled}
             onSendChatMessage={(text) => {
+              if (isGuestActive) {
+                openGuestSignInPrompt('Live Head Bubble Chat');
+                return;
+              }
               arenaCommandRef.current?.pushLocalChatBubble?.(text);
               void social.sendGlobalMessage(text);
             }}
-            recentChatMessages={social.globalMessages}
+            recentChatMessages={isGuestActive ? [] : social.globalMessages}
           />
           {effectiveGtaEnabled && !arenaHud.isPhotoMode && (
             <GtaHudOverlay
@@ -1549,17 +1699,24 @@ export default function App() {
           appMode={appMode}
           onNavigate={handleNavigate}
           user={economy.user}
+          isGuest={isGuestActive}
           authBusy={economy.authBusy}
           isAdmin={economy.isAdmin}
           hasUnlimitedCurrency={economy.hasUnlimitedCurrency}
-          profile={economy.profile}
+          profile={displayProfile}
           gameId={social.myPublicProfile.gameId}
           guildName={social.myPublicProfile.guildName}
           unreadMailCount={social.unreadMailCount}
           pendingRequestCount={social.pendingRequestCount}
           friendsDrawerOpen={friendsDrawerOpen}
           onOpenProfile={handleOpenOwnProfile}
-          onToggleFriendsDrawer={() => setFriendsDrawerOpen((o) => !o)}
+          onToggleFriendsDrawer={() => {
+            if (isGuestActive) {
+              openGuestSignInPrompt('Friends & Squads');
+              return;
+            }
+            setFriendsDrawerOpen((o) => !o);
+          }}
           onOpenMail={handleOpenMailInbox}
           onOpenChat={handleOpenWorldChat}
           beatEnabled={beatEnabled}
@@ -1604,31 +1761,56 @@ export default function App() {
 
             <GameButton
               variant="glass"
-              onClick={() => handleNavigate('mall')}
-              title="Enter Sakura Grand Mall (Indian Rupees ₹ Shopping + Cashier Job)"
-              className={`flex items-center gap-1 rounded-full font-bold whitespace-nowrap border-pink-400/60 text-pink-100 ${
-                isTouch ? 'px-2 h-7 text-[10px]' : 'px-3 h-8 text-xs'
-              }`}
+              onClick={() => {
+                if (isGuestActive) {
+                  openGuestSignInPrompt('Sakura Grand Mall');
+                  return;
+                }
+                handleNavigate('mall');
+              }}
+              title={
+                isGuestActive
+                  ? 'Sign in to enter Sakura Grand Mall'
+                  : 'Enter Sakura Grand Mall (Indian Rupees ₹ Shopping + Cashier Job)'
+              }
+              className={`flex items-center gap-1 rounded-full font-bold whitespace-nowrap ${
+                isGuestActive
+                  ? 'border-amber-300/40 text-slate-200'
+                  : 'border-pink-400/60 text-pink-100'
+              } ${isTouch ? 'px-2 h-7 text-[10px]' : 'px-3 h-8 text-xs'}`}
             >
-              <ShoppingBag className="w-3 h-3 text-amber-300 shrink-0" />
+              {isGuestActive ? (
+                <Lock className="w-3 h-3 text-amber-300 shrink-0" />
+              ) : (
+                <ShoppingBag className="w-3 h-3 text-amber-300 shrink-0" />
+              )}
               <span>Grand Mall ₹</span>
             </GameButton>
           </div>
 
           <div className="pointer-events-auto flex items-center gap-1 shrink-0">
             <GameButton
-              variant={arenaHud.inPvpZone ? 'glass' : 'danger'}
-              onClick={() =>
-                arenaCommandRef.current?.teleportToSpot(arenaHud.inPvpZone ? 'village' : 'hosp_gate')
-              }
+              variant={arenaHud.inPvpZone ? 'glass' : isGuestActive ? 'glass' : 'danger'}
+              onClick={() => {
+                if (isGuestActive) {
+                  openGuestSignInPrompt('Hospital PVP Arena');
+                  return;
+                }
+                arenaCommandRef.current?.teleportToSpot(arenaHud.inPvpZone ? 'village' : 'hosp_gate');
+              }}
               className={`flex items-center gap-1 rounded-full font-bold whitespace-nowrap ${
-                isTouch ? 'px-2 h-7 text-[10px]' : 'px-3 h-8 text-xs'
-              }`}
+                isGuestActive ? 'border-amber-300/40 text-amber-100' : ''
+              } ${isTouch ? 'px-2 h-7 text-[10px]' : 'px-3 h-8 text-xs'}`}
             >
               {arenaHud.inPvpZone ? (
                 <>
                   <Shield className="w-3 h-3 text-emerald-300" />
                   <span>Safe</span>
+                </>
+              ) : isGuestActive ? (
+                <>
+                  <Lock className="w-3 h-3 text-amber-300" />
+                  <span>PVP</span>
                 </>
               ) : (
                 <>
@@ -1728,7 +1910,7 @@ export default function App() {
       {/* SCREEN 1: GAME LOBBY MENU */}
       {appMode === 'lobby' && !needsAuthGate && (
         <LobbyOverlay
-          profile={economy.profile}
+          profile={displayProfile}
           social={social}
           isSignedIn={Boolean(economy.user)}
           isAdmin={economy.isAdmin}
@@ -1737,12 +1919,22 @@ export default function App() {
           activeOutfitName={activeOutfitName}
           activeAnimation={animation}
           friendsDrawerOpen={friendsDrawerOpen}
-          onToggleFriendsDrawer={() => setFriendsDrawerOpen((o) => !o)}
+          onToggleFriendsDrawer={() => {
+            if (isGuestActive) {
+              openGuestSignInPrompt('Friends & Squads');
+              return;
+            }
+            setFriendsDrawerOpen((o) => !o);
+          }}
           onOpenWorldChat={handleOpenWorldChat}
           onOpenDirectChat={handleOpenDirectChat}
           onInspectProfile={handleInspectProfile}
           onOpenSendGift={handleOpenSendGift}
           onInviteToDeadSquad={(friendUid, friendName) => {
+            if (isGuestActive) {
+              openGuestSignInPrompt('/DEAD 40-Kill TDM');
+              return;
+            }
             void deadMp.inviteFriend(friendUid, friendName);
           }}
           deadSquadMemberUids={deadMp.squad?.memberUids}
@@ -1755,6 +1947,10 @@ export default function App() {
           }}
           onNavigate={handleNavigate}
           onOpenVaultTab={(tab) => {
+            if (isGuestActive) {
+              openGuestSignInPrompt('Vault & Outfit Studio');
+              return;
+            }
             if (!economy.isAdmin) {
               economy.showToast('Coming Soon in Public Beta!');
               return;
@@ -1776,6 +1972,10 @@ export default function App() {
             setAppMode('arena');
           }}
           onStartDeadTdm={() => {
+            if (isGuestActive) {
+              openGuestSignInPrompt('/DEAD 40-Kill TDM');
+              return;
+            }
             const isMobileTouch =
               typeof window !== 'undefined' &&
               (window.matchMedia?.('(pointer: coarse)').matches ||
@@ -1786,6 +1986,10 @@ export default function App() {
             setDeadMatchmakingOpen(true);
           }}
           onStartVikiki={() => {
+            if (isGuestActive) {
+              openGuestSignInPrompt('Vikiki Coast City');
+              return;
+            }
             if (!economy.isAdmin) {
               economy.showToast('Vikiki Coast City is Admin-only!');
               return;
@@ -1795,6 +1999,10 @@ export default function App() {
             handleNavigate('vikiki');
           }}
           onStartMall={() => {
+            if (isGuestActive) {
+              openGuestSignInPrompt('Sakura Grand Mall');
+              return;
+            }
             handleNavigate('mall');
           }}
           lobbyPerspective={lobbyPerspective}
@@ -2142,14 +2350,28 @@ export default function App() {
         />
       )}
 
-      {/* Verified Real Google/Gmail Sign-In Gate (Required for Public Beta Players) */}
+      {/* Verified Real Google/Gmail Sign-In Gate + Zero-Sign-Up Guest Visitor Option */}
       {needsAuthGate && (
         <AuthGateModal
           authBusy={economy.authBusy}
           authError={economy.authError}
+          guestName={guestName}
+          onShuffleGuestName={handleShuffleGuestName}
+          onPlayAsGuest={handlePlayAsGuest}
           onSignInWithGoogle={() => void economy.signInWithGoogle()}
         />
       )}
+
+      {/* Guest Mode Sign-In Prompt (shown when guests tap Chat, Cycles, PVP, Photo Mode, Mall, etc.) */}
+      <GuestSignInPromptModal
+        open={isGuestActive && Boolean(guestPromptFeature)}
+        featureLabel={guestPromptFeature}
+        guestName={guestName}
+        authBusy={economy.authBusy}
+        authError={economy.authError}
+        onSignInWithGoogle={() => void economy.signInWithGoogle()}
+        onClose={() => setGuestPromptFeature(null)}
+      />
 
       {/* First-Time Permanent Player Name Setup Modal (Locked Forever After Confirmation) */}
       {needsNameSetup && economy.user && (
