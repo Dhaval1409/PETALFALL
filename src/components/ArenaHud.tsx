@@ -2,14 +2,17 @@ import { useEffect, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
+  Bike,
   Car,
   Crosshair,
   Eye,
   Flame,
   Map as MapIcon,
+  MessageCircle,
   Paintbrush,
   RotateCcw,
   Scissors,
+  Send,
   Shield,
   Skull,
   Sparkles,
@@ -48,7 +51,20 @@ interface ArenaHudProps {
   isAdmin: boolean;
   playerLevel: number;
   gtaEnabled?: boolean;
+  onSendChatMessage?: (text: string) => void;
+  recentChatMessages?: Array<{
+    messageId: string;
+    senderName: string;
+    text: string;
+  }>;
 }
+
+const QUICK_CHAT_PHRASES = [
+  'Hi! 👋',
+  'Ride cycles? 🚲',
+  'Sit here! 🪑',
+  'Sakura Park 🌸',
+];
 
 const QUICK_EMOTES: Array<{ id: AnimationName; label: string }> = [
   { id: 'fly', label: 'Fly' },
@@ -79,9 +95,14 @@ export function ArenaHud({
   isAdmin,
   playerLevel,
   gtaEnabled = false,
+  onSendChatMessage,
+  recentChatMessages = [],
 }: ArenaHudProps) {
   const [mapOpen, setMapOpen] = useState(false);
   const [garageOpen, setGarageOpen] = useState(false);
+  const [bubbleChatOpen, setBubbleChatOpen] = useState(false);
+  const [chatDraft, setChatDraft] = useState('');
+  const chatInputRef = useRef<HTMLInputElement | null>(null);
   const [isTouch, setIsTouch] = useState<boolean>(detectTouchHud);
   const minimapCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const radarCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -91,6 +112,17 @@ export function ArenaHud({
       ? { dx: existing.dx || 0, dy: existing.dy || 0, scale: existing.scale || 1, editing: Boolean(existing.editing) }
       : { dx: 0, dy: 0, scale: 1, editing: false };
   });
+
+  const submitBubbleChat = (rawText: string) => {
+    const cleaned = rawText.replace(/\s+/g, ' ').trim();
+    if (!cleaned) return;
+    if (onSendChatMessage) {
+      onSendChatMessage(cleaned);
+    } else {
+      commands?.pushLocalChatBubble?.(cleaned);
+    }
+    setChatDraft('');
+  };
 
   useEffect(() => {
     const update = () => setIsTouch(detectTouchHud());
@@ -120,11 +152,28 @@ export function ArenaHud({
     return () => window.removeEventListener('hudMapLayout', onMapLayout);
   }, []);
 
-  // Toggle Sakura Map & Fast Travel drawer with [M]
+  // Toggle Sakura Map [M], Garage [G], and Roblox Overhead Bubble Chat [/]
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
-      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) {
+        if (e.code === 'Escape' && bubbleChatOpen) {
+          setBubbleChatOpen(false);
+          target.blur();
+        }
+        return;
+      }
+      if (e.key === '/') {
+        e.preventDefault();
+        setMapOpen(false);
+        setGarageOpen(false);
+        if (document.pointerLockElement) {
+          document.exitPointerLock?.();
+        }
+        setBubbleChatOpen(true);
+        requestAnimationFrame(() => chatInputRef.current?.focus());
+        return;
+      }
       if (e.code === 'KeyM') {
         e.preventDefault();
         setGarageOpen(false);
@@ -145,14 +194,15 @@ export function ArenaHud({
           }
           return next;
         });
-      } else if (e.code === 'Escape' && (mapOpen || garageOpen)) {
+      } else if (e.code === 'Escape' && (mapOpen || garageOpen || bubbleChatOpen)) {
         setMapOpen(false);
         setGarageOpen(false);
+        setBubbleChatOpen(false);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isAdmin, mapOpen, garageOpen, hud.inPvpZone, hud.isDead, hud.isRidingMetro]);
+  }, [isAdmin, mapOpen, garageOpen, bubbleChatOpen, hud.inPvpZone, hud.isDead, hud.isRidingMetro]);
 
   // Redraw live Sakura Circular Radar & Full Map Drawer throttled to ~8Hz so 2D canvas doesn't bottleneck mobile FPS
   const lastRadarDrawRef = useRef({ time: 0, x: Number.NaN, z: Number.NaN, yaw: Number.NaN, bots: -1 });
@@ -292,6 +342,127 @@ export function ArenaHud({
             >
               Exit
             </button>
+          )}
+        </div>
+      )}
+
+      {/* 1A-2B. Non-Admin Cycle Dismount Pill (visible to ALL players riding a Cycle Stand bicycle) */}
+      {!isAdmin && hud.activeVehicle === 'cycle' && !hud.isCycleTransitioning && !hud.inPvpZone && !hud.isDead && !hud.isRidingMetro && (
+        <div
+          className="fixed z-20 flex items-center gap-1.5 pointer-events-auto"
+          style={{
+            left: isTouch
+              ? 'calc(66px + env(safe-area-inset-left, 0px))'
+              : 'calc(92px + env(safe-area-inset-left, 0px))',
+            top: 'calc(44px + env(safe-area-inset-top, 0px))',
+          }}
+        >
+          <div className="flex items-center gap-1.5 h-8 px-2.5 rounded-full bg-[#0c1424]/85 border border-teal-300/50 text-teal-100 text-[10.5px] font-bold shadow">
+            <Bike className="w-3.5 h-3.5 text-teal-300 shrink-0" />
+            <span>{hud.vehicleSpeedKmh ?? 0} km/h</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => commands?.interactCycleStand?.()}
+            title="Dismount / Park Cycle [F]"
+            className="h-8 px-2.5 rounded-full bg-rose-600/90 hover:bg-rose-500 border border-rose-200/45 text-white text-[10.5px] font-bold shadow cursor-pointer active:scale-95 transition"
+          >
+            {hud.nearbyCycleStandName ? 'Park [F]' : 'Park Cycle [F]'}
+          </button>
+        </div>
+      )}
+
+      {/* 1A-2C. Roblox-Style Overhead Bubble Chat Button & Compact Composer (Top-Left below Radar) */}
+      {!hud.isDead && (
+        <div
+          className="fixed z-20 flex flex-col items-start gap-1.5 pointer-events-auto"
+          style={{
+            left: 'calc(8px + env(safe-area-inset-left, 0px))',
+            top: isTouch
+              ? 'calc(96px + env(safe-area-inset-top, 0px))'
+              : 'calc(124px + env(safe-area-inset-top, 0px))',
+          }}
+        >
+          <button
+            type="button"
+            onClick={() => {
+              setBubbleChatOpen((prev) => {
+                const next = !prev;
+                if (next) {
+                  if (document.pointerLockElement) document.exitPointerLock?.();
+                  requestAnimationFrame(() => chatInputRef.current?.focus());
+                }
+                return next;
+              });
+            }}
+            title="Roblox-Style Head Bubble Chat [/]"
+            className={`flex items-center gap-1.5 rounded-full border font-bold shadow-[0_4px_12px_rgba(0,0,0,0.45)] cursor-pointer active:scale-95 transition ${
+              isTouch ? 'h-8 px-2.5 text-[10.5px]' : 'h-8 px-3 text-[11px]'
+            } ${
+              bubbleChatOpen
+                ? 'bg-white text-slate-950 border-white'
+                : 'bg-[#0b1120]/82 hover:bg-[#152038] border-white/30 text-white'
+            }`}
+          >
+            <MessageCircle className={`w-3.5 h-3.5 shrink-0 ${bubbleChatOpen ? 'text-slate-900' : 'text-sky-300'}`} />
+            <span>{bubbleChatOpen ? 'Close Chat' : isTouch ? 'Chat' : 'Chat [/]'}</span>
+          </button>
+
+          {bubbleChatOpen && (
+            <div
+              onMouseDown={(e) => e.stopPropagation()}
+              onTouchStart={(e) => e.stopPropagation()}
+              className="w-[min(308px,84vw)] rounded-xl bg-[#0a0f1d]/92 border border-white/25 p-2.5 shadow-[0_14px_34px_rgba(0,0,0,0.62)] flex flex-col gap-2"
+            >
+              {recentChatMessages.length > 0 && (
+                <div className="flex flex-col gap-1 max-h-24 overflow-y-auto pr-1 text-[11px] leading-snug">
+                  {recentChatMessages.slice(-4).map((m) => (
+                    <div key={m.messageId} className="text-slate-200 break-words">
+                      <span className="font-bold text-sky-300">{m.senderName}: </span>
+                      <span>{m.text}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              <div className="flex flex-wrap gap-1">
+                {QUICK_CHAT_PHRASES.map((phrase) => (
+                  <button
+                    key={phrase}
+                    type="button"
+                    onClick={() => submitBubbleChat(phrase)}
+                    className="px-2 py-0.5 rounded-full bg-white/10 hover:bg-white/22 border border-white/15 text-[10px] font-semibold text-white cursor-pointer active:scale-95 transition"
+                  >
+                    {phrase}
+                  </button>
+                ))}
+              </div>
+
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  submitBubbleChat(chatDraft);
+                }}
+                className="flex items-center gap-1.5"
+              >
+                <input
+                  ref={chatInputRef}
+                  type="text"
+                  value={chatDraft}
+                  maxLength={180}
+                  onChange={(e) => setChatDraft(e.target.value)}
+                  placeholder="Type message to pop on head..."
+                  className="flex-1 min-w-0 h-8 px-2.5 rounded-lg bg-slate-900/95 border border-white/20 text-xs text-white placeholder:text-slate-400 focus:outline-none focus:border-sky-400"
+                />
+                <button
+                  type="submit"
+                  aria-label="Send Bubble Chat"
+                  className="h-8 px-2.5 rounded-lg bg-white hover:bg-sky-100 text-slate-950 font-bold text-xs flex items-center gap-1 cursor-pointer active:scale-95 transition shrink-0"
+                >
+                  <Send className="w-3.5 h-3.5" />
+                </button>
+              </form>
+            </div>
           )}
         </div>
       )}
@@ -944,6 +1115,78 @@ export function ArenaHud({
           )}
         </div>
       )}
+
+      {/* 8B. Sakura City Cycle Stand, Parked Cycle & Bench Interactive Prompts (Zero Blur, Tappable on Mobile & Desktop) */}
+      {!hud.isDead &&
+        !hud.inPvpZone &&
+        !hud.isRidingMetro &&
+        !hud.metroPrompt &&
+        !hud.isCycleTransitioning &&
+        (hud.nearbyParkedCycle || hud.nearbyCycleStandName || hud.isSittingOnBench || hud.nearbyBenchLabel) && (
+          <div className="fixed top-14 sm:top-20 left-1/2 -translate-x-1/2 z-20 pointer-events-auto flex flex-wrap items-center justify-center gap-2 max-w-[92vw]">
+            {hud.nearbyParkedCycle && !hud.activeVehicle && (
+              <div className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-[#08171c]/90 border border-emerald-300/65 text-[11px] sm:text-xs text-white shadow-lg">
+                <Bike className="w-4 h-4 text-emerald-300 shrink-0" />
+                <span className="font-semibold whitespace-nowrap hidden sm:inline">
+                  Parked Sakura Cycle
+                </span>
+                <button
+                  type="button"
+                  onClick={() => commands?.interactCycleStand?.()}
+                  className="px-3 py-1 rounded-full bg-emerald-400 hover:bg-emerald-300 text-slate-950 font-extrabold text-[11px] cursor-pointer active:scale-95 transition whitespace-nowrap"
+                >
+                  Pick Up Cycle [E]
+                </button>
+              </div>
+            )}
+
+            {hud.nearbyCycleStandName && !hud.nearbyParkedCycle && (!hud.activeVehicle || hud.activeVehicle === 'cycle') && (
+              <div className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-[#08171c]/90 border border-teal-300/60 text-[11px] sm:text-xs text-white shadow-lg">
+                <Bike className="w-4 h-4 text-teal-300 shrink-0" />
+                <span className="font-semibold whitespace-nowrap hidden sm:inline">
+                  {hud.nearbyCycleStandName}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => commands?.interactCycleStand?.()}
+                  className="px-3 py-1 rounded-full bg-teal-400 hover:bg-teal-300 text-slate-950 font-extrabold text-[11px] cursor-pointer active:scale-95 transition whitespace-nowrap"
+                >
+                  {hud.activeVehicle === 'cycle' ? 'Park Cycle [F]' : 'Pick Up Cycle [E]'}
+                </button>
+              </div>
+            )}
+
+            {(hud.isSittingOnBench || (hud.nearbyBenchLabel && !hud.activeVehicle)) && (
+              <div className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-[#19111f]/90 border border-pink-300/55 text-[11px] sm:text-xs text-white shadow-lg">
+                <span className="text-sm leading-none" aria-hidden="true">🪑</span>
+                <span className="font-semibold whitespace-nowrap hidden sm:inline">
+                  {hud.nearbyBenchLabel ?? 'Sakura Bench'}
+                  {typeof hud.benchOccupiedCount === 'number' && (
+                    <span className="ml-1.5 text-pink-200/90 font-mono text-[10.5px]">
+                      ({hud.benchOccupiedCount}/3)
+                    </span>
+                  )}
+                </span>
+                {hud.isSittingOnBench && (
+                  <button
+                    type="button"
+                    onClick={() => commands?.switchBenchSeat?.()}
+                    className="px-2.5 py-1 rounded-full bg-white/15 hover:bg-white/25 border border-pink-200/45 text-pink-100 font-bold text-[10.5px] cursor-pointer active:scale-95 transition whitespace-nowrap"
+                  >
+                    Seat {(hud.benchSeatIndex ?? 0) + 1}/3 · Switch [Q]
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => commands?.toggleBenchSit?.()}
+                  className="px-3 py-1 rounded-full bg-pink-200 hover:bg-white text-slate-950 font-extrabold text-[11px] cursor-pointer active:scale-95 transition whitespace-nowrap"
+                >
+                  {hud.isSittingOnBench ? 'Stand Up [F]' : 'Sit on Bench [F]'}
+                </button>
+              </div>
+            )}
+          </div>
+        )}
 
       {/* Desktop-only bottom dock (no floating keyboard-hint clutter on mobile or desktop) */}
 

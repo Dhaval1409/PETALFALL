@@ -58,6 +58,12 @@ export interface CarPhysicsDriveTelemetry {
   suspRoll: number;
   suspHeave: number;
   terrainPitch: number;
+  terrainRoll: number;
+}
+
+export interface VehicleTerrainSlope {
+  pitch: number; // radians (< 0 nose up uphill, > 0 nose down downhill)
+  roll: number; // radians (> 0 left side higher than right side)
 }
 
 interface TireSmokePuff {
@@ -79,6 +85,7 @@ interface LightRideModelParts {
   wheels: THREE.Object3D[];
   steerPivots: THREE.Object3D[];
   crankPivot?: THREE.Object3D;
+  kickstandPivot?: THREE.Object3D;
   boostFlames: THREE.Mesh[];
   hoverRings: THREE.Mesh[];
   groundGlow?: THREE.Mesh;
@@ -225,6 +232,15 @@ export class SakuraVehicleManager {
   private smoothPitch = 0;
   private hoverPhase = 0;
   private readonly poseScratch: RigPoseMap = createZeroPose();
+  // Zero-GC quaternion slerp orientation state (heading + local-axis terrain slope)
+  private readonly upAxis = new THREE.Vector3(0, 1, 0);
+  private readonly yawQuat = new THREE.Quaternion();
+  private readonly slopeQuat = new THREE.Quaternion();
+  private readonly targetSlopeQuat = new THREE.Quaternion();
+  private readonly slopeEuler = new THREE.Euler(0, 0, 0, 'YXZ');
+  private readonly finalEuler = new THREE.Euler(0, 0, 0, 'YXZ');
+  private slopeQuatInit = false;
+  private kickstandDeploy = 0;
   private vehicleEnvMap: THREE.Texture | null = null;
   private vehicleEnvScale = 1.0;
   private lastAppliedEnvScale = -1;
@@ -418,11 +434,11 @@ export class SakuraVehicleManager {
     };
 
     const rearWheel = makeBikeWheel();
-    rearWheel.position.set(0, 0.36, -0.66);
+    rearWheel.position.set(0, 0.39, -0.66);
     chassis.add(rearWheel);
 
     const frontForkPivot = new THREE.Group();
-    frontForkPivot.position.set(0, 0.88, 0.44);
+    frontForkPivot.position.set(0, 0.90, 0.44);
     chassis.add(frontForkPivot);
 
     const forkTubeGeo = this.trackGeo(new THREE.CylinderGeometry(0.022, 0.018, 0.62, 10));
@@ -434,7 +450,7 @@ export class SakuraVehicleManager {
     }
 
     const frontWheel = makeBikeWheel();
-    frontWheel.position.set(0, -0.52, 0.22);
+    frontWheel.position.set(0, -0.51, 0.22);
     frontForkPivot.add(frontWheel);
 
     const stem = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.024, 0.026, 0.30, 10)), alloyMat);
@@ -501,12 +517,31 @@ export class SakuraVehicleManager {
       crankPivot.add(pedal);
     }
 
+    // Articulated left-side 3D Kickstand (folds flush along chainstay while riding, swings down when parked)
+    const kickstandPivot = new THREE.Group();
+    kickstandPivot.position.set(0.075, 0.35, -0.26);
+    kickstandPivot.rotation.set(-Math.PI / 2 + 0.14, 0, 0.04);
+    chassis.add(kickstandPivot);
+
+    const ksBracket = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.05, 0.055, 0.06)), darkMat);
+    kickstandPivot.add(ksBracket);
+
+    const ksLeg = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.014, 0.012, 0.36, 8)), alloyMat);
+    ksLeg.position.set(0, -0.18, 0);
+    ksLeg.castShadow = true;
+    kickstandPivot.add(ksLeg);
+
+    const ksFoot = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.042, 0.028, 0.068)), darkMat);
+    ksFoot.position.set(0, -0.36, 0.01);
+    kickstandPivot.add(ksFoot);
+
     return {
       root,
       chassis,
       wheels: [rearWheel, frontWheel],
       steerPivots: [frontForkPivot],
       crankPivot,
+      kickstandPivot,
       boostFlames: [],
       hoverRings: [],
     };
@@ -884,6 +919,8 @@ export class SakuraVehicleManager {
       this.smoothSteer = 0;
       this.smoothRoll = 0;
       this.smoothPitch = 0;
+      this.slopeQuat.identity();
+      this.slopeQuatInit = false;
       return;
     }
 
@@ -907,6 +944,70 @@ export class SakuraVehicleManager {
 
   public getActiveVehicle(): SakuraVehicleId | null {
     return this.activeId;
+  }
+
+  /**
+   * Positions and poses the real 3D Sakura Cycle independently during pickup/drop animations
+   * or while visibly parked on its kickstand in the open world (never popping invisible!).
+   */
+  public poseCycleManual(params: {
+    worldPos: THREE.Vector3;
+    yaw: number;
+    terrainPitch?: number;
+    terrainRoll?: number;
+    leanRoll?: number;
+    steerRad?: number;
+    kickstandDeploy?: number;
+    wheelRollDelta?: number;
+  }): void {
+    const m = this.lightModels.cycle;
+    m.root.visible = true;
+    this.lightModels.scooter.root.visible = false;
+    this.lightModels.hoverboard.root.visible = false;
+    if (this.studioHandle) this.studioHandle.root.visible = false;
+
+    const maxTilt = THREE.MathUtils.degToRad(28);
+    const tPitch = THREE.MathUtils.clamp(params.terrainPitch ?? 0, -maxTilt, maxTilt);
+    const tRoll = THREE.MathUtils.clamp(params.terrainRoll ?? 0, -maxTilt, maxTilt);
+    this.slopeEuler.set(tPitch, 0, tRoll, 'YXZ');
+    this.slopeQuat.setFromEuler(this.slopeEuler);
+    this.slopeQuatInit = true;
+    this.yawQuat.setFromAxisAngle(this.upAxis, params.yaw);
+    this.group.position.copy(params.worldPos);
+    this.group.quaternion.copy(this.yawQuat).multiply(this.slopeQuat);
+
+    const leanRoll = THREE.MathUtils.clamp(params.leanRoll ?? 0, -0.35, 0.35);
+    const steerRad = THREE.MathUtils.clamp(params.steerRad ?? 0, -0.65, 0.65);
+    const ks = THREE.MathUtils.clamp(params.kickstandDeploy ?? 0, 0, 1);
+
+    this.smoothRoll = leanRoll;
+    this.smoothPitch = 0;
+    this.smoothSteer = steerRad / 0.38;
+    this.kickstandDeploy = ks;
+
+    m.root.rotation.set(0, 0, 0);
+    m.chassis.position.set(0, 0, 0);
+    m.chassis.rotation.set(0, 0, leanRoll);
+
+    if (params.wheelRollDelta) {
+      this.wheelSpinRad += params.wheelRollDelta / 0.35;
+      for (let i = 0; i < m.wheels.length; i++) {
+        m.wheels[i].rotation.x = this.wheelSpinRad;
+      }
+    }
+    for (let i = 0; i < m.steerPivots.length; i++) {
+      m.steerPivots[i].rotation.y = steerRad;
+    }
+    if (m.kickstandPivot) {
+      m.kickstandPivot.rotation.x = THREE.MathUtils.lerp(-Math.PI / 2 + 0.14, 0.12, ks);
+      m.kickstandPivot.rotation.z = THREE.MathUtils.lerp(0.04, 0.32, ks);
+    }
+  }
+
+  public hideParkedCycle(): void {
+    if (this.activeId !== 'cycle') {
+      this.lightModels.cycle.root.visible = false;
+    }
   }
 
   private spawnSmokePuff(
@@ -985,13 +1086,46 @@ export class SakuraVehicleManager {
     steerInput: number, // -1 (right) .. +1 (left)
     boosting: boolean,
     carPhys?: CarPhysicsDriveTelemetry,
+    terrainSlope?: VehicleTerrainSlope,
   ): VehicleRiderPoseResult | null {
-    this.updateSmokePool(dt);
+    const safeDt = Math.min(Math.max(dt, 0.0001), 0.05);
+    this.updateSmokePool(safeDt);
     if (!this.activeId) return null;
     const id = this.activeId;
 
+    // Resolve clamped terrain pitch & roll for EVERY rideable vehicle (cars, superbikes, cycles, scooters, hoverboards)
+    const maxTilt = THREE.MathUtils.degToRad(30);
+    const hoverSlopeScale = id === 'hoverboard' ? 0.72 : 1.0;
+    const rawTerrainPitch = THREE.MathUtils.clamp(
+      (terrainSlope?.pitch ?? carPhys?.terrainPitch ?? 0) * hoverSlopeScale,
+      -maxTilt,
+      maxTilt,
+    );
+    const rawTerrainRoll = THREE.MathUtils.clamp(
+      (terrainSlope?.roll ?? carPhys?.terrainRoll ?? 0) * hoverSlopeScale,
+      -maxTilt,
+      maxTilt,
+    );
+
+    // Apply vehicle orientation via quaternion slerp on local axes (YXZ):
+    // heading stays 100% locked to steering while terrain pitch & roll slerp smoothly!
+    this.slopeEuler.set(rawTerrainPitch, 0, rawTerrainRoll, 'YXZ');
+    this.targetSlopeQuat.setFromEuler(this.slopeEuler);
+    if (!this.slopeQuatInit) {
+      this.slopeQuat.copy(this.targetSlopeQuat);
+      this.slopeQuatInit = true;
+    } else {
+      const slerpAlpha = 1 - Math.exp(-14.0 * safeDt);
+      this.slopeQuat.slerp(this.targetSlopeQuat, slerpAlpha);
+    }
+    this.yawQuat.setFromAxisAngle(this.upAxis, bodyYaw);
     this.group.position.copy(worldPos);
-    this.group.rotation.y = bodyYaw;
+    this.group.quaternion.copy(this.yawQuat).multiply(this.slopeQuat);
+
+    // Extract smoothed local terrain pitch/roll for seated riders on open bikes/cycles/scooters
+    this.finalEuler.setFromQuaternion(this.slopeQuat, 'YXZ');
+    const slerpedTerrainPitch = this.finalEuler.x;
+    const slerpedTerrainRoll = this.finalEuler.z;
 
     const signedSpeed = carPhys ? carPhys.signedSpeed : horizSpeed;
     const absSpeed = Math.abs(signedSpeed);
@@ -999,7 +1133,7 @@ export class SakuraVehicleManager {
     const targetSteer = carPhys ? carPhys.steerVisual : THREE.MathUtils.clamp(steerInput, -1, 1);
     this.smoothSteer = carPhys
       ? targetSteer
-      : THREE.MathUtils.damp(this.smoothSteer, targetSteer, 12, dt);
+      : THREE.MathUtils.damp(this.smoothSteer, targetSteer, 12, safeDt);
 
     // =====================================================================
     // REDESIGNED 34-VEHICLE STUDIO CAR & SUPERBIKE UPDATE
@@ -1011,7 +1145,7 @@ export class SakuraVehicleManager {
 
       // 1. Signed wheel roll (forward & reverse) synced to exact wheel radius
       const radius = Math.max(0.24, handle.wheelRadius);
-      this.wheelSpinRad += (signedSpeed / radius) * dt;
+      this.wheelSpinRad += (signedSpeed / radius) * safeDt;
       for (let i = 0; i < handle.wheelSpinGroups.length; i++) {
         handle.wheelSpinGroups[i].rotation.x = this.wheelSpinRad;
       }
@@ -1022,15 +1156,16 @@ export class SakuraVehicleManager {
         handle.frontWheels[i].rotation.y = this.smoothSteer * maxSteerRad;
       }
 
-      // 3. Terrain slope pitch + independent spring suspension (or superbike dynamic cornering lean!)
+      // 3. Terrain slope is now cleanly applied via quaternion slerp on this.group;
+      //    handle.chassisGroup layers critically-damped spring suspension & bike turn lean on top!
+      handle.root.rotation.set(0, 0, 0);
       if (carPhys) {
-        handle.root.rotation.x = carPhys.terrainPitch;
         handle.chassisGroup.position.y = carPhys.suspHeave;
         if (isBike) {
-          const targetLean = -this.smoothSteer * 0.50 * (0.2 + speedNorm * 0.8);
-          this.smoothRoll = THREE.MathUtils.damp(this.smoothRoll, targetLean, 9.5, dt);
+          const targetLean = -this.smoothSteer * 0.48 * (0.2 + speedNorm * 0.8);
+          this.smoothRoll = THREE.MathUtils.damp(this.smoothRoll, targetLean, 9.5, safeDt);
           handle.chassisGroup.rotation.z = this.smoothRoll;
-          handle.chassisGroup.rotation.x = carPhys.suspPitch * 1.45;
+          handle.chassisGroup.rotation.x = carPhys.suspPitch * 1.35;
         } else {
           handle.chassisGroup.rotation.x = carPhys.suspPitch;
           handle.chassisGroup.rotation.z = carPhys.suspRoll;
@@ -1041,7 +1176,7 @@ export class SakuraVehicleManager {
           handle.taillightGlowMaterial.emissiveIntensity,
           targetTail,
           18,
-          dt,
+          safeDt,
         );
 
         if (handle.reverseLightMaterial) {
@@ -1050,13 +1185,13 @@ export class SakuraVehicleManager {
             handle.reverseLightMaterial.emissiveIntensity,
             targetRev,
             16,
-            dt,
+            safeDt,
           );
         }
 
         const smokeStrength = Math.max(carPhys.driftIntensity, carPhys.burnoutIntensity * 0.9);
         if (smokeStrength > 0.16) {
-          this.smokeSpawnAccum += dt * (14 + smokeStrength * 26);
+          this.smokeSpawnAccum += safeDt * (14 + smokeStrength * 26);
           if (this.smokeSpawnAccum >= 1) {
             this.smokeSpawnAccum = 0;
             const sinY = Math.sin(bodyYaw);
@@ -1082,13 +1217,12 @@ export class SakuraVehicleManager {
           }
         }
       } else {
-        handle.root.rotation.x = 0;
         const targetRoll = isBike
           ? -this.smoothSteer * 0.44 * (0.2 + speedNorm * 0.8)
           : -this.smoothSteer * 0.042 * speedNorm;
         const targetPitch = boosting ? -0.032 : absSpeed > 2 ? -0.012 * speedNorm : 0;
-        this.smoothRoll = THREE.MathUtils.damp(this.smoothRoll, targetRoll, 10, dt);
-        this.smoothPitch = THREE.MathUtils.damp(this.smoothPitch, targetPitch, 10, dt);
+        this.smoothRoll = THREE.MathUtils.damp(this.smoothRoll, targetRoll, 10, safeDt);
+        this.smoothPitch = THREE.MathUtils.damp(this.smoothPitch, targetPitch, 10, safeDt);
         handle.chassisGroup.position.y = 0;
         handle.chassisGroup.rotation.z = this.smoothRoll;
         handle.chassisGroup.rotation.x = this.smoothPitch;
@@ -1101,7 +1235,7 @@ export class SakuraVehicleManager {
           handle.popupLeftPivot.rotation.x,
           popupTarget,
           10,
-          dt,
+          safeDt,
         );
       }
       if (handle.popupRightPivot) {
@@ -1109,7 +1243,7 @@ export class SakuraVehicleManager {
           handle.popupRightPivot.rotation.x,
           popupTarget,
           10,
-          dt,
+          safeDt,
         );
       }
 
@@ -1118,19 +1252,15 @@ export class SakuraVehicleManager {
       if (isBike) {
         const leanDeg = THREE.MathUtils.radToDeg(this.smoothRoll);
         const tuck = boosting ? 10 : speedNorm * 6;
-        const bikeSuspPitch = carPhys ? carPhys.suspPitch * 1.45 : this.smoothPitch;
-        const bikeTerrainPitch = carPhys ? carPhys.terrainPitch : 0;
+        const bikeSuspPitch = carPhys ? carPhys.suspPitch * 1.35 : this.smoothPitch;
         const bikeHeave = carPhys ? carPhys.suspHeave : 0;
 
-        // Rider root rolls & pitches around the exact bike ground-contact axis (worldRollZ = smoothRoll),
-        // keeping the hips 100% locked onto the saddle whether banking left, banking right, or climbing hills!
         p.pelvis.z = 0;
         p.waist.x = 34 + tuck;
-        p.waist.z = leanDeg * 0.14; // Subtle extra MotoGP upper-body lean INTO the same corner direction
+        p.waist.z = leanDeg * 0.14;
         p.head.x = -26 - tuck * 0.6;
         p.head.y = this.smoothSteer * 18;
-        p.head.z = -leanDeg * 0.38; // Keep rider's eyes level with the horizon while banking
-        // Arms reaching forward & slightly inward to grip clip-on handlebars
+        p.head.z = -leanDeg * 0.38;
         p.leftShoulder.x = -76;
         p.leftShoulder.y = -14;
         p.leftShoulder.z = 8;
@@ -1139,7 +1269,6 @@ export class SakuraVehicleManager {
         p.rightShoulder.y = 14;
         p.rightShoulder.z = -8;
         p.rightElbow.x = -24;
-        // Knees gripping tank sides & shins tucked back onto rearset footpegs
         p.leftHip.x = -60;
         p.leftHip.z = 14;
         p.leftKnee.x = 88;
@@ -1155,8 +1284,8 @@ export class SakuraVehicleManager {
           rootYawY: 0,
           worldOffsetY: bikeHeave,
           worldOffsetForward: -0.26,
-          worldPitchX: bikeTerrainPitch + bikeSuspPitch,
-          worldRollZ: this.smoothRoll,
+          worldPitchX: slerpedTerrainPitch + bikeSuspPitch,
+          worldRollZ: THREE.MathUtils.clamp(slerpedTerrainRoll + this.smoothRoll, -0.62, 0.62),
           hideDriver: false,
         };
       }
@@ -1179,30 +1308,40 @@ export class SakuraVehicleManager {
     // =====================================================================
     const m = this.lightModels[id];
     const wheelRadius = id === 'scooter' ? 0.22 : 0.35;
-    this.wheelSpinRad += (signedSpeed / wheelRadius) * dt;
+    this.wheelSpinRad += (signedSpeed / wheelRadius) * safeDt;
     for (const w of m.wheels) {
       w.rotation.x = this.wheelSpinRad;
     }
     for (const sp of m.steerPivots) {
-      sp.rotation.y = this.smoothSteer * 0.36;
+      sp.rotation.y = this.smoothSteer * 0.38;
     }
     if (m.crankPivot) {
-      this.crankRad += (absSpeed * 1.45 + 0.35) * dt;
+      this.crankRad += (absSpeed * 1.45 + 0.35) * safeDt;
       m.crankPivot.rotation.x = this.crankRad;
     }
+    if (m.kickstandPivot) {
+      this.kickstandDeploy = THREE.MathUtils.damp(this.kickstandDeploy, 0, 14, safeDt);
+      m.kickstandPivot.rotation.x = THREE.MathUtils.lerp(-Math.PI / 2 + 0.14, 0.12, this.kickstandDeploy);
+      m.kickstandPivot.rotation.z = THREE.MathUtils.lerp(0.04, 0.32, this.kickstandDeploy);
+    }
 
-    this.hoverPhase += dt * (boosting ? 6.5 : 4.2);
+    this.hoverPhase += safeDt * (boosting ? 6.5 : 4.2);
     const hoverLift = id === 'hoverboard' ? 0.34 + Math.sin(this.hoverPhase) * 0.055 : 0;
 
-    m.root.rotation.x = 0;
+    // Terrain pitch & roll are applied cleanly via quaternion slerp on this.group;
+    // chassis adds natural lean-into-turns (cycle & scooter & hoverboard) on local axes!
+    m.root.rotation.set(0, 0, 0);
+    const leanSpeedFactor = THREE.MathUtils.clamp(absSpeed / 12, 0, 1);
     const targetRoll =
-      id === 'hoverboard'
-        ? -this.smoothSteer * 0.26 * (0.35 + speedNorm * 0.65)
-        : -this.smoothSteer * 0.18 * speedNorm;
-    const targetPitch = boosting ? -0.055 : absSpeed > 2 ? -0.012 * speedNorm : 0;
+      id === 'cycle'
+        ? -this.smoothSteer * 0.32 * (0.15 + leanSpeedFactor * 0.85)
+        : id === 'hoverboard'
+          ? -this.smoothSteer * 0.28 * (0.35 + speedNorm * 0.65)
+          : -this.smoothSteer * 0.24 * (0.18 + leanSpeedFactor * 0.82);
+    const targetPitch = boosting ? -0.048 : absSpeed > 2 ? -0.012 * speedNorm : 0;
 
-    this.smoothRoll = THREE.MathUtils.damp(this.smoothRoll, targetRoll, 10, dt);
-    this.smoothPitch = THREE.MathUtils.damp(this.smoothPitch, targetPitch, 10, dt);
+    this.smoothRoll = THREE.MathUtils.damp(this.smoothRoll, targetRoll, 9.5, safeDt);
+    this.smoothPitch = THREE.MathUtils.damp(this.smoothPitch, targetPitch, 10, safeDt);
 
     m.chassis.position.y = hoverLift;
     m.chassis.rotation.z = this.smoothRoll;
@@ -1231,10 +1370,12 @@ export class SakuraVehicleManager {
 
     if (id === 'cycle') {
       const ped = this.crankRad;
+      const leanDeg = THREE.MathUtils.radToDeg(this.smoothRoll);
       p.waist.x = 18;
-      p.waist.z = 0;
+      p.waist.z = leanDeg * 0.16;
       p.head.x = -12;
-      p.head.y = this.smoothSteer * 14;
+      p.head.y = this.smoothSteer * 16;
+      p.head.z = -leanDeg * 0.35;
       p.leftShoulder.x = -54;
       p.leftShoulder.y = -8;
       p.leftElbow.x = -18;
@@ -1254,16 +1395,18 @@ export class SakuraVehicleManager {
         rootYawY: 0,
         worldOffsetY: 0.14,
         worldOffsetForward: -0.18,
-        worldPitchX: this.smoothPitch,
-        worldRollZ: this.smoothRoll,
+        worldPitchX: slerpedTerrainPitch + this.smoothPitch,
+        worldRollZ: THREE.MathUtils.clamp(slerpedTerrainRoll + this.smoothRoll, -0.58, 0.58),
       };
     }
 
     if (id === 'scooter') {
+      const leanDeg = THREE.MathUtils.radToDeg(this.smoothRoll);
       p.waist.x = 12 + (boosting ? 8 : 0);
-      p.waist.z = 0;
+      p.waist.z = leanDeg * 0.12;
       p.head.x = -8;
       p.head.y = this.smoothSteer * 16;
+      p.head.z = -leanDeg * 0.3;
       p.leftShoulder.x = -58;
       p.leftShoulder.z = 8;
       p.leftElbow.x = -24;
@@ -1283,8 +1426,8 @@ export class SakuraVehicleManager {
         rootYawY: 0,
         worldOffsetY: 0.26,
         worldOffsetForward: -0.06,
-        worldPitchX: this.smoothPitch,
-        worldRollZ: this.smoothRoll,
+        worldPitchX: slerpedTerrainPitch + this.smoothPitch,
+        worldRollZ: THREE.MathUtils.clamp(slerpedTerrainRoll + this.smoothRoll, -0.55, 0.55),
       };
     }
 
@@ -1316,6 +1459,8 @@ export class SakuraVehicleManager {
       rootYawY: 0.58,
       worldOffsetY: hoverLift + 0.09,
       worldOffsetForward: 0,
+      worldPitchX: slerpedTerrainPitch + this.smoothPitch,
+      worldRollZ: THREE.MathUtils.clamp(slerpedTerrainRoll + this.smoothRoll, -0.52, 0.52),
     };
   }
 

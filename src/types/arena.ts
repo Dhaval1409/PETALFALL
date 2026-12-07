@@ -532,6 +532,13 @@ export interface ArenaHudSnapshot {
   isRidingMetro: boolean;
   isSeatedInMetro: boolean;
   metroPrompt: string | null;
+  isSittingOnBench?: boolean;
+  benchSeatIndex?: number; // 0, 1, or 2
+  benchOccupiedCount?: number; // 0..3
+  nearbyBenchLabel?: string | null;
+  nearbyCycleStandName?: string | null;
+  nearbyParkedCycle?: boolean;
+  isCycleTransitioning?: boolean;
   activeVehicle?: SakuraVehicleId | null;
   activeCarSkin?: CarSkinId;
   activeCarId?: import('../three/vehicles/types').CarId;
@@ -586,6 +593,10 @@ export interface ArenaCommandBridge {
   teleportToSpot: (spotId: string) => void;
   toggleMetroRide: () => void;
   toggleMetroSit: () => void;
+  toggleBenchSit?: () => void;
+  switchBenchSeat?: () => void;
+  interactCycleStand?: () => void;
+  pushLocalChatBubble?: (text: string) => void;
   drawMinimap: (canvas: HTMLCanvasElement) => void;
   requestPointerLock: () => void;
 }

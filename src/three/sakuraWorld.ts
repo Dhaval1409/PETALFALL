@@ -36,10 +36,62 @@ export interface SakuraStationInfo {
   st?: { run: number; n: number; H: number; lo: number; hi: number };
 }
 
+export interface SakuraBenchSeat {
+  seatIndex: number; // 0 = Left, 1 = Center, 2 = Right
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+}
+
+export interface SakuraBenchSpot {
+  id: string;
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  label: string;
+  seats: SakuraBenchSeat[];
+}
+
+export interface SakuraCycleStand {
+  id: string;
+  name: string;
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+}
+
+export interface SakuraCycleStandBayPose {
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  bayIndex: number;
+}
+
 export interface SakuraWorld {
   root: THREE.Group;
   botSpawnPoints: THREE.Vector3[];
   jumpPads: Array<{ position: THREE.Vector3; radius: number; impulse: number }>;
+  benches: SakuraBenchSpot[];
+  cycleStands: SakuraCycleStand[];
+  findNearestBench: (x: number, y: number, z: number, maxDist?: number) => SakuraBenchSpot | null;
+  findNearestCycleStand: (
+    x: number,
+    y: number,
+    z: number,
+    maxDist?: number,
+  ) => SakuraCycleStand | null;
+  getCycleStandBayPose: (standId: string, bayIndex: number) => SakuraCycleStandBayPose | null;
+  setCycleStandBayVisible: (standId: string, bayIndex: number, visible: boolean) => void;
+  findBestCycleStandBay: (
+    standId: string,
+    px: number,
+    pz: number,
+    wantOccupied: boolean,
+  ) => number;
   isInHospitalPvpZone: (x: number, z: number) => boolean;
   getZoneName: (x: number, y: number, z: number, isRidingMetro: boolean) => string;
   getGroundHeightAt: (x: number, z: number, currentY?: number) => number;
@@ -999,11 +1051,10 @@ export function buildSakuraWorld(maxAniso = 4): SakuraWorld {
       if (Math.abs(x) < 14 || Math.abs(x - 88) < 10 || Math.abs(x - 160) < 10) continue;
       LAMPS.push([x, -75], [x, -65]);
     }
-    [
-      [-78, 24],
-      [78, 24],
-      [0, 100],
-    ].forEach((a) => addBench(a[0], a[1] + 4.6, 0));
+    // Sidewalk benches facing the street (moved off main road intersection onto clean corner sidewalk!)
+    addBench(-78, 28.4, PI);
+    addBench(78, 28.4, PI);
+    addBench(-10.5, 107.2, 0);
   }
 
   // ---------- pagoda, temple, torii ----------
@@ -3264,17 +3315,300 @@ export function buildSakuraWorld(maxAniso = 4): SakuraWorld {
 
   let streetLampPoolMat: THREE.MeshBasicMaterial | null = null;
   let streetGlowPoints: THREE.Points | null = null;
-  // ---------- flush benches, streetlamps, lanterns, strings ----------
+
+  // ---------- Extra welcoming 3-seater benches in 100% open sidewalk & plaza areas ----------
+  addBench(9.8, 43.0, -PI / 2);
+  addBench(-9.8, 43.0, PI / 2);
+  addBench(-9.8, 49.0, PI / 2);
+  addBench(-67.5, -14.0, PI / 2);
+  addBench(10.5, -91.5, -PI / 2);
+  addBench(93.5, 48.0, PI);
+
+  const buildThreeSeats = (
+    bx: number,
+    by: number,
+    bz: number,
+    yaw: number,
+    spacing = 1.08,
+  ): SakuraBenchSeat[] =>
+    [-spacing, 0, spacing].map((lx, seatIndex) => {
+      // Slightly forward of the backrest (+0.08 local Z) so thighs rest flush on seat without clipping backrest
+      const off = rot(lx, 0.08, yaw);
+      return {
+        seatIndex,
+        x: bx + off[0],
+        y: by,
+        z: bz + off[1],
+        yaw,
+      };
+    });
+
+  const interactiveBenches: SakuraBenchSpot[] = BENCHES.map((b, idx) => {
+    const by = groundAt(b.x, b.z);
+    return {
+      id: `sakura-bench-${idx}`,
+      x: b.x,
+      y: by,
+      z: b.z,
+      yaw: b.yaw,
+      label:
+        Math.hypot(b.x - 6, b.z - 36) < 22
+          ? 'Village Plaza Bench'
+          : Math.hypot(b.x + 75, b.z + 10) < 35
+            ? 'Sakura Park Bench'
+            : 'Sakura City Bench',
+      seats: buildThreeSeats(b.x, by, b.z, b.yaw, 1.08),
+    };
+  });
+  // Register the iconic Petalfall Memorial Empty Bench with 3 seats so friends can sit together there too
+  interactiveBenches.push({
+    id: 'petalfall-empty-bench',
+    x: -48,
+    y: 0.14,
+    z: 256.5,
+    yaw: PI,
+    label: 'The Empty Bench',
+    seats: buildThreeSeats(-48, 0.14, 256.5, PI, 0.92),
+  });
+
+  // ---------- 8 Interactive 3D Sakura Cycle Stands (100% Verified Clear of ALL Shops, Buildings & Roads!) ----------
+  const cycleStands: SakuraCycleStand[] = [
+    { id: 'village-centre', name: 'Village Centre Cycle Stand', x: -13.8, y: 0, z: 45.5, yaw: PI / 2 },
+    { id: 'sakura-park', name: 'Sakura Park Cycle Stand', x: -61.5, y: 0, z: -14.0, yaw: PI / 2 },
+    { id: 'matsuri-mela', name: 'Matsuri Mela Cycle Stand', x: 13.5, y: 0, z: -96.5, yaw: -PI / 2 },
+    { id: 'pagoda-temple', name: 'Pagoda Cycle Stand', x: 91.0, y: 0, z: 46.5, yaw: PI / 2 },
+    { id: 'petalfall-station', name: 'Petalfall Station Cycle Stand', x: -74.0, y: 0, z: 217.5, yaw: 0 },
+    { id: 'imax-complex', name: 'IMAX Plaza Cycle Stand', x: -124.0, y: 0, z: -82.0, yaw: 0 },
+    { id: 'shibuya-crossing', name: 'Shibuya Cycle Stand', x: -366.0, y: 0, z: -84.0, yaw: -PI / 2 },
+    { id: 'tokyo-tower', name: 'Tokyo Tower Cycle Stand', x: -116.0, y: 0, z: -228.0, yaw: -PI / 2 },
+  ];
+
+  const cycleStandBays = new Map<
+    string,
+    { stand: SakuraCycleStand; bikes: THREE.Group[]; bayOffsets: number[] }
+  >();
+
+  {
+    const standPadMat = M(0xd8dde6, 0.85, 0.05);
+    const standStripeMat = M(0x14b8a6, 0.45, 0.12);
+    const standSteelMat = M(0x1f2937, 0.38, 0.72);
+    const standRoofMat = new THREE.MeshStandardMaterial({
+      color: 0xe0f2fe,
+      roughness: 0.18,
+      metalness: 0.1,
+      transparent: true,
+      opacity: 0.78,
+    });
+    const standTrimMat = E(0xff6ea8, 1.35);
+    const standRackMat = M(0x94a3b8, 0.3, 0.8);
+    const standTireMat = M(0x18181b, 0.82, 0.06);
+    const standRimMat = M(0xe2e8f0, 0.22, 0.85);
+    const standSeatMat = M(0x3f2314, 0.75, 0.05);
+    const bikeColors = [0xf43f5e, 0x10b981, 0x38bdf8].map((hex) => M(hex, 0.32, 0.55));
+    const beaconRingMat = new THREE.MeshBasicMaterial({
+      color: 0x2dd4bf,
+      transparent: true,
+      opacity: 0.62,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -4,
+      polygonOffsetUnits: -4,
+    });
+
+    // Crisp illuminated "SAKURA CYCLE • FREE" sign canvas texture
+    const signCanvas = cvs(512, 128);
+    const sctx = signCanvas.getContext('2d')!;
+    sctx.fillStyle = '#0f172a';
+    sctx.fillRect(0, 0, 512, 128);
+    sctx.fillStyle = '#14b8a6';
+    sctx.fillRect(0, 0, 512, 14);
+    sctx.fillStyle = '#f472b6';
+    sctx.fillRect(0, 114, 512, 14);
+    sctx.fillStyle = '#ffffff';
+    sctx.font = '900 38px "Inter", system-ui, sans-serif';
+    sctx.textAlign = 'center';
+    sctx.textBaseline = 'middle';
+    sctx.fillText('SAKURA CYCLE STAND', 256, 52);
+    sctx.fillStyle = '#5eead4';
+    sctx.font = '700 22px "Inter", system-ui, sans-serif';
+    sctx.fillText('FREE TRAVEL CYCLES  •  PRESS [E]', 256, 92);
+    const signTex = ct(signCanvas);
+    const standSignMat = new THREE.MeshBasicMaterial({ map: signTex });
+
+    const padGeo = new THREE.BoxGeometry(5.6, 0.14, 2.9);
+    const stripeGeo = new THREE.BoxGeometry(5.3, 0.02, 0.24);
+    const postGeo = new THREE.CylinderGeometry(0.065, 0.075, 2.75, 8);
+    const roofGeo = new THREE.BoxGeometry(5.8, 0.09, 2.6);
+    const trimGeo = new THREE.BoxGeometry(5.86, 0.08, 0.08);
+    const signBoardGeo = new THREE.BoxGeometry(3.5, 0.78, 0.14);
+    const signFaceGeo = new THREE.PlaneGeometry(3.38, 0.68);
+    const rackLoopGeo = new THREE.TorusGeometry(0.32, 0.032, 8, 16, PI);
+    const wheelGeo = new THREE.TorusGeometry(0.32, 0.045, 8, 16);
+    const rimGeo = new THREE.TorusGeometry(0.28, 0.018, 6, 14);
+    const tubeGeo = new THREE.CylinderGeometry(0.025, 0.025, 0.68, 6);
+    const seatGeo = new THREE.BoxGeometry(0.14, 0.06, 0.24);
+    const barGeo = new THREE.CylinderGeometry(0.02, 0.02, 0.48, 6);
+    const beaconGeo = new THREE.RingGeometry(0.75, 0.96, 24);
+    beaconGeo.rotateX(-PI / 2);
+
+    cycleStands.forEach((st) => {
+      const g = new THREE.Group();
+      g.position.set(st.x, st.y, st.z);
+      g.rotation.y = st.yaw;
+
+      // Concrete bay pad & teal front safety stripe
+      const pad = new THREE.Mesh(padGeo, standPadMat);
+      pad.position.set(0, 0.07, 0);
+      pad.receiveShadow = true;
+      g.add(pad);
+
+      const stripe = new THREE.Mesh(stripeGeo, standStripeMat);
+      stripe.position.set(0, 0.15, 1.24);
+      g.add(stripe);
+
+      // 4 shelter canopy posts (set toward rear so front stays wide open for taking cycles)
+      const postCoords: Array<[number, number]> = [
+        [-2.55, -1.05],
+        [2.55, -1.05],
+        [-2.55, 0.72],
+        [2.55, 0.72],
+      ];
+      postCoords.forEach(([px, pz]) => {
+        const post = new THREE.Mesh(postGeo, standSteelMat);
+        post.position.set(px, 1.44, pz);
+        post.castShadow = true;
+        g.add(post);
+      });
+
+      // Canopy roof + glowing sakura front trim + overhead sign
+      const canopy = new THREE.Mesh(roofGeo, standRoofMat);
+      canopy.position.set(0, 2.86, -0.15);
+      canopy.rotation.x = 0.07;
+      g.add(canopy);
+
+      const frontTrim = new THREE.Mesh(trimGeo, standTrimMat);
+      frontTrim.position.set(0, 2.77, 1.15);
+      g.add(frontTrim);
+
+      const signBoard = new THREE.Mesh(signBoardGeo, standSteelMat);
+      signBoard.position.set(0, 3.25, 1.05);
+      g.add(signBoard);
+
+      const signFront = new THREE.Mesh(signFaceGeo, standSignMat);
+      signFront.position.set(0, 3.25, 1.125);
+      g.add(signFront);
+
+      const signBack = new THREE.Mesh(signFaceGeo, standSignMat);
+      signBack.position.set(0, 3.25, 0.975);
+      signBack.rotation.y = PI;
+      g.add(signBack);
+
+      // 3 Galvanized U-racks + 3 Parked Detailed 3D Cycles
+      const bayOffsets = [-1.55, 0, 1.55];
+      const bayBikes: THREE.Group[] = [];
+      bayOffsets.forEach((bxOff, idx) => {
+        const rack = new THREE.Mesh(rackLoopGeo, standRackMat);
+        rack.position.set(bxOff - 0.32, 0.14, -0.15);
+        rack.rotation.y = PI / 2;
+        g.add(rack);
+
+        const bike = new THREE.Group();
+        bike.position.set(bxOff, 0.14, 0.02);
+        bike.rotation.y = (idx - 1) * 0.08;
+        bayBikes.push(bike);
+        const fMat = bikeColors[idx % bikeColors.length];
+
+        // Front & rear wheels
+        const rWheel = new THREE.Mesh(wheelGeo, standTireMat);
+        rWheel.position.set(0, 0.36, -0.52);
+        rWheel.rotation.y = PI / 2;
+        bike.add(rWheel);
+        const rRim = new THREE.Mesh(rimGeo, standRimMat);
+        rRim.position.copy(rWheel.position);
+        rRim.rotation.y = PI / 2;
+        bike.add(rRim);
+
+        const fWheel = new THREE.Mesh(wheelGeo, standTireMat);
+        fWheel.position.set(0, 0.36, 0.52);
+        fWheel.rotation.y = PI / 2;
+        bike.add(fWheel);
+        const fRim = new THREE.Mesh(rimGeo, standRimMat);
+        fRim.position.copy(fWheel.position);
+        fRim.rotation.y = PI / 2;
+        bike.add(fRim);
+
+        // Diamond bicycle frame tubes
+        const topTube = new THREE.Mesh(tubeGeo, fMat);
+        topTube.position.set(0, 0.76, 0.02);
+        topTube.rotation.x = PI / 2 - 0.08;
+        bike.add(topTube);
+
+        const seatTube = new THREE.Mesh(tubeGeo, fMat);
+        seatTube.position.set(0, 0.58, -0.24);
+        seatTube.rotation.x = -0.22;
+        bike.add(seatTube);
+
+        const forkTube = new THREE.Mesh(tubeGeo, fMat);
+        forkTube.position.set(0, 0.62, 0.42);
+        forkTube.rotation.x = 0.25;
+        bike.add(forkTube);
+
+        const saddle = new THREE.Mesh(seatGeo, standSeatMat);
+        saddle.position.set(0, 0.94, -0.32);
+        bike.add(saddle);
+
+        const handlebar = new THREE.Mesh(barGeo, standRimMat);
+        handlebar.position.set(0, 0.97, 0.34);
+        handlebar.rotation.z = PI / 2;
+        bike.add(handlebar);
+
+        g.add(bike);
+      });
+
+      cycleStandBays.set(st.id, { stand: st, bikes: bayBikes, bayOffsets });
+
+      // Subtle glowing teal pickup marker on the ground right in front of the stand
+      const beacon = new THREE.Mesh(beaconGeo, beaconRingMat);
+      beacon.position.set(0, 0.05, 2.05);
+      g.add(beacon);
+
+      root.add(g);
+      // Light collision on the back half of the stand so players can walk right up to the front bay
+      const backOff = rot(0, -0.55, st.yaw);
+      addC(st.x + backOff[0], st.z + backOff[1], 1.55);
+    });
+  }
+
+  // ---------- flush 3-seater benches, streetlamps, lanterns, strings ----------
   {
     const bs: InstSpec[] = [];
     const bb: InstSpec[] = [];
+    const bLeg: InstSpec[] = [];
+    const bArm: InstSpec[] = [];
     BENCHES.forEach((b) => {
-      bs.push({ x: b.x, y: 0.5, z: b.z, ry: b.yaw, sx: 2.2, sy: 0.15, sz: 0.7 });
-      const r = rot(0, -0.3, b.yaw);
-      bb.push({ x: b.x + r[0], y: 0.9, z: b.z + r[1], ry: b.yaw, sx: 2.2, sy: 0.5, sz: 0.1 });
+      const by = groundAt(b.x, b.z);
+      // Wide 3.4m wooden 3-seater park bench so 3 players sit side-by-side comfortably!
+      bs.push({ x: b.x, y: by + 0.5, z: b.z, ry: b.yaw, sx: 3.4, sy: 0.14, sz: 0.72 });
+      const r = rot(0, -0.32, b.yaw);
+      bb.push({ x: b.x + r[0], y: by + 0.9, z: b.z + r[1], ry: b.yaw, sx: 3.4, sy: 0.48, sz: 0.1 });
+      // Cast-iron legs (left, center, right) & side armrests for sturdy 3-seater silhouette
+      for (const lx of [-1.48, 0, 1.48]) {
+        for (const lz of [-0.25, 0.25]) {
+          const p = rot(lx, lz, b.yaw);
+          bLeg.push({ x: b.x + p[0], y: by + 0.25, z: b.z + p[1], ry: b.yaw, sx: 0.08, sy: 0.5, sz: 0.08 });
+        }
+      }
+      for (const lx of [-1.58, 1.58]) {
+        const armP = rot(lx, 0, b.yaw);
+        bArm.push({ x: b.x + armP[0], y: by + 0.72, z: b.z + armP[1], ry: b.yaw, sx: 0.08, sy: 0.07, sz: 0.68 });
+      }
     });
+    const benchIronMat = M(0x272b36, 0.42, 0.72);
     inst(BOX, WOODM, bs);
     inst(BOX, WOODM, bb);
+    inst(BOX, benchIronMat, bLeg);
+    inst(BOX, benchIronMat, bArm);
 
     const lb: InstSpec[] = [];
     const lp1: InstSpec[] = [];
@@ -3876,6 +4210,17 @@ export function buildSakuraWorld(maxAniso = 4): SakuraWorld {
       x.fillRect(mx(s.x) - 2.5, mz(s.z) - 2.5, 5, 5);
     });
 
+    // Sakura Cycle Stands (teal-emerald ring markers)
+    cycleStands.forEach((st) => {
+      x.fillStyle = '#2dd4bf';
+      x.beginPath();
+      x.arc(mx(st.x), mz(st.z), 2.8, 0, TAU);
+      x.fill();
+      x.strokeStyle = '#0f172a';
+      x.lineWidth = 1;
+      x.stroke();
+    });
+
     // Labels
     x.fillStyle = '#f8fafc';
     x.font = 'bold 8px sans-serif';
@@ -4125,10 +4470,117 @@ export function buildSakuraWorld(maxAniso = 4): SakuraWorld {
     }
   };
 
+  const findNearestBench = (
+    x: number,
+    y: number,
+    z: number,
+    maxDist = 3.6,
+  ): SakuraBenchSpot | null => {
+    let best: SakuraBenchSpot | null = null;
+    let bestDistSq = maxDist * maxDist;
+    for (let i = 0; i < interactiveBenches.length; i++) {
+      const b = interactiveBenches[i];
+      if (Math.abs(y - b.y) > 2.2) continue;
+      const dx = x - b.x;
+      const dz = z - b.z;
+      const dSq = dx * dx + dz * dz;
+      if (dSq < bestDistSq) {
+        bestDistSq = dSq;
+        best = b;
+      }
+    }
+    return best;
+  };
+
+  const findNearestCycleStand = (
+    x: number,
+    y: number,
+    z: number,
+    maxDist = 5.2,
+  ): SakuraCycleStand | null => {
+    let best: SakuraCycleStand | null = null;
+    let bestDistSq = maxDist * maxDist;
+    for (let i = 0; i < cycleStands.length; i++) {
+      const st = cycleStands[i];
+      if (Math.abs(y - st.y) > 2.8) continue;
+      const dx = x - st.x;
+      const dz = z - st.z;
+      const dSq = dx * dx + dz * dz;
+      if (dSq < bestDistSq) {
+        bestDistSq = dSq;
+        best = st;
+      }
+    }
+    return best;
+  };
+
+  const getCycleStandBayPose = (
+    standId: string,
+    bayIndex: number,
+  ): SakuraCycleStandBayPose | null => {
+    const entry = cycleStandBays.get(standId);
+    if (!entry) return null;
+    const clampedIdx = Math.max(0, Math.min(entry.bayOffsets.length - 1, bayIndex));
+    const bxOff = entry.bayOffsets[clampedIdx];
+    const bzOff = 0.02;
+    const cosY = Math.cos(entry.stand.yaw);
+    const sinY = Math.sin(entry.stand.yaw);
+    return {
+      x: entry.stand.x + bxOff * cosY + bzOff * sinY,
+      y: entry.stand.y + 0.14,
+      z: entry.stand.z - bxOff * sinY + bzOff * cosY,
+      yaw: entry.stand.yaw + (clampedIdx - 1) * 0.08,
+      bayIndex: clampedIdx,
+    };
+  };
+
+  const setCycleStandBayVisible = (
+    standId: string,
+    bayIndex: number,
+    visible: boolean,
+  ): void => {
+    const entry = cycleStandBays.get(standId);
+    if (!entry) return;
+    const bike = entry.bikes[bayIndex];
+    if (bike) bike.visible = visible;
+  };
+
+  const findBestCycleStandBay = (
+    standId: string,
+    px: number,
+    pz: number,
+    wantOccupied: boolean,
+  ): number => {
+    const entry = cycleStandBays.get(standId);
+    if (!entry) return 1;
+    let bestIdx = -1;
+    let bestDistSq = Infinity;
+    for (let i = 0; i < entry.bikes.length; i++) {
+      if (entry.bikes[i].visible !== wantOccupied) continue;
+      const pose = getCycleStandBayPose(standId, i);
+      if (!pose) continue;
+      const dx = px - pose.x;
+      const dz = pz - pose.z;
+      const dSq = dx * dx + dz * dz;
+      if (dSq < bestDistSq) {
+        bestDistSq = dSq;
+        bestIdx = i;
+      }
+    }
+    return bestIdx >= 0 ? bestIdx : 1;
+  };
+
   return {
     root,
     botSpawnPoints,
     jumpPads: [],
+    benches: interactiveBenches,
+    cycleStands,
+    findNearestBench,
+    findNearestCycleStand,
+    getCycleStandBayPose,
+    setCycleStandBayVisible,
+    findBestCycleStandBay,
     isInHospitalPvpZone,
     getZoneName,
     getGroundHeightAt,

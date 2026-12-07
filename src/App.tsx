@@ -141,6 +141,11 @@ const INITIAL_ARENA_HUD: ArenaHudSnapshot = {
   isRidingMetro: false,
   isSeatedInMetro: false,
   metroPrompt: null,
+  isSittingOnBench: false,
+  nearbyBenchLabel: null,
+  nearbyCycleStandName: null,
+  nearbyParkedCycle: false,
+  isCycleTransitioning: false,
   zoneToast: null,
   playerX: 6,
   playerY: 0,
@@ -1212,6 +1217,8 @@ export default function App() {
               onGtaPlayerDied={gta.reportDeath}
               onGtaNearbyStealChange={setGtaNearbySteal}
               timeOfDayMode={timeOfDayMode}
+              localPlayerUid={social.myPublicProfile?.uid ?? economy.user?.uid ?? 'local'}
+              chatMessages={social.globalMessages}
               onHudUpdate={setArenaHud}
               commandRef={arenaCommandRef}
               onReady={handleArenaSceneReady}
@@ -1228,6 +1235,11 @@ export default function App() {
             isAdmin={economy.isAdmin}
             playerLevel={social.myPublicProfile?.level ?? (economy.isAdmin ? 65 : 1)}
             gtaEnabled={effectiveGtaEnabled}
+            onSendChatMessage={(text) => {
+              arenaCommandRef.current?.pushLocalChatBubble?.(text);
+              void social.sendGlobalMessage(text);
+            }}
+            recentChatMessages={social.globalMessages}
           />
           {effectiveGtaEnabled && (
             <GtaHudOverlay

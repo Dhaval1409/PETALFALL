@@ -898,21 +898,86 @@ export function buildShiozakiWorld(
 
   // Spatial hash of road segments so vehicles & characters ride smoothly on exact asphalt deck height
   interface RoadDeckSegment {
-    x0: number;
-    z0: number;
+    // Asphalt ribbon vertices (left, center, right) at start (0) and end (1)
+    lx0: number;
+    lz0: number;
+    mx0: number;
+    mz0: number;
+    rx0: number;
+    rz0: number;
     y0: number;
-    x1: number;
-    z1: number;
+    cy0: number;
+    lx1: number;
+    lz1: number;
+    mx1: number;
+    mz1: number;
+    rx1: number;
+    rz1: number;
     y1: number;
-    dx: number;
-    dz: number;
-    invLenSq: number;
-    halfW: number;
+    cy1: number;
+    // Optional raised concrete sidewalk outer edges (paved roads & alleys)
+    hasCurb: boolean;
+    lo0x: number;
+    lo0z: number;
+    ro0x: number;
+    ro0z: number;
+    lo1x: number;
+    lo1z: number;
+    ro1x: number;
+    ro1z: number;
+    curbY0: number;
+    curbY1: number;
+    // Tight XZ AABB for fast reject
+    minX: number;
+    maxX: number;
+    minZ: number;
+    maxZ: number;
   }
   const roadDeckSegs: RoadDeckSegment[] = [];
   const ROAD_GRID_CELL = 16;
   const roadDeckGrid = new Map<number, number[]>();
   const roadCellKey = (ix: number, iz: number) => ((ix + 4096) << 14) ^ (iz + 4096);
+
+  // Exact 2D XZ point-in-triangle + barycentric Y interpolation matching rendered BufferGeometry triangles
+  const sampleTriY = (
+    px: number,
+    pz: number,
+    ax: number,
+    az: number,
+    ay: number,
+    bx: number,
+    bz: number,
+    by: number,
+    cx: number,
+    cz: number,
+    cy: number,
+  ): number => {
+    const v0x = cx - ax;
+    const v0z = cz - az;
+    const v1x = bx - ax;
+    const v1z = bz - az;
+    const v2x = px - ax;
+    const v2z = pz - az;
+
+    const d00 = v0x * v0x + v0z * v0z;
+    const d01 = v0x * v1x + v0z * v1z;
+    const d11 = v1x * v1x + v1z * v1z;
+    const denom = d00 * d11 - d01 * d01;
+    if (Math.abs(denom) < 1e-8) return -1e9;
+
+    const d20 = v2x * v0x + v2z * v0z;
+    const d21 = v2x * v1x + v2z * v1z;
+    const invDenom = 1 / denom;
+    const v = (d11 * d20 - d01 * d21) * invDenom;
+    const w = (d00 * d21 - d01 * d20) * invDenom;
+    const u = 1 - v - w;
+
+    // Tiny seam epsilon (-0.002) guarantees zero micro-gaps along shared triangle diagonals & segment edges
+    if (u >= -0.002 && v >= -0.002 && w >= -0.002) {
+      return u * ay + w * by + v * cy;
+    }
+    return -1e9;
+  };
 
   for (const road of roads) {
     const segs = road.samples.length - 1;
@@ -996,7 +1061,7 @@ export function buildShiozakiWorld(
       }
     }
 
-    // Build ribbon geometry + downward concrete roadbed skirts + register spatial road-deck segments
+    // Build ribbon geometry + downward concrete roadbed skirts + register exact road-deck triangle quads
     let accDist = 0;
     const skirtDepth = 2.8;
     for (let i = 0; i <= segs; i++) {
@@ -1105,30 +1170,74 @@ export function buildShiozakiWorld(
         curbIdx.push(c0, c1, n0, c1, n1, n0);
         curbIdx.push(c1, c2, n1, c2, n2, n1);
 
-        // Register segment into roadDeckGrid for O(1) continuous car/player ground snapping
+        // Register exact quad geometry into roadDeckGrid for 0mm-error continuous slope & contact sampling
         const nextS = road.samples[i + 1];
         const sdx = nextS.x - s.x;
         const sdz = nextS.z - s.z;
         const lenSq = sdx * sdx + sdz * sdz;
         if (lenSq > 0.04) {
+          const lx1 = sampleLX[i + 1];
+          const lz1 = sampleLZ[i + 1];
+          const rx1 = sampleRX[i + 1];
+          const rz1 = sampleRZ[i + 1];
+          const lo1x = sampleLOutX[i + 1];
+          const lo1z = sampleLOutZ[i + 1];
+          const ro1x = sampleROutX[i + 1];
+          const ro1z = sampleROutZ[i + 1];
+          const y1 = deckY[i + 1];
+          const hasCurb = !road.isDirt;
+
+          const minX = hasCurb
+            ? Math.min(lOutX, rOutX, lo1x, ro1x) - 0.15
+            : Math.min(lx, rx, lx1, rx1) - 0.15;
+          const maxX = hasCurb
+            ? Math.max(lOutX, rOutX, lo1x, ro1x) + 0.15
+            : Math.max(lx, rx, lx1, rx1) + 0.15;
+          const minZ = hasCurb
+            ? Math.min(lOutZ, rOutZ, lo1z, ro1z) - 0.15
+            : Math.min(lz, rz, lz1, rz1) - 0.15;
+          const maxZ = hasCurb
+            ? Math.max(lOutZ, rOutZ, lo1z, ro1z) + 0.15
+            : Math.max(lz, rz, lz1, rz1) + 0.15;
+
           const segIndex = roadDeckSegs.length;
-          const padW = halfW + (road.isDirt ? 0.35 : curbW * 0.55);
           roadDeckSegs.push({
-            x0: s.x,
-            z0: s.z,
-            y0: cy,
-            x1: nextS.x,
-            z1: nextS.z,
-            y1: deckY[i + 1] + 0.04,
-            dx: sdx,
-            dz: sdz,
-            invLenSq: 1 / lenSq,
-            halfW: padW,
+            lx0: lx,
+            lz0: lz,
+            mx0: s.x,
+            mz0: s.z,
+            rx0: rx,
+            rz0: rz,
+            y0: ly,
+            cy0: cy,
+            lx1,
+            lz1,
+            mx1: nextS.x,
+            mz1: nextS.z,
+            rx1,
+            rz1,
+            y1,
+            cy1: y1 + 0.04,
+            hasCurb,
+            lo0x: lOutX,
+            lo0z: lOutZ,
+            ro0x: rOutX,
+            ro0z: rOutZ,
+            lo1x,
+            lo1z,
+            ro1x,
+            ro1z,
+            curbY0: curbTopL,
+            curbY1: y1 + 0.14,
+            minX,
+            maxX,
+            minZ,
+            maxZ,
           });
-          const minCx = Math.floor((Math.min(s.x, nextS.x) - padW - 0.5) / ROAD_GRID_CELL);
-          const maxCx = Math.floor((Math.max(s.x, nextS.x) + padW + 0.5) / ROAD_GRID_CELL);
-          const minCz = Math.floor((Math.min(s.z, nextS.z) - padW - 0.5) / ROAD_GRID_CELL);
-          const maxCz = Math.floor((Math.max(s.z, nextS.z) + padW + 0.5) / ROAD_GRID_CELL);
+          const minCx = Math.floor(minX / ROAD_GRID_CELL);
+          const maxCx = Math.floor(maxX / ROAD_GRID_CELL);
+          const minCz = Math.floor(minZ / ROAD_GRID_CELL);
+          const maxCz = Math.floor(maxZ / ROAD_GRID_CELL);
           for (let cz = minCz; cz <= maxCz; cz++) {
             for (let cx = minCx; cx <= maxCx; cx++) {
               const key = roadCellKey(cx, cz);
@@ -1173,23 +1282,59 @@ export function buildShiozakiWorld(
     }
   }
 
-  // Exact O(1) continuous ground height combining carved terrain mesh + lifted road asphalt decks
+  // Exact O(1) continuous ground height matching rendered terrain triangles & rendered road/sidewalk triangles
   const sampleGroundY = (x: number, z: number): number => {
-    let bestY = Math.max(getTerrainHeight(x, z), sampleTerrainMeshY(x, z));
+    let bestY =
+      Math.abs(x) < terrainHalf - 2 && Math.abs(z) < terrainHalf - 2
+        ? sampleTerrainMeshY(x, z)
+        : getTerrainHeight(x, z);
     const bucket = roadDeckGrid.get(roadCellKey(Math.floor(x / ROAD_GRID_CELL), Math.floor(z / ROAD_GRID_CELL)));
     if (bucket) {
+      let bestAsphalt = -1e9;
+      let bestCurb = -1e9;
       for (let i = 0; i < bucket.length; i++) {
         const seg = roadDeckSegs[bucket[i]];
-        const px = x - seg.x0;
-        const pz = z - seg.z0;
-        const t = Math.max(0, Math.min(1, (px * seg.dx + pz * seg.dz) * seg.invLenSq));
-        const cx = seg.x0 + seg.dx * t;
-        const cz = seg.z0 + seg.dz * t;
-        const dSq = (x - cx) * (x - cx) + (z - cz) * (z - cz);
-        if (dSq <= seg.halfW * seg.halfW) {
-          const roadY = seg.y0 + (seg.y1 - seg.y0) * t;
-          if (roadY > bestY) bestY = roadY;
+        if (x < seg.minX || x > seg.maxX || z < seg.minZ || z > seg.maxZ) continue;
+
+        // 4 exact asphalt triangles: (l0, m0, l1), (m0, m1, l1), (m0, r0, m1), (r0, r1, m1)
+        let ty = sampleTriY(x, z, seg.lx0, seg.lz0, seg.y0, seg.mx0, seg.mz0, seg.cy0, seg.lx1, seg.lz1, seg.y1);
+        if (ty > bestAsphalt) bestAsphalt = ty;
+        if (ty < -1e8) {
+          ty = sampleTriY(x, z, seg.mx0, seg.mz0, seg.cy0, seg.mx1, seg.mz1, seg.cy1, seg.lx1, seg.lz1, seg.y1);
+          if (ty > bestAsphalt) bestAsphalt = ty;
         }
+        if (ty < -1e8) {
+          ty = sampleTriY(x, z, seg.mx0, seg.mz0, seg.cy0, seg.rx0, seg.rz0, seg.y0, seg.mx1, seg.mz1, seg.cy1);
+          if (ty > bestAsphalt) bestAsphalt = ty;
+        }
+        if (ty < -1e8) {
+          ty = sampleTriY(x, z, seg.rx0, seg.rz0, seg.y0, seg.rx1, seg.rz1, seg.y1, seg.mx1, seg.mz1, seg.cy1);
+          if (ty > bestAsphalt) bestAsphalt = ty;
+        }
+
+        // Raised concrete sidewalk top strips (only tested if point isn't already on this segment's asphalt)
+        if (ty < -1e8 && seg.hasCurb) {
+          let cy = sampleTriY(x, z, seg.lo0x, seg.lo0z, seg.curbY0, seg.lx0, seg.lz0, seg.curbY0, seg.lo1x, seg.lo1z, seg.curbY1);
+          if (cy > bestCurb) bestCurb = cy;
+          if (cy < -1e8) {
+            cy = sampleTriY(x, z, seg.lx0, seg.lz0, seg.curbY0, seg.lx1, seg.lz1, seg.curbY1, seg.lo1x, seg.lo1z, seg.curbY1);
+            if (cy > bestCurb) bestCurb = cy;
+          }
+          if (cy < -1e8) {
+            cy = sampleTriY(x, z, seg.rx0, seg.rz0, seg.curbY0, seg.ro0x, seg.ro0z, seg.curbY0, seg.rx1, seg.rz1, seg.curbY1);
+            if (cy > bestCurb) bestCurb = cy;
+          }
+          if (cy < -1e8) {
+            cy = sampleTriY(x, z, seg.ro0x, seg.ro0z, seg.curbY0, seg.ro1x, seg.ro1z, seg.curbY1, seg.rx1, seg.rz1, seg.curbY1);
+            if (cy > bestCurb) bestCurb = cy;
+          }
+        }
+      }
+      if (bestAsphalt > -1e8) {
+        // On paved asphalt, use exact asphalt surface (never overridden by an intersecting curb lip)
+        if (bestAsphalt > bestY) bestY = bestAsphalt;
+      } else if (bestCurb > bestY) {
+        bestY = bestCurb;
       }
     }
     return bestY;

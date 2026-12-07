@@ -23,13 +23,28 @@ import { createZeroPose } from '../types/rig';
 import { evaluateAnimationFrame } from '../three/animations';
 import { RobloxCharacterRig } from '../three/robloxRig';
 import { StagePropsManager } from '../three/stageProps';
-import { SakuraVehicleManager, type CarPhysicsDriveTelemetry } from '../three/sakuraVehicles';
-import { RealisticCarPhysics } from '../three/carPhysicsEngine';
+import {
+  SakuraVehicleManager,
+  type CarPhysicsDriveTelemetry,
+  type VehicleTerrainSlope,
+} from '../three/sakuraVehicles';
+import { RealisticCarPhysics, VehicleTerrainFollower } from '../three/carPhysicsEngine';
 import { CarAudioSynth } from '../three/carAudioSynth';
 import { CARS } from '../three/vehicles/carCatalog';
 import { getStudioVehicleDriveProfile } from '../three/vehicles/skinApplier';
 import type { CarId, CarSkinConfig } from '../three/vehicles/types';
-import { buildSakuraWorld } from '../three/sakuraWorld';
+import {
+  buildSakuraWorld,
+  type SakuraBenchSeat,
+  type SakuraBenchSpot,
+  type SakuraCycleStand,
+} from '../three/sakuraWorld';
+import {
+  stepCycleTransition,
+  type CycleTransitionFrame,
+  type CycleTransitionState,
+} from '../three/cycleTransitionAnim';
+import { RobloxChatBubbleStack } from '../three/robloxChatBubble';
 import { FAST_TRAVEL_SPOTS } from '../three/sakuraTextures';
 import {
   createArenaWeaponModel,
@@ -111,6 +126,14 @@ export interface BattleArenaViewportProps {
   onGtaPlayerDied?: () => void;
   onGtaNearbyStealChange?: (target: NearbyStealTarget | null) => void;
   timeOfDayMode?: TimeOfDayMode;
+  localPlayerUid?: string;
+  chatMessages?: Array<{
+    messageId: string;
+    senderUid: string;
+    senderName: string;
+    text: string;
+    createdAtMs: number;
+  }>;
   onHudUpdate: (snapshot: ArenaHudSnapshot) => void;
   commandRef: MutableRefObject<ArenaCommandBridge | null>;
   onReady?: () => void;
@@ -514,6 +537,7 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
     scene.add(vehicleManager.group);
     scene.add(vehicleManager.smokeGroup);
     const carPhysics = new RealisticCarPhysics();
+    const terrainFollower = new VehicleTerrainFollower();
     const carAudio = new CarAudioSynth();
     carAudio.setMuted(propsRef.current.audioMuted);
     carAudioRef.current = carAudio;
@@ -521,12 +545,20 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
     let activeCarSkin: CarSkinId = vehicleManager.getCarSkin();
     let vehicleSteerInput = 0;
     let isVehicleBoosting = false;
-    let carTerrainPitch = 0;
+    let lastSlopeSin = 0;
+    let vehicleVisualY = 0;
     let lastManualLookMs = 0;
     let carHudGear = 1;
     let carHudRpm = 0.14;
     let carHudDrifting = false;
     let usingRealisticCarPhys = false;
+    const vehicleSlopeScratch: VehicleTerrainSlope = { pitch: 0, roll: 0 };
+    const _vehicleVisualPos = new THREE.Vector3();
+    const _riderOffsetScratch = new THREE.Vector3();
+    const smoothedVehicleCamPos = new THREE.Vector3();
+    let smoothedVehicleCamInit = false;
+    let smoothedTppBaseY = 0;
+    let smoothedTppBaseYInit = false;
     const carTelemetryScratch: CarPhysicsDriveTelemetry = {
       signedSpeed: 0,
       steerVisual: 0,
@@ -537,6 +569,7 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
       suspRoll: 0,
       suspHeave: 0,
       terrainPitch: 0,
+      terrainRoll: 0,
     };
     const isFourWheelCarId = (v: SakuraVehicleId | null): boolean =>
       v === 'gtr' || v === 'mustang' || v === 'supercar';
@@ -695,6 +728,7 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
       rig: RobloxCharacterRig;
       weapons: Record<ArenaWeaponId, ArenaWeaponModelHandle> | null;
       nameplate: ReusableNameplate;
+      chatBubble: RobloxChatBubbleStack;
       lookSig: string;
       nameSig: string;
       targetPos: THREE.Vector3;
@@ -720,6 +754,56 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
     const remoteVisuals = new Map<string, RemotePlayerVisual>();
     const activeRemoteIds = new Set<string>();
     let remoteFrameCounter = 0;
+
+    // Roblox-style 3D Overhead Chat Bubble Stack for the local player (dedicated world-upright anchor)
+    const localBubbleAnchor = new THREE.Group();
+    const localChatBubble = new RobloxChatBubbleStack(2.38);
+    localBubbleAnchor.add(localChatBubble.group);
+    scene.add(localBubbleAnchor);
+
+    const seenChatIds = new Set<string>();
+    const initialChatMsgs = propsRef.current.chatMessages ?? [];
+    for (let i = 0; i < initialChatMsgs.length; i++) {
+      seenChatIds.add(initialChatMsgs[i].messageId);
+    }
+    let lastOptimisticChatText = '';
+    let lastOptimisticChatMs = 0;
+
+    const pushLocalChatBubble = (text: string) => {
+      const trimmed = text.replace(/\s+/g, ' ').trim();
+      if (!trimmed) return;
+      localChatBubble.pushMessage(trimmed);
+      lastOptimisticChatText = trimmed;
+      lastOptimisticChatMs = performance.now();
+    };
+
+    // Interactive Sakura City 3-Seater Benches & Free Travel Cycle Stands
+    let isSittingOnBench = false;
+    let activeBench: SakuraBenchSpot | null = null;
+    let activeBenchSeat: SakuraBenchSeat | null = null;
+    let benchStandGraceTimer = 0;
+    let nearbyBench: SakuraBenchSpot | null = null;
+    let nearbyCycleStand: SakuraCycleStand | null = null;
+    let interactScanTimer = 0;
+
+    // Realistic 3D Cycle Pick-Up / Drop Animation & Persistent Visible Parked Cycle
+    interface ParkedCycleRecord {
+      x: number;
+      y: number;
+      z: number;
+      yaw: number;
+      terrainPitch: number;
+      terrainRoll: number;
+      leanRoll: number;
+      steerRad: number;
+    }
+    let cycleAnim: CycleTransitionState | null = null;
+    let cycleAnimFrame: CycleTransitionFrame | null = null;
+    let borrowedStandRef: { standId: string; bayIndex: number } | null = null;
+    let parkedCycle: ParkedCycleRecord | null = null;
+    let nearbyParkedCycle = false;
+    const _cycleAnimBikePos = new THREE.Vector3();
+    const _cycleDropStopScratch = new THREE.Vector3();
 
     // GTA Mode Pooled 3D Renderer (remains hidden & empty when GTA Mode is OFF)
     const gtaRenderer = new GtaWorldRenderer(scene);
@@ -762,6 +846,7 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
           w.dispose();
         });
       }
+      vis.chatBubble.dispose();
       vis.rig.dispose();
       const mat = vis.nameplate.sprite.material as THREE.SpriteMaterial;
       vis.nameplate.texture.dispose();
@@ -961,6 +1046,382 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
       hp = maxHp;
     };
 
+    const BENCH_SEAT_Y_OFFSET = 0.23; // Calibrated for 'sit' pose (scale 0.38): thighs rest flush on y=0.57m plank!
+
+    const isBenchSeatOccupiedByRemote = (seat: SakuraBenchSeat): boolean => {
+      for (const vis of remoteVisuals.values()) {
+        if (vis.isDead) continue;
+        const dx = vis.root.position.x - seat.x;
+        const dz = vis.root.position.z - seat.z;
+        if (dx * dx + dz * dz < 0.42 && Math.abs(vis.root.position.y - seat.y) < 1.2) {
+          return true;
+        }
+      }
+      return false;
+    };
+
+    const countBenchOccupied = (bench: SakuraBenchSpot | null): number => {
+      if (!bench) return 0;
+      let count = 0;
+      for (let i = 0; i < bench.seats.length; i++) {
+        const seat = bench.seats[i];
+        const isMine = isSittingOnBench && activeBench?.id === bench.id && activeBenchSeat?.seatIndex === seat.seatIndex;
+        if (isMine || isBenchSeatOccupiedByRemote(seat)) {
+          count++;
+        }
+      }
+      return count;
+    };
+
+    const standUpFromBench = (silent = false) => {
+      if (!isSittingOnBench) return;
+      const prevSeat = activeBenchSeat ?? activeBench;
+      isSittingOnBench = false;
+      activeBench = null;
+      activeBenchSeat = null;
+      benchStandGraceTimer = 0;
+      if (prevSeat) {
+        playerPos.x = prevSeat.x + Math.sin(prevSeat.yaw) * 0.86;
+        playerPos.z = prevSeat.z + Math.cos(prevSeat.yaw) * 0.86;
+        playerPos.y = world.getGroundHeightAt(playerPos.x, playerPos.z, prevSeat.y + 0.5);
+        world.resolveHorizontalCollision(playerPos, 0.48, 1.88);
+      }
+      playerVel.set(0, 0, 0);
+      if (!silent) {
+        showZoneToast('🚶 Stood up from bench', 1.4);
+      }
+      hudDirty = true;
+    };
+
+    const toggleBenchSit = () => {
+      if (isSittingOnBench) {
+        standUpFromBench(false);
+        return;
+      }
+      if (isDead || inPvpZone || isRidingMetro || activeVehicle || cycleAnim || isAdminFlying) return;
+      const b = world.findNearestBench(playerPos.x, playerPos.y, playerPos.z, 3.8);
+      if (!b) return;
+
+      // Pick the closest FREE seat among the 3 seats on this bench so 3 players sit side-by-side cleanly!
+      let bestSeat: SakuraBenchSeat | null = null;
+      let bestDistSq = Infinity;
+      for (let i = 0; i < b.seats.length; i++) {
+        const s = b.seats[i];
+        if (isBenchSeatOccupiedByRemote(s)) continue;
+        const dx = playerPos.x - s.x;
+        const dz = playerPos.z - s.z;
+        const dSq = dx * dx + dz * dz;
+        if (dSq < bestDistSq) {
+          bestDistSq = dSq;
+          bestSeat = s;
+        }
+      }
+      if (!bestSeat) {
+        showZoneToast(`🪑 All ${b.seats.length} seats on ${b.label} are occupied!`, 2.2);
+        return;
+      }
+
+      activeBench = b;
+      activeBenchSeat = bestSeat;
+      isSittingOnBench = true;
+      benchStandGraceTimer = 0.28;
+      showcaseEmote = null;
+      isSliding = false;
+      isAirborne = false;
+      isAimToggled = false;
+      perspective = 'tpp';
+      playerPos.set(bestSeat.x, bestSeat.y + BENCH_SEAT_Y_OFFSET, bestSeat.z);
+      playerVel.set(0, 0, 0);
+      bodyYaw = bestSeat.yaw;
+      audio.playJump(false);
+      showZoneToast(
+        `🪑 Seated on ${b.label} (Seat ${bestSeat.seatIndex + 1}/3) — [Q] Switch Seat · [F] Stand Up`,
+        2.8,
+      );
+      hudDirty = true;
+    };
+
+    const switchBenchSeat = () => {
+      if (!isSittingOnBench || !activeBench || !activeBenchSeat) return;
+      const total = activeBench.seats.length;
+      for (let step = 1; step < total; step++) {
+        const candidate = activeBench.seats[(activeBenchSeat.seatIndex + step) % total];
+        if (isBenchSeatOccupiedByRemote(candidate)) continue;
+        activeBenchSeat = candidate;
+        playerPos.set(candidate.x, candidate.y + BENCH_SEAT_Y_OFFSET, candidate.z);
+        bodyYaw = candidate.yaw;
+        showZoneToast(`🪑 Moved to Seat ${candidate.seatIndex + 1}/${total}`, 1.5);
+        hudDirty = true;
+        return;
+      }
+      showZoneToast('🪑 Other seats on this bench are occupied', 1.6);
+    };
+
+    const restoreBorrowedStandBay = () => {
+      if (borrowedStandRef) {
+        world.setCycleStandBayVisible(borrowedStandRef.standId, borrowedStandRef.bayIndex, true);
+        borrowedStandRef = null;
+      }
+    };
+
+    const clearParkedCycleAndAnim = (restoreBay = true) => {
+      cycleAnim = null;
+      cycleAnimFrame = null;
+      parkedCycle = null;
+      nearbyParkedCycle = false;
+      vehicleManager.hideParkedCycle();
+      if (restoreBay) {
+        restoreBorrowedStandBay();
+      }
+    };
+
+    const startCyclePickupFromStand = (stand: SakuraCycleStand) => {
+      if (cycleAnim || activeVehicle || isDead || inPvpZone || isRidingMetro) return;
+      if (isSittingOnBench) standUpFromBench(true);
+      if (isAdminFlying) {
+        isAdminFlying = false;
+        flyVerticalCmd = 0;
+      }
+      // If an earlier borrowed cycle was parked elsewhere, restore its old stand bay first
+      if (parkedCycle) {
+        parkedCycle = null;
+        nearbyParkedCycle = false;
+        restoreBorrowedStandBay();
+      }
+
+      const bayIdx = world.findBestCycleStandBay(stand.id, playerPos.x, playerPos.z, true);
+      const bayPose = world.getCycleStandBayPose(stand.id, bayIdx) ?? {
+        x: stand.x,
+        y: stand.y + 0.14,
+        z: stand.z,
+        yaw: stand.yaw,
+        bayIndex: 1,
+      };
+      // Swap out the static bay bicycle on the EXACT same frame the interactive 3D cycle appears
+      world.setCycleStandBayVisible(stand.id, bayPose.bayIndex, false);
+      borrowedStandRef = { standId: stand.id, bayIndex: bayPose.bayIndex };
+
+      const outX = stand.x + Math.sin(stand.yaw) * 2.15;
+      const outZ = stand.z + Math.cos(stand.yaw) * 2.15;
+      const outY = world.getGroundHeightAt(outX, outZ, stand.y + 0.5);
+
+      cycleAnim = {
+        kind: 'pickup-stand',
+        elapsed: 0,
+        duration: 1.22,
+        startPlayerX: playerPos.x,
+        startPlayerY: playerPos.y,
+        startPlayerZ: playerPos.z,
+        startPlayerYaw: bodyYaw,
+        startBikeX: bayPose.x,
+        startBikeY: bayPose.y,
+        startBikeZ: bayPose.z,
+        startBikeYaw: bayPose.yaw,
+        endBikeX: outX,
+        endBikeY: outY,
+        endBikeZ: outZ,
+        endBikeYaw: stand.yaw,
+        startLeanRoll: 0,
+        startSteerRad: 0,
+        startKickstand: 0,
+        standId: stand.id,
+        standName: stand.name,
+        standBayIndex: bayPose.bayIndex,
+        prevBikeX: bayPose.x,
+        prevBikeZ: bayPose.z,
+      };
+      cycleAnimFrame = null;
+
+      _cycleAnimBikePos.set(bayPose.x, bayPose.y, bayPose.z);
+      vehicleManager.poseCycleManual({
+        worldPos: _cycleAnimBikePos,
+        yaw: bayPose.yaw,
+        leanRoll: 0,
+        steerRad: 0,
+        kickstandDeploy: 0,
+      });
+
+      playerVel.set(0, 0, 0);
+      showcaseEmote = null;
+      perspective = 'tpp';
+      isAimToggled = false;
+      isSliding = false;
+      audio.playWeaponSwitch(false);
+      hudDirty = true;
+    };
+
+    const startCyclePickupFromGround = (
+      bikeX: number,
+      bikeY: number,
+      bikeZ: number,
+      bikeYaw: number,
+      leanRoll = -0.2,
+      steerRad = 0.34,
+      kickstand = 1.0,
+    ) => {
+      if (cycleAnim || activeVehicle || isDead || inPvpZone || isRidingMetro) return;
+      if (isSittingOnBench) standUpFromBench(true);
+      if (isAdminFlying) {
+        isAdminFlying = false;
+        flyVerticalCmd = 0;
+      }
+      parkedCycle = null;
+      nearbyParkedCycle = false;
+
+      cycleAnim = {
+        kind: 'pickup-ground',
+        elapsed: 0,
+        duration: 0.92,
+        startPlayerX: playerPos.x,
+        startPlayerY: playerPos.y,
+        startPlayerZ: playerPos.z,
+        startPlayerYaw: bodyYaw,
+        startBikeX: bikeX,
+        startBikeY: bikeY,
+        startBikeZ: bikeZ,
+        startBikeYaw: bikeYaw,
+        endBikeX: bikeX,
+        endBikeY: bikeY,
+        endBikeZ: bikeZ,
+        endBikeYaw: bikeYaw,
+        startLeanRoll: leanRoll,
+        startSteerRad: steerRad,
+        startKickstand: kickstand,
+        standId: null,
+        standName: null,
+        standBayIndex: -1,
+        prevBikeX: bikeX,
+        prevBikeZ: bikeZ,
+      };
+      cycleAnimFrame = null;
+
+      _cycleAnimBikePos.set(bikeX, bikeY, bikeZ);
+      vehicleManager.poseCycleManual({
+        worldPos: _cycleAnimBikePos,
+        yaw: bikeYaw,
+        leanRoll,
+        steerRad,
+        kickstandDeploy: kickstand,
+      });
+
+      playerVel.set(0, 0, 0);
+      showcaseEmote = null;
+      perspective = 'tpp';
+      isAimToggled = false;
+      isSliding = false;
+      audio.playWeaponSwitch(false);
+      hudDirty = true;
+    };
+
+    const startCycleDrop = (nearStand: SakuraCycleStand | null) => {
+      if (cycleAnim || activeVehicle !== 'cycle' || isDead || inPvpZone || isRidingMetro) return;
+
+      const curSpeed = Math.hypot(playerVel.x, playerVel.z);
+      const startBX = playerPos.x;
+      const startBY = vehicleVisualY;
+      const startBZ = playerPos.z;
+      const startBYaw = bodyYaw;
+
+      // Switch driving physics off immediately, while keeping the 3D cycle 100% VISIBLE during drop animation
+      activeVehicle = null;
+      vehicleManager.setActiveVehicle(null);
+      vehicleSteerInput = 0;
+      isVehicleBoosting = false;
+      lastSlopeSin = 0;
+      smoothedVehicleCamInit = false;
+      playerVel.set(0, 0, 0);
+
+      if (nearStand) {
+        const bayIdx = world.findBestCycleStandBay(nearStand.id, startBX, startBZ, false);
+        const bayPose = world.getCycleStandBayPose(nearStand.id, bayIdx) ?? {
+          x: nearStand.x,
+          y: nearStand.y + 0.14,
+          z: nearStand.z,
+          yaw: nearStand.yaw,
+          bayIndex: 1,
+        };
+        cycleAnim = {
+          kind: 'drop-stand',
+          elapsed: 0,
+          duration: 1.22,
+          startPlayerX: startBX,
+          startPlayerY: startBY,
+          startPlayerZ: startBZ,
+          startPlayerYaw: startBYaw,
+          startBikeX: startBX,
+          startBikeY: startBY,
+          startBikeZ: startBZ,
+          startBikeYaw: startBYaw,
+          endBikeX: bayPose.x,
+          endBikeY: bayPose.y,
+          endBikeZ: bayPose.z,
+          endBikeYaw: bayPose.yaw,
+          startLeanRoll: 0,
+          startSteerRad: 0,
+          startKickstand: 0,
+          standId: nearStand.id,
+          standName: nearStand.name,
+          standBayIndex: bayPose.bayIndex,
+          prevBikeX: startBX,
+          prevBikeZ: startBZ,
+        };
+      } else {
+        // Roll forward a realistic short braking distance before dismounting & kicking kickstand down
+        const brakeRoll = THREE.MathUtils.clamp(curSpeed * 0.08, 0, 0.78);
+        _cycleDropStopScratch.set(
+          startBX + Math.sin(startBYaw) * brakeRoll,
+          startBY,
+          startBZ + Math.cos(startBYaw) * brakeRoll,
+        );
+        world.resolveHorizontalCollision(_cycleDropStopScratch, 0.62, 1.5);
+        const stopY = world.getGroundHeightAt(
+          _cycleDropStopScratch.x,
+          _cycleDropStopScratch.z,
+          startBY + 0.5,
+        );
+        cycleAnim = {
+          kind: 'drop-ground',
+          elapsed: 0,
+          duration: 0.94,
+          startPlayerX: startBX,
+          startPlayerY: startBY,
+          startPlayerZ: startBZ,
+          startPlayerYaw: startBYaw,
+          startBikeX: startBX,
+          startBikeY: startBY,
+          startBikeZ: startBZ,
+          startBikeYaw: startBYaw,
+          endBikeX: _cycleDropStopScratch.x,
+          endBikeY: stopY,
+          endBikeZ: _cycleDropStopScratch.z,
+          endBikeYaw: startBYaw,
+          startLeanRoll: 0,
+          startSteerRad: 0,
+          startKickstand: 0,
+          standId: null,
+          standName: null,
+          standBayIndex: -1,
+          prevBikeX: startBX,
+          prevBikeZ: startBZ,
+        };
+      }
+      cycleAnimFrame = null;
+
+      _cycleAnimBikePos.set(startBX, startBY, startBZ);
+      vehicleManager.poseCycleManual({
+        worldPos: _cycleAnimBikePos,
+        yaw: startBYaw,
+        terrainPitch: vehicleSlopeScratch.pitch,
+        terrainRoll: vehicleSlopeScratch.roll,
+        leanRoll: 0,
+        steerRad: 0,
+        kickstandDeploy: 0,
+      });
+
+      audio.playWeaponSwitch(false);
+      hudDirty = true;
+    };
+
     const selectVehicle = (vehicle: SakuraVehicleId | null) => {
       if (vehicle) {
         if (isDead) return;
@@ -972,12 +1433,46 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
           showZoneToast('🚇 Exit the Sakura Metro first to summon a vehicle!', 2.4);
           return;
         }
+        if (isSittingOnBench) {
+          standUpFromBench(true);
+        }
         if (isAdminFlying) {
           isAdminFlying = false;
           flyVerticalCmd = 0;
         }
+        // Selecting the bicycle from menu plays the real physical pickup/mount animation (no instant snap!)
+        if (vehicle === 'cycle' && !activeVehicle && !cycleAnim) {
+          const nearSt = world.findNearestCycleStand(playerPos.x, playerPos.y, playerPos.z, 5.2);
+          if (nearSt) {
+            startCyclePickupFromStand(nearSt);
+            return;
+          }
+          if (parkedCycle && Math.hypot(playerPos.x - parkedCycle.x, playerPos.z - parkedCycle.z) < 4.5) {
+            startCyclePickupFromGround(
+              parkedCycle.x,
+              parkedCycle.y,
+              parkedCycle.z,
+              parkedCycle.yaw,
+              parkedCycle.leanRoll,
+              parkedCycle.steerRad,
+              1.0,
+            );
+            return;
+          }
+          // Place bicycle naturally beside the player's right side on its kickstand and mount it smoothly
+          clearParkedCycleAndAnim(true);
+          const bx = playerPos.x - Math.cos(bodyYaw) * 0.56;
+          const bz = playerPos.z + Math.sin(bodyYaw) * 0.56;
+          const by = world.getGroundHeightAt(bx, bz, playerPos.y + 0.5);
+          startCyclePickupFromGround(bx, by, bz, bodyYaw, -0.2, 0.34, 1.0);
+          return;
+        }
+        clearParkedCycleAndAnim(true);
         activeVehicle = vehicle;
-        carTerrainPitch = 0;
+        terrainFollower.reset(playerPos.y);
+        vehicleVisualY = playerPos.y;
+        lastSlopeSin = 0;
+        smoothedVehicleCamInit = false;
         if (isFourWheelCarId(vehicle)) {
           carPhysics.reset(bodyYaw, 0, 0);
         }
@@ -995,18 +1490,57 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
         showZoneToast(
           isFourWheelCarId(vehicle)
             ? `🏎️ ${displayName} — W/S Gas & Brake · A/D Steer · Space Drift · Shift Nitro`
-            : `🏎️ ${displayName} summoned! Hold Shift to Boost`,
+            : vehicle === 'cycle'
+              ? `🚲 ${displayName} — Ride around Sakura City! Press [F] to park`
+              : `🏎️ ${displayName} summoned! Hold Shift to Boost`,
           3.0,
         );
+      } else if (activeVehicle === 'cycle' && !isDead && !inPvpZone && !isRidingMetro) {
+        const nearSt = world.findNearestCycleStand(playerPos.x, playerPos.y, playerPos.z, 6.2);
+        startCycleDrop(nearSt);
       } else if (activeVehicle) {
+        clearParkedCycleAndAnim(true);
         activeVehicle = null;
         vehicleManager.setActiveVehicle(null);
         vehicleSteerInput = 0;
         isVehicleBoosting = false;
+        lastSlopeSin = 0;
+        smoothedVehicleCamInit = false;
         carAudio.update(false, 'gtr', 0.14, 0, false, 0, false);
         showZoneToast('🚶 Dismounted vehicle', 1.6);
       }
       hudDirty = true;
+    };
+
+    const interactCycleStand = () => {
+      if (isDead || inPvpZone || isRidingMetro || cycleAnim) return;
+      if (activeVehicle === 'cycle') {
+        const nearSt = world.findNearestCycleStand(playerPos.x, playerPos.y, playerPos.z, 6.2);
+        startCycleDrop(nearSt);
+        return;
+      }
+      if (activeVehicle) return;
+      // 1. If standing near your own visible parked cycle on the street, pick it back up with animation!
+      if (
+        parkedCycle &&
+        Math.hypot(playerPos.x - parkedCycle.x, playerPos.z - parkedCycle.z) <= 4.3 &&
+        Math.abs(playerPos.y - parkedCycle.y) <= 2.6
+      ) {
+        startCyclePickupFromGround(
+          parkedCycle.x,
+          parkedCycle.y,
+          parkedCycle.z,
+          parkedCycle.yaw,
+          parkedCycle.leanRoll,
+          parkedCycle.steerRad,
+          1.0,
+        );
+        return;
+      }
+      // 2. Otherwise roll a real bicycle right out of the nearest Cycle Stand bay & mount it!
+      const stand = world.findNearestCycleStand(playerPos.x, playerPos.y, playerPos.z, 5.2);
+      if (!stand) return;
+      startCyclePickupFromStand(stand);
     };
 
     const selectCarSkin = (skinId: CarSkinId) => {
@@ -1039,10 +1573,14 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
         isAdminFlying = false;
         flyVerticalCmd = 0;
       }
+      clearParkedCycleAndAnim(true);
       const wasCar = isFourWheelCarId(activeVehicle);
       vehicleManager.setStudioVehicle(carId, skinOverride);
       activeVehicle = vehicleManager.getActiveVehicle();
-      carTerrainPitch = 0;
+      terrainFollower.reset(playerPos.y);
+      vehicleVisualY = playerPos.y;
+      lastSlopeSin = 0;
+      smoothedVehicleCamInit = false;
       if (!wasCar) {
         carPhysics.reset(bodyYaw, 0, 0);
       } else {
@@ -1083,6 +1621,7 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
         flyVerticalCmd = 0;
         showZoneToast('🛬 Admin Flight OFF — Descending to ground', 2.0);
       } else {
+        clearParkedCycleAndAnim(true);
         if (activeVehicle) {
           activeVehicle = null;
           vehicleManager.setActiveVehicle(null);
@@ -1119,6 +1658,7 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
             isAdminFlying = false;
             flyVerticalCmd = 0;
           }
+          clearParkedCycleAndAnim(true);
           if (activeVehicle) {
             activeVehicle = null;
             vehicleManager.setActiveVehicle(null);
@@ -1183,6 +1723,7 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
       const metro = world.getMetroState();
       const nearCar = world.findNearMetroCar(playerPos.x, playerPos.y, playerPos.z);
       if (nearCar >= 0 && metro.speed < 10) {
+        if (isSittingOnBench) standUpFromBench(true);
         ridingCarIdx = nearCar;
         isRidingMetro = true;
         isSeatedInMetro = false;
@@ -1195,6 +1736,7 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
           isAdminFlying = false;
           flyVerticalCmd = 0;
         }
+        clearParkedCycleAndAnim(true);
         if (activeVehicle) {
           activeVehicle = null;
           vehicleManager.setActiveVehicle(null);
@@ -1298,6 +1840,7 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
       killedInGtaCity = false;
       respawnTimer = 0;
       clearKillerSpectate();
+      clearParkedCycleAndAnim(true);
       if (activeVehicle) {
         activeVehicle = null;
         vehicleManager.setActiveVehicle(null);
@@ -1335,6 +1878,9 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
 
     const resetPlayer = () => {
       if (isRidingMetro) exitMetroCar(true);
+      isSittingOnBench = false;
+      activeBench = null;
+      activeBenchSeat = null;
       isAdminFlying = false;
       flyVerticalCmd = 0;
       isDead = false;
@@ -1387,6 +1933,9 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
       pitch = -0.04;
       bodyYaw = yaw + Math.PI;
       showcaseEmote = null;
+      isSittingOnBench = false;
+      activeBench = null;
+      activeBenchSeat = null;
       isSliding = false;
       slideElapsed = 0;
       slideBlend = 0;
@@ -1396,9 +1945,19 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
       ammoByWeapon.surgeGun = ARENA_WEAPONS.surgeGun.magSize;
       ammoByWeapon.surgeBlaster = ARENA_WEAPONS.surgeBlaster.magSize;
 
+      if (cycleAnim) {
+        clearParkedCycleAndAnim(true);
+      }
       const destPvp = world.isInHospitalPvpZone(playerPos.x, playerPos.z);
       inPvpZone = destPvp;
       if (destPvp) {
+        clearParkedCycleAndAnim(true);
+        if (activeVehicle) {
+          activeVehicle = null;
+          vehicleManager.setActiveVehicle(null);
+          vehicleSteerInput = 0;
+          isVehicleBoosting = false;
+        }
         displayedWeapon = activeWeapon;
         isSwitching = true;
         switchElapsed = 0;
@@ -1983,8 +2542,12 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
       teleportToSpot,
       toggleMetroRide,
       toggleMetroSit,
+      toggleBenchSit,
+      switchBenchSeat,
+      interactCycleStand,
+      pushLocalChatBubble,
       selectVehicle(id: SakuraVehicleId | null) {
-        if (!propsRef.current.isAdmin && id !== null) return;
+        if (!propsRef.current.isAdmin && id !== null && id !== 'cycle') return;
         selectVehicle(id);
       },
       selectCarSkin,
@@ -2214,7 +2777,9 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
 
       if (e.code === 'Space') {
         e.preventDefault();
-        if (isAdminFlying) {
+        if (isSittingOnBench) {
+          standUpFromBench(false);
+        } else if (isAdminFlying) {
           // Space climbs while flying (handled continuously in tick loop)
         } else if (!inPvpZone && !isRidingMetro && isFourWheelCarId(activeVehicle)) {
           // Space engages Handbrake Drift for 4-wheel cars (handled continuously in tick loop)
@@ -2254,6 +2819,10 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
         perspective = perspective === 'tpp' ? 'fpp' : 'tpp';
         hudDirty = true;
       } else if (e.code === 'KeyQ') {
+        if (isSittingOnBench) {
+          switchBenchSeat();
+          return;
+        }
         if (!isArmedNow()) return;
         if (activeWeapon === 'scissors') {
           triggerMeleeSwing(true);
@@ -2267,12 +2836,31 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
           hudDirty = true;
         }
       } else if (e.code === 'KeyE') {
-        if (isArmedNow()) triggerSurgeAbility();
+        if (isArmedNow()) {
+          triggerSurgeAbility();
+        } else if (
+          !inPvpZone &&
+          !isRidingMetro &&
+          !cycleAnim &&
+          (nearbyParkedCycle || nearbyCycleStand || activeVehicle === 'cycle')
+        ) {
+          interactCycleStand();
+        }
       } else if (e.code === 'KeyF') {
-        if (isRidingMetro) {
+        if (cycleAnim) {
+          // Wait for active cycle mount/drop animation to finish
+        } else if (isRidingMetro) {
           toggleMetroSit();
+        } else if (isSittingOnBench) {
+          toggleBenchSit();
+        } else if (activeVehicle === 'cycle') {
+          interactCycleStand();
         } else if (isGtaActive() && activeVehicle) {
           selectVehicle(null);
+        } else if (!inPvpZone && !activeVehicle && nearbyBench) {
+          toggleBenchSit();
+        } else if (!inPvpZone && !activeVehicle && (nearbyParkedCycle || nearbyCycleStand)) {
+          interactCycleStand();
         } else if (isGtaActive() && gtaRenderer.findNearestStealableRider(playerPos, 8.6)) {
           stealNearbyGtaVehicle();
         } else if (propsRef.current.isAdmin) {
@@ -2560,7 +3148,7 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
           }
           if (!inPvpZone) {
             disarmForSafeZone();
-            if (!propsRef.current.isAdmin && activeVehicle) {
+            if (!propsRef.current.isAdmin && activeVehicle && activeVehicle !== 'cycle') {
               activeVehicle = null;
               vehicleManager.setActiveVehicle(null);
             }
@@ -2709,7 +3297,135 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
 
       let horizSpeed = 0;
 
-      if (isRidingMetro && ridingCarIdx >= 0) {
+      if (!isDead && isSittingOnBench && activeBench && activeBenchSeat) {
+        if (benchStandGraceTimer > 0) {
+          benchStandGraceTimer = Math.max(0, benchStandGraceTimer - dt);
+        }
+        if (benchStandGraceTimer <= 0 && (Math.abs(forwardCmd) > 0.3 || Math.abs(strafeCmd) > 0.3)) {
+          standUpFromBench(true);
+        } else {
+          playerPos.set(
+            activeBenchSeat.x,
+            activeBenchSeat.y + BENCH_SEAT_Y_OFFSET,
+            activeBenchSeat.z,
+          );
+          playerVel.set(0, 0, 0);
+          bodyYaw = activeBenchSeat.yaw;
+          horizSpeed = 0;
+          isAirborne = false;
+        }
+      }
+
+      if (!isDead && cycleAnim) {
+        // Real 3D Cycle Pick-Up (stand roll-out / ground lift + leg-over-saddle) & Drop (dismount + kickstand / bay park)
+        const animNow = cycleAnim;
+        const cf = stepCycleTransition(animNow, dt, (gx, gz, ry) => world.getGroundHeightAt(gx, gz, ry));
+        cycleAnimFrame = cf;
+
+        playerPos.set(cf.playerX, cf.playerY, cf.playerZ);
+        playerVel.set(0, 0, 0);
+        bodyYaw = cf.playerYaw;
+        horizSpeed = 0;
+        isAirborne = false;
+
+        // Sample 4-point terrain slope under the bicycle so both tires touch hills/ramps during pickup & drop!
+        const bikeSlope = terrainFollower.sample(
+          dt,
+          cf.bikeX,
+          cf.bikeY,
+          cf.bikeZ,
+          cf.bikeYaw,
+          true,
+          0.66,
+          0.42,
+          (gx, gz, ry) => world.getGroundHeightAt(gx, gz, ry),
+          true,
+        );
+        const alignedBikeY =
+          animNow.kind === 'pickup-stand' && animNow.elapsed / animNow.duration < 0.28
+            ? cf.bikeY
+            : animNow.kind === 'drop-stand' && animNow.elapsed / animNow.duration > 0.8
+              ? cf.bikeY
+              : bikeSlope.visualY;
+        vehicleVisualY = alignedBikeY;
+        vehicleSlopeScratch.pitch = bikeSlope.pitch;
+        vehicleSlopeScratch.roll = bikeSlope.roll;
+
+        _cycleAnimBikePos.set(cf.bikeX, alignedBikeY, cf.bikeZ);
+        vehicleManager.poseCycleManual({
+          worldPos: _cycleAnimBikePos,
+          yaw: cf.bikeYaw,
+          terrainPitch: bikeSlope.pitch,
+          terrainRoll: bikeSlope.roll,
+          leanRoll: cf.bikeLeanRoll,
+          steerRad: cf.bikeSteerRad,
+          kickstandDeploy: cf.kickstandDeploy,
+          wheelRollDelta: cf.wheelRollDelta,
+        });
+
+        if (cf.done) {
+          if (animNow.kind === 'pickup-stand' || animNow.kind === 'pickup-ground') {
+            playerPos.set(cf.bikeX, alignedBikeY, cf.bikeZ);
+            bodyYaw = cf.bikeYaw;
+            activeVehicle = 'cycle';
+            vehicleManager.setActiveVehicle('cycle');
+            terrainFollower.reset(alignedBikeY);
+            vehicleVisualY = alignedBikeY;
+            lastSlopeSin = 0;
+            smoothedVehicleCamInit = false;
+            cycleAnim = null;
+            cycleAnimFrame = null;
+            audio.playJump(false);
+            showZoneToast(
+              animNow.standName
+                ? `🚲 Riding Sakura Cycle from ${animNow.standName} — Press [F] to park`
+                : '🚲 Riding Sakura Cycle — Press [F] to park',
+              2.6,
+            );
+          } else if (animNow.kind === 'drop-stand') {
+            if (animNow.standId && animNow.standBayIndex >= 0) {
+              world.setCycleStandBayVisible(animNow.standId, animNow.standBayIndex, true);
+              if (
+                borrowedStandRef &&
+                borrowedStandRef.standId === animNow.standId &&
+                borrowedStandRef.bayIndex === animNow.standBayIndex
+              ) {
+                borrowedStandRef = null;
+              } else {
+                restoreBorrowedStandBay();
+              }
+            }
+            vehicleManager.hideParkedCycle();
+            parkedCycle = null;
+            nearbyParkedCycle = false;
+            cycleAnim = null;
+            cycleAnimFrame = null;
+            showZoneToast(
+              animNow.standName ? `🚲 Parked cycle at ${animNow.standName}` : '🚲 Parked cycle at stand',
+              2.2,
+            );
+          } else {
+            // drop-ground: keep the 3D bicycle 100% VISIBLE resting on its kickstand in the world!
+            parkedCycle = {
+              x: cf.bikeX,
+              y: alignedBikeY,
+              z: cf.bikeZ,
+              yaw: cf.bikeYaw,
+              terrainPitch: bikeSlope.pitch,
+              terrainRoll: bikeSlope.roll,
+              leanRoll: cf.bikeLeanRoll,
+              steerRad: cf.bikeSteerRad,
+            };
+            nearbyParkedCycle = true;
+            cycleAnim = null;
+            cycleAnimFrame = null;
+            showZoneToast('🚲 Cycle parked on kickstand — Press [E] near it to pick up', 2.6);
+          }
+          hudDirty = true;
+        }
+      } else if (isSittingOnBench && activeBench && activeBenchSeat) {
+        // Seated calmly on a Sakura City 3-seater bench — skip walking/driving movement
+      } else if (isRidingMetro && ridingCarIdx >= 0) {
         const carT = world.getMetroCarTransform(ridingCarIdx);
         if (carT) {
           if (!isSeatedInMetro && (forwardCmd !== 0 || strafeCmd !== 0)) {
@@ -2849,7 +3565,7 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
           const vehSpec = !inPvpZone && activeVehicle ? SAKURA_VEHICLES[activeVehicle] : null;
 
           if (vehSpec && isFourWheelCarId(activeVehicle)) {
-            // Authentic 4-Wheel Car / Superbike Physics (Throttle, Braking->Reverse, Ackermann Steer, Drift, Suspension!)
+            // Authentic 4-Wheel Car / Superbike Physics (single-source position update + hill gravity!)
             usingRealisticCarPhys = true;
             const driveProfile = getStudioVehicleDriveProfile(vehicleManager.getActiveCarId());
             const throttleCmd = THREE.MathUtils.clamp(
@@ -2873,7 +3589,10 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
               maxSpeed: driveProfile.maxSpeed,
               boostSpeed: driveProfile.boostSpeed,
               accel: driveProfile.accel,
+              slopeSin: lastSlopeSin,
             });
+            playerPos.x = carFrame.posX;
+            playerPos.z = carFrame.posZ;
             playerVel.x = carFrame.vx;
             playerVel.z = carFrame.vz;
             bodyYaw = carFrame.heading;
@@ -2935,10 +3654,12 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
 
             isVehicleBoosting = Boolean(vehSpec && isShiftHeld && wishMag > 0.15);
 
+            // Hill speed modulation for cycle / scooter / hoverboard (slows slightly uphill, speeds slightly downhill)
+            const lightHillMult = vehSpec
+              ? 1 - Math.max(0, lastSlopeSin) * 0.34 + Math.max(0, -lastSlopeSin) * 0.24
+              : 1;
             const moveSpeed = vehSpec
-              ? isShiftHeld
-                ? vehSpec.boostSpeed
-                : vehSpec.maxSpeed
+              ? (isShiftHeld ? vehSpec.boostSpeed : vehSpec.maxSpeed) * lightHillMult
               : inPvpZone
                 ? isAimingNow
                   ? 7.2
@@ -2958,7 +3679,9 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
                 ? 1.2
                 : 6.0
               : vehSpec
-                ? vehSpec.accel
+                ? wishMag > 0.05
+                  ? vehSpec.accel
+                  : Math.max(4.5, vehSpec.accel * 0.65)
                 : 15.0;
             playerVel.x = THREE.MathUtils.damp(playerVel.x, _moveWish.x * targetSpeed, accel, dt);
             playerVel.z = THREE.MathUtils.damp(playerVel.z, _moveWish.z * targetSpeed, accel, dt);
@@ -2985,9 +3708,15 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
           playerPos.z += esc.dz * dt;
         }
 
+        // Single-source horizontal integration (carPhysics.step already integrated carFrame.posX/posZ!)
+        if (!usingRealisticCarPhys) {
+          playerPos.x += playerVel.x * dt;
+          playerPos.z += playerVel.z * dt;
+        }
+        const intendedCarX = playerPos.x;
+        const intendedCarZ = playerPos.z;
+
         playerVel.y -= 25.0 * dt;
-        playerPos.x += playerVel.x * dt;
-        playerPos.z += playerVel.z * dt;
         playerPos.y += playerVel.y * dt;
 
         // Check moving Metro train collision — knocks player off the patri down to the ground!
@@ -3018,14 +3747,24 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
         const activeColRadius = !inPvpZone && activeVehicle ? SAKURA_VEHICLES[activeVehicle].collisionRadius : 0.48;
         world.resolveHorizontalCollision(playerPos, activeColRadius, isSliding ? 1.0 : 1.88);
         if (usingRealisticCarPhys) {
-          carPhysics.syncAfterCollision(playerPos.x - prevCarX, playerPos.z - prevCarZ, dt);
+          carPhysics.syncAfterCollision(
+            prevCarX,
+            prevCarZ,
+            intendedCarX,
+            intendedCarZ,
+            playerPos.x,
+            playerPos.z,
+            dt,
+          );
           playerVel.x = carPhysics.vx;
           playerVel.z = carPhysics.vz;
         }
+
         const groundY = world.getGroundHeightAt(playerPos.x, playerPos.z, playerPos.y);
+        const slopeStickTol = !inPvpZone && activeVehicle ? 0.72 : 0.22;
         if (playerPos.y <= groundY) {
           playerPos.y = groundY;
-          if (wasAirborne && usingRealisticCarPhys && prevVelY < -3.0) {
+          if (wasAirborne && usingRealisticCarPhys && prevVelY < -3.5) {
             carPhysics.triggerLandingImpact(prevVelY);
           }
           playerVel.y = 0;
@@ -3034,26 +3773,47 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
             isAirborne = false;
             hudDirty = true;
           }
+        } else if (!wasAirborne && playerVel.y <= 0.1 && playerPos.y - groundY <= slopeStickTol) {
+          // Stay glued to downhill slopes with zero ramp floating; VehicleTerrainFollower damps abrupt steps cleanly
+          playerPos.y = groundY;
+          playerVel.y = 0;
+          isAirborne = false;
         } else {
           isAirborne = true;
         }
 
-        if (usingRealisticCarPhys) {
-          const sinB = Math.sin(bodyYaw);
-          const cosB = Math.cos(bodyYaw);
-          const frontY = world.getGroundHeightAt(
-            playerPos.x + sinB * 1.35,
-            playerPos.z + cosB * 1.35,
-            playerPos.y + 0.7,
+        // 4-point zero-ramp-lag terrain follower for ALL rideable vehicles (cars, superbikes, cycle, scooter, hoverboard)
+        if (!inPvpZone && activeVehicle) {
+          const isCar = usingRealisticCarPhys && !vehicleManager.isActiveStudioBike();
+          const halfWb = isCar
+            ? 1.38
+            : activeVehicle === 'cycle'
+              ? 0.66
+              : activeVehicle === 'scooter'
+                ? 0.68
+                : 0.85;
+          const halfTr = isCar ? 0.86 : 0.42;
+          const sample = terrainFollower.sample(
+            dt,
+            playerPos.x,
+            playerPos.y,
+            playerPos.z,
+            bodyYaw,
+            !isAirborne,
+            halfWb,
+            halfTr,
+            (gx, gz, ry) => world.getGroundHeightAt(gx, gz, ry),
+            !isCar,
           );
-          const rearY = world.getGroundHeightAt(
-            playerPos.x - sinB * 1.35,
-            playerPos.z - cosB * 1.35,
-            playerPos.y + 0.7,
-          );
-          const rawPitch = THREE.MathUtils.clamp(Math.atan2(rearY - frontY, 2.7), -0.35, 0.35);
-          carTerrainPitch = THREE.MathUtils.damp(carTerrainPitch, rawPitch, 11, dt);
-          carTelemetryScratch.terrainPitch = carTerrainPitch;
+          vehicleVisualY = sample.visualY;
+          vehicleSlopeScratch.pitch = sample.pitch;
+          vehicleSlopeScratch.roll = sample.roll;
+          lastSlopeSin = sample.slopeSin;
+          carTelemetryScratch.terrainPitch = sample.pitch;
+          carTelemetryScratch.terrainRoll = sample.roll;
+        } else {
+          vehicleVisualY = playerPos.y;
+          lastSlopeSin = 0;
         }
 
         horizSpeed = Math.hypot(playerVel.x, playerVel.z);
@@ -3197,7 +3957,7 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
         camera.lookAt(spectateLookAt);
         _crosshairWorldPt.copy(spectateLookAt);
       } else {
-        const baseEye = isSeatedInMetro ? 1.22 : 1.62;
+        const baseEye = isSeatedInMetro || isSittingOnBench ? 1.24 : 1.62;
         const targetEyeY = THREE.MathUtils.lerp(baseEye, 0.95, slideBlend);
         eyeHeightCur = THREE.MathUtils.damp(eyeHeightCur, targetEyeY, 14, dt);
 
@@ -3227,9 +3987,22 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
                 ? THREE.MathUtils.lerp(4.4, 3.3, aimBlend) + slideBlend * 0.45
                 : 4.8;
 
+        const rawBaseY = !inPvpZone && activeVehicle ? vehicleVisualY : playerPos.y;
+        if (!smoothedTppBaseYInit || Math.abs(rawBaseY - smoothedTppBaseY) > 6.0) {
+          smoothedTppBaseY = rawBaseY;
+          smoothedTppBaseYInit = true;
+        } else {
+          smoothedTppBaseY = THREE.MathUtils.damp(
+            smoothedTppBaseY,
+            rawBaseY,
+            !inPvpZone && activeVehicle ? 11 : 22,
+            dt,
+          );
+        }
+
         _tppPivot.set(
           playerPos.x + _camRight.x * tppRightOffset,
-          playerPos.y + tppPivotYCur,
+          smoothedTppBaseY + tppPivotYCur,
           playerPos.z + _camRight.z * tppRightOffset,
         );
         _tppArmDir.copy(_rayDir).negate();
@@ -3258,7 +4031,26 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
         }
 
         _tppDesired.copy(_tppPivot).addScaledVector(_tppArmDir, smoothedArmLength);
-        _tppDesired.y = Math.max(playerPos.y + 0.35, _tppDesired.y);
+        _tppDesired.y = Math.max(smoothedTppBaseY + 0.35, _tppDesired.y);
+
+        // Smooth vehicle chase-camera position with damp so driving never jitters at any FPS
+        if (!inPvpZone && activeVehicle) {
+          if (
+            !smoothedVehicleCamInit ||
+            smoothedVehicleCamPos.distanceToSquared(_tppDesired) > 225 ||
+            finalArm < tppArmLength - 0.4
+          ) {
+            smoothedVehicleCamPos.copy(_tppDesired);
+            smoothedVehicleCamInit = true;
+          } else {
+            smoothedVehicleCamPos.x = THREE.MathUtils.damp(smoothedVehicleCamPos.x, _tppDesired.x, 14, dt);
+            smoothedVehicleCamPos.y = THREE.MathUtils.damp(smoothedVehicleCamPos.y, _tppDesired.y, 11, dt);
+            smoothedVehicleCamPos.z = THREE.MathUtils.damp(smoothedVehicleCamPos.z, _tppDesired.z, 14, dt);
+          }
+          _tppDesired.copy(smoothedVehicleCamPos);
+        } else {
+          smoothedVehicleCamInit = false;
+        }
 
         effectiveFirstPerson = Math.max(perspectiveBlend, scopeBlend);
         camera.position.lerpVectors(_tppDesired, _fppEye, effectiveFirstPerson);
@@ -3314,6 +4106,13 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
           bodyYaw = carT.ry + METRO_SEATS[metroSeatIdx].faceYaw;
           playerRig.root.rotation.y = bodyYaw;
         }
+      } else if (cycleAnim && !isDead) {
+        // Keep avatar heading aligned to bicycle mount/dismount choreography (camera can orbit freely!)
+        playerRig.root.rotation.y = bodyYaw;
+      } else if (isSittingOnBench && activeBenchSeat && !isDead) {
+        // Lock seated avatar cleanly facing outward from the bench (camera can orbit freely without spinning body!)
+        bodyYaw = activeBenchSeat.yaw;
+        playerRig.root.rotation.y = bodyYaw;
       } else if (usingRealisticCarPhys && !isDead) {
         // Heading is driven directly by RealisticCarPhysics (preserves reverse & drift slip angles!)
         playerRig.root.rotation.y = bodyYaw;
@@ -3346,7 +4145,7 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
         flyAnimTime += dt * (horizSpeed > 6 ? 1.35 : 1.0);
         const flyFrame = evaluateAnimationFrame('fly', flyAnimTime, _zeroPose);
         const forwardLean = THREE.MathUtils.clamp(horizSpeed / 26, 0, 1) * 0.28;
-        playerRig.applyPose(flyFrame.pose, flyFrame.rootOffsetY, dt, true, propsRef.current.hairPhysics, {
+        playerRig.applyPose(flyFrame.pose, flyFrame.rootOffsetY, dt, propsRef.current.hairPhysics, false, {
           offsetX: flyFrame.rootOffsetX,
           offsetZ: flyFrame.rootOffsetZ,
           pitchX: (flyFrame.rootPitchX ?? 0) + forwardLean,
@@ -3361,7 +4160,7 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
       } else if (showcaseEmote) {
         showcaseTime += dt;
         const frame = evaluateAnimationFrame(showcaseEmote, showcaseTime, _zeroPose);
-        playerRig.applyPose(frame.pose, frame.rootOffsetY, dt, true, propsRef.current.hairPhysics, {
+        playerRig.applyPose(frame.pose, frame.rootOffsetY, dt, propsRef.current.hairPhysics, false, {
           offsetX: frame.rootOffsetX,
           offsetZ: frame.rootOffsetZ,
           pitchX: frame.rootPitchX,
@@ -3373,23 +4172,44 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
         tppWeapons.surgeGun.group.visible = false;
         tppWeapons.surgeBlaster.group.visible = false;
         tppWeapons.scissors.group.visible = false;
+      } else if (cycleAnim && cycleAnimFrame) {
+        vehicleManager.updateSmokePool(dt);
+        playerStageProps.update('idle', elapsedTime, false, dt);
+        playerRig.applyPose(
+          cycleAnimFrame.pose,
+          cycleAnimFrame.rootOffsetY,
+          dt,
+          propsRef.current.hairPhysics,
+          false,
+          {
+            offsetX: cycleAnimFrame.rootOffsetX,
+            offsetZ: cycleAnimFrame.rootOffsetZ,
+            pitchX: cycleAnimFrame.rootPitchX,
+            yawY: cycleAnimFrame.rootYawY,
+          },
+        );
+        playerRig.updateAccessories('walk', elapsedTime, true, dt);
+        tppWeapons.surgeGun.group.visible = false;
+        tppWeapons.surgeBlaster.group.visible = false;
+        tppWeapons.scissors.group.visible = false;
       } else if (!inPvpZone && !isRidingMetro && activeVehicle) {
         playerStageProps.update('idle', elapsedTime, false, dt);
+        _vehicleVisualPos.set(playerPos.x, vehicleVisualY, playerPos.z);
         const rider = vehicleManager.update(
           dt,
-          playerPos,
+          _vehicleVisualPos,
           bodyYaw,
           horizSpeed,
           vehicleSteerInput,
           isVehicleBoosting,
           usingRealisticCarPhys ? carTelemetryScratch : undefined,
+          vehicleSlopeScratch,
         );
         if (rider) {
-          playerRig.root.position.set(
-            playerPos.x + Math.sin(bodyYaw) * rider.worldOffsetForward,
-            playerPos.y + rider.worldOffsetY,
-            playerPos.z + Math.cos(bodyYaw) * rider.worldOffsetForward,
-          );
+          _riderOffsetScratch
+            .set(0, rider.worldOffsetY, rider.worldOffsetForward)
+            .applyQuaternion(vehicleManager.group.quaternion);
+          playerRig.root.position.copy(_vehicleVisualPos).add(_riderOffsetScratch);
           playerRig.root.rotation.order = 'YXZ';
           playerRig.root.rotation.set(
             rider.worldPitchX ?? 0,
@@ -3410,18 +4230,20 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
       } else if (!armedLoopNow) {
         vehicleManager.updateSmokePool(dt);
         playerStageProps.update('idle', elapsedTime, false, dt);
-        // SAFE ZONE / SAKURA METRO: 100% UNARMED EXPLORATION (no weapons shown anywhere!)
-        const safeAnim: AnimationName = isSeatedInMetro
-          ? 'campfireSit'
-          : isAirborne
-            ? 'jump'
-            : horizSpeed > 10.2
-              ? 'run'
-              : horizSpeed > 0.65
-                ? 'walk'
-                : 'idle';
+        // SAFE ZONE / SAKURA METRO / BENCH: 100% UNARMED EXPLORATION (no weapons shown anywhere!)
+        const safeAnim: AnimationName = isSittingOnBench
+          ? 'sit'
+          : isSeatedInMetro
+            ? 'campfireSit'
+            : isAirborne
+              ? 'jump'
+              : horizSpeed > 10.2
+                ? 'run'
+                : horizSpeed > 0.65
+                  ? 'walk'
+                  : 'idle';
         const frame = evaluateAnimationFrame(safeAnim, elapsedTime, _zeroPose);
-        playerRig.applyPose(frame.pose, frame.rootOffsetY, dt, true, propsRef.current.hairPhysics, {
+        playerRig.applyPose(frame.pose, frame.rootOffsetY, dt, propsRef.current.hairPhysics, false, {
           offsetX: frame.rootOffsetX,
           offsetZ: frame.rootOffsetZ,
           pitchX: frame.rootPitchX,
@@ -3876,6 +4698,7 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
               isLeftMouseHeld = false;
               isReloading = false;
               isSliding = false;
+              clearParkedCycleAndAnim(true);
               if (activeVehicle) {
                 activeVehicle = null;
                 vehicleManager.setActiveVehicle(null);
@@ -3958,6 +4781,9 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
             rp.hp,
           );
           root.add(nameplate.sprite);
+
+          const chatBubble = new RobloxChatBubbleStack(2.92);
+          root.add(chatBubble.group);
           remotePlayersGroup.add(root);
 
           vis = {
@@ -3967,6 +4793,7 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
             rig,
             weapons: null,
             nameplate,
+            chatBubble,
             lookSig,
             nameSig,
             targetPos: new THREE.Vector3(rp.x, rp.y, rp.z),
@@ -4075,14 +4902,17 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
         const rdz = vis.root.position.z - playerPos.z;
         const distSq = rdx * rdx + rdz * rdz;
 
+        vis.chatBubble.update(dt);
         if (!isSpectatedKiller && distSq > CULL_DIST_SQ) {
           vis.root.visible = false;
+          vis.chatBubble.setVisible(false);
           vis.lastShotMs = Math.max(vis.lastShotMs, rp.lastShotMs);
           continue;
         }
         // In true FPP Killer POV, hide the spectated killer's 3D head/body so the camera sits cleanly inside their eyes
         vis.root.visible = !isSpectatedKiller;
         vis.nameplate.sprite.visible = !isSpectatedKiller && distSq < NAMEPLATE_DIST_SQ;
+        vis.chatBubble.setVisible(!isSpectatedKiller && !vis.isDead && distSq < NAMEPLATE_DIST_SQ);
 
         // Trigger visible muzzle flash, recoil, 3D spatialized gunfire audio & tracer when remote player fires nearby in PVP
         if (rp.lastShotMs > vis.lastShotMs) {
@@ -4227,6 +5057,75 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
         }
       }
 
+      // Sync live Sakura City chat messages into Roblox-style 3D overhead speech bubbles
+      const liveChatMessages = propsRef.current.chatMessages;
+      if (liveChatMessages && liveChatMessages.length > 0) {
+        const myUid = propsRef.current.localPlayerUid;
+        for (let i = 0; i < liveChatMessages.length; i++) {
+          const msg = liveChatMessages[i];
+          if (seenChatIds.has(msg.messageId)) continue;
+          seenChatIds.add(msg.messageId);
+          // Skip stale messages older than 12s on late sync
+          if (Date.now() - msg.createdAtMs > 12_000) continue;
+          const cleaned = msg.text.replace(/\s+/g, ' ').trim();
+          if (!cleaned) continue;
+          if (myUid && msg.senderUid === myUid) {
+            const isOptimisticEcho =
+              cleaned === lastOptimisticChatText && now - lastOptimisticChatMs < 9000;
+            if (!isOptimisticEcho) {
+              localChatBubble.pushMessage(cleaned);
+            }
+          } else {
+            const speakerVis = remoteVisuals.get(msg.senderUid);
+            if (speakerVis) {
+              speakerVis.chatBubble.pushMessage(cleaned);
+            }
+          }
+        }
+      }
+
+      // Position & animate local player's upright Roblox overhead speech bubble stack
+      localBubbleAnchor.position.copy(playerRig.root.position);
+      const localBubbleYOffset = isSittingOnBench || isSeatedInMetro ? -0.24 : activeVehicle === 'cycle' ? 0.2 : 0;
+      localChatBubble.update(dt, localBubbleYOffset);
+      localChatBubble.setVisible(!isDead && perspective === 'tpp');
+
+      // Periodic lightweight scan for nearby interactive Benches, Parked Cycle & Free Cycle Stands (10Hz)
+      interactScanTimer += dt;
+      if (interactScanTimer >= 0.1) {
+        interactScanTimer = 0;
+        const prevBenchId = nearbyBench?.id ?? null;
+        const prevStandId = nearbyCycleStand?.id ?? null;
+        const prevParkedNear = nearbyParkedCycle;
+        if (!isDead && !inPvpZone && !isRidingMetro && !isAdminFlying && !cycleAnim) {
+          nearbyBench =
+            !activeVehicle && !isSittingOnBench
+              ? world.findNearestBench(playerPos.x, playerPos.y, playerPos.z, 3.6)
+              : null;
+          nearbyParkedCycle =
+            !activeVehicle &&
+            !isSittingOnBench &&
+            parkedCycle !== null &&
+            Math.hypot(playerPos.x - parkedCycle.x, playerPos.z - parkedCycle.z) <= 4.3 &&
+            Math.abs(playerPos.y - parkedCycle.y) <= 2.6;
+          nearbyCycleStand =
+            !activeVehicle || activeVehicle === 'cycle'
+              ? world.findNearestCycleStand(playerPos.x, playerPos.y, playerPos.z, 5.2)
+              : null;
+        } else {
+          nearbyBench = null;
+          nearbyCycleStand = null;
+          nearbyParkedCycle = false;
+        }
+        if (
+          (nearbyBench?.id ?? null) !== prevBenchId ||
+          (nearbyCycleStand?.id ?? null) !== prevStandId ||
+          nearbyParkedCycle !== prevParkedNear
+        ) {
+          hudDirty = true;
+        }
+      }
+
       // Publish local player's pose, weapon, HP, death state & lastShotMs to area room
       const localAnimState: LocalArenaPose['anim'] = isAirborne
         ? 'jump'
@@ -4239,9 +5138,15 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
         x: playerPos.x,
         y: playerPos.y,
         z: playerPos.z,
-        yaw,
+        yaw: isSittingOnBench && activeBenchSeat ? activeBenchSeat.yaw + Math.PI : yaw,
         anim: localAnimState,
-        emote: isAdminFlying ? 'fly' : showcaseEmote,
+        emote: isSittingOnBench
+          ? 'sit'
+          : isSeatedInMetro
+            ? 'sit'
+            : isAdminFlying
+              ? 'fly'
+              : showcaseEmote,
         inPvpZone,
         weapon: activeWeapon,
         hp: Math.round(hp),
@@ -4309,6 +5214,13 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
           isRidingMetro,
           isSeatedInMetro,
           metroPrompt,
+          isSittingOnBench,
+          benchSeatIndex: isSittingOnBench ? activeBenchSeat?.seatIndex ?? 0 : undefined,
+          benchOccupiedCount: countBenchOccupied(isSittingOnBench ? activeBench : nearbyBench),
+          nearbyBenchLabel: isSittingOnBench ? activeBench?.label ?? 'Sakura Bench' : nearbyBench?.label ?? null,
+          nearbyCycleStandName: nearbyCycleStand?.name ?? null,
+          nearbyParkedCycle,
+          isCycleTransitioning: Boolean(cycleAnim),
           zoneToast,
           playerX: playerPos.x,
           playerY: playerPos.y,
@@ -4380,6 +5292,8 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
         disposeRemoteVisual(vis);
       }
       remoteVisuals.clear();
+      scene.remove(localBubbleAnchor);
+      localChatBubble.dispose();
 
       Object.values(tppWeapons).forEach((w) => w.dispose());
       fppRig.dispose();

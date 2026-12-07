@@ -12,8 +12,12 @@ import type {
 import { createZeroPose } from '../types/rig';
 import { evaluateAnimationFrame } from '../three/animations';
 import { RobloxCharacterRig } from '../three/robloxRig';
-import { SakuraVehicleManager, type CarPhysicsDriveTelemetry } from '../three/sakuraVehicles';
-import { RealisticCarPhysics } from '../three/carPhysicsEngine';
+import {
+  SakuraVehicleManager,
+  type CarPhysicsDriveTelemetry,
+  type VehicleTerrainSlope,
+} from '../three/sakuraVehicles';
+import { RealisticCarPhysics, VehicleTerrainFollower } from '../three/carPhysicsEngine';
 import { CarAudioSynth } from '../three/carAudioSynth';
 import { CARS } from '../three/vehicles/carCatalog';
 import { getStudioVehicleDriveProfile } from '../three/vehicles/skinApplier';
@@ -412,17 +416,22 @@ export function VikikiViewport(props: VikikiViewportProps) {
     let wasCameraUnderwater = false;
     let yaw = startSpot.yaw;
     let pitch = startSpot.pitch ?? -0.105;
+    const terrainFollower = new VehicleTerrainFollower();
     let bodyYaw = yaw;
     let perspective: CameraPerspective = 'tpp';
     let activeVehicle: SakuraVehicleId | null = null;
     let activeCarSkin: CarSkinId = vehicleManager.getCarSkin();
     let vehicleSpeed = 0;
     let vehicleSteerVisual = 0;
-    let carTerrainPitch = 0;
+    let vehicleVisualY = playerPos.y;
+    let lastSlopeSin = 0;
     let lastManualLookMs = 0;
     let carHudGear = 1;
     let carHudRpm = 0.14;
     let carHudDrifting = false;
+    const vehicleSlopeScratch: VehicleTerrainSlope = { pitch: 0, roll: 0 };
+    const _vehicleVisualPos = new THREE.Vector3();
+    const _riderOffsetScratch = new THREE.Vector3();
     const carTelemetryScratch: CarPhysicsDriveTelemetry = {
       signedSpeed: 0,
       steerVisual: 0,
@@ -433,6 +442,7 @@ export function VikikiViewport(props: VikikiViewportProps) {
       suspRoll: 0,
       suspHeave: 0,
       terrainPitch: 0,
+      terrainRoll: 0,
     };
     const isFourWheelCarId = (v: SakuraVehicleId | null): boolean =>
       v === 'gtr' || v === 'mustang' || v === 'supercar';
@@ -454,6 +464,7 @@ export function VikikiViewport(props: VikikiViewportProps) {
       playerPos.y + 2.6,
       playerPos.z - Math.cos(yaw) * 5.2,
     );
+    const smoothedLookTarget = new THREE.Vector3(playerPos.x, playerPos.y + 2.1, playerPos.z);
 
     const showToast = (msg: string, sec = 4.0) => {
       toastMessage = msg;
@@ -506,7 +517,9 @@ export function VikikiViewport(props: VikikiViewportProps) {
       isSitting = false;
       activeVehicle = activeVehicle === v ? null : v;
       vehicleSpeed = 0;
-      carTerrainPitch = 0;
+      terrainFollower.reset(playerPos.y);
+      vehicleVisualY = playerPos.y;
+      lastSlopeSin = 0;
       if (isFourWheelCarId(activeVehicle)) {
         carPhysics.reset(bodyYaw, 0, 0);
       }
@@ -551,7 +564,9 @@ export function VikikiViewport(props: VikikiViewportProps) {
       const wasCar = isFourWheelCarId(activeVehicle);
       vehicleManager.setStudioVehicle(carId, skinOverride);
       activeVehicle = vehicleManager.getActiveVehicle();
-      carTerrainPitch = 0;
+      terrainFollower.reset(playerPos.y);
+      vehicleVisualY = playerPos.y;
+      lastSlopeSin = 0;
       if (!wasCar) {
         carPhysics.reset(bodyYaw, 0, 0);
       } else {
@@ -937,6 +952,7 @@ export function VikikiViewport(props: VikikiViewportProps) {
             maxSpeed: driveProfile.maxSpeed * ramuneMult,
             boostSpeed: driveProfile.boostSpeed * ramuneMult,
             accel: driveProfile.accel,
+            slopeSin: lastSlopeSin,
           });
           playerPos.x = carFrame.posX;
           playerPos.z = carFrame.posZ;
@@ -980,7 +996,8 @@ export function VikikiViewport(props: VikikiViewportProps) {
           }
         } else if (activeVehicle) {
           const spec = SAKURA_VEHICLES[activeVehicle];
-          const maxSpd = (sprintHeld ? spec.boostSpeed : spec.maxSpeed) * ramuneMult;
+          const lightHillMult = 1 - Math.max(0, lastSlopeSin) * 0.34 + Math.max(0, -lastSlopeSin) * 0.24;
+          const maxSpd = (sprintHeld ? spec.boostSpeed : spec.maxSpeed) * ramuneMult * lightHillMult;
           if (mobileDriveInput.active) {
             const targetSpd =
               mobileDriveInput.throttle > 0.05
@@ -1000,7 +1017,7 @@ export function VikikiViewport(props: VikikiViewportProps) {
             }
             vehicleSteerVisual = THREE.MathUtils.damp(
               vehicleSteerVisual,
-              mobileDriveInput.steer * 0.55,
+              mobileDriveInput.steer * 0.85,
               11,
               dt,
             );
@@ -1019,12 +1036,12 @@ export function VikikiViewport(props: VikikiViewportProps) {
             bodyYaw += diff * Math.min(1, spec.turnRate * dt);
             vehicleSteerVisual = THREE.MathUtils.damp(
               vehicleSteerVisual,
-              THREE.MathUtils.clamp(diff * 1.4, -0.55, 0.55),
+              THREE.MathUtils.clamp(diff * 1.4, -0.85, 0.85),
               10,
               dt,
             );
             vehicleSpeed = THREE.MathUtils.damp(vehicleSpeed, maxSpd, 4.5, dt);
-            mobileDriveInput.liveSteerFeedback = THREE.MathUtils.clamp(vehicleSteerVisual * 1.8, -1, 1);
+            mobileDriveInput.liveSteerFeedback = THREE.MathUtils.clamp(vehicleSteerVisual, -1, 1);
           } else {
             vehicleSteerVisual = THREE.MathUtils.damp(vehicleSteerVisual, 0, 8, dt);
             vehicleSpeed = THREE.MathUtils.damp(vehicleSpeed, 0, 5.2, dt);
@@ -1052,7 +1069,10 @@ export function VikikiViewport(props: VikikiViewportProps) {
         playerPos.x = THREE.MathUtils.clamp(playerPos.x, -maxBound, maxBound);
         playerPos.z = THREE.MathUtils.clamp(playerPos.z, -maxBound, maxBound);
 
-        // Gravity, Coastal Swimming Buoyancy & Grounding on terrain, stairs, bridges, piers, and interiors
+        const intendedCarX = playerPos.x;
+        const intendedCarZ = playerPos.z;
+
+        // Gravity, Coastal Swimming Buoyancy & Smooth Slope-Hugging Grounding
         const oceanY = world.getOceanSurfaceY(playerPos.x, playerPos.z, elapsed);
         world.resolveHorizontalCollision(
           playerPos,
@@ -1063,7 +1083,15 @@ export function VikikiViewport(props: VikikiViewportProps) {
               : 0.48,
         );
         if (usingRealisticCarPhys) {
-          carPhysics.syncAfterCollision(playerPos.x - prevCarX, playerPos.z - prevCarZ, dt);
+          carPhysics.syncAfterCollision(
+            prevCarX,
+            prevCarZ,
+            intendedCarX,
+            intendedCarZ,
+            playerPos.x,
+            playerPos.z,
+            dt,
+          );
         }
         const groundY = world.getGroundHeightAt(playerPos.x, playerPos.z, playerPos.y);
         const swimTargetY = oceanY - 1.15;
@@ -1076,15 +1104,16 @@ export function VikikiViewport(props: VikikiViewportProps) {
           isSwimming = false;
           velY -= 22.0 * dt;
           playerPos.y += velY * dt;
+          const slopeStickTol = activeVehicle ? 0.72 : 0.38;
           if (playerPos.y <= groundY) {
             playerPos.y = groundY;
-            if (!wasGrounded && usingRealisticCarPhys && prevVelY < -3.0) {
+            if (!wasGrounded && usingRealisticCarPhys && prevVelY < -3.5) {
               carPhysics.triggerLandingImpact(prevVelY);
             }
             velY = 0;
             isGrounded = true;
-          } else if (playerPos.y - groundY < 0.45 && velY <= 0) {
-            // Smooth downhill slope hugging so driving down Shiozaki Slope never bounces!
+          } else if (wasGrounded && playerPos.y - groundY <= slopeStickTol && velY <= 0.1) {
+            // Stay glued to downhill road grades with zero ramp floating; VehicleTerrainFollower damps abrupt steps cleanly
             playerPos.y = groundY;
             velY = 0;
             isGrounded = true;
@@ -1093,23 +1122,38 @@ export function VikikiViewport(props: VikikiViewportProps) {
           }
         }
 
-        // Sample front vs rear axle road elevation so the car hugs Shinkai Slope & Sea Bridge naturally!
-        if (usingRealisticCarPhys) {
-          const sinB = Math.sin(bodyYaw);
-          const cosB = Math.cos(bodyYaw);
-          const frontY = world.getGroundHeightAt(
-            playerPos.x + sinB * 1.35,
-            playerPos.z + cosB * 1.35,
-            playerPos.y + 0.7,
+        // 4-point zero-ramp-lag terrain follower for ALL rideable vehicles (cars, superbikes, cycle, scooter, hoverboard)
+        if (activeVehicle) {
+          const isCar = usingRealisticCarPhys && !vehicleManager.isActiveStudioBike();
+          const halfWb = isCar
+            ? 1.38
+            : activeVehicle === 'cycle'
+              ? 0.66
+              : activeVehicle === 'scooter'
+                ? 0.68
+                : 0.85;
+          const halfTr = isCar ? 0.86 : 0.42;
+          const sample = terrainFollower.sample(
+            dt,
+            playerPos.x,
+            playerPos.y,
+            playerPos.z,
+            bodyYaw,
+            isGrounded,
+            halfWb,
+            halfTr,
+            (gx, gz, ry) => world.getGroundHeightAt(gx, gz, ry),
+            !isCar,
           );
-          const rearY = world.getGroundHeightAt(
-            playerPos.x - sinB * 1.35,
-            playerPos.z - cosB * 1.35,
-            playerPos.y + 0.7,
-          );
-          const rawPitch = THREE.MathUtils.clamp(Math.atan2(rearY - frontY, 2.7), -0.36, 0.36);
-          carTerrainPitch = THREE.MathUtils.damp(carTerrainPitch, rawPitch, 11, dt);
-          carTelemetryScratch.terrainPitch = carTerrainPitch;
+          vehicleVisualY = sample.visualY;
+          vehicleSlopeScratch.pitch = sample.pitch;
+          vehicleSlopeScratch.roll = sample.roll;
+          lastSlopeSin = sample.slopeSin;
+          carTelemetryScratch.terrainPitch = sample.pitch;
+          carTelemetryScratch.terrainRoll = sample.roll;
+        } else {
+          vehicleVisualY = playerPos.y;
+          lastSlopeSin = 0;
         }
       }
 
@@ -1124,21 +1168,22 @@ export function VikikiViewport(props: VikikiViewportProps) {
         if (vehicleManager.getActiveVehicle() !== activeVehicle) {
           vehicleManager.setActiveVehicle(activeVehicle);
         }
+        _vehicleVisualPos.set(playerPos.x, vehicleVisualY, playerPos.z);
         const riderPose = vehicleManager.update(
           dt,
-          playerPos,
+          _vehicleVisualPos,
           bodyYaw,
           Math.abs(vehicleSpeed),
           vehicleSteerVisual,
           sprintHeld && Math.abs(vehicleSpeed) > 3,
           usingRealisticCarPhys ? carTelemetryScratch : undefined,
+          vehicleSlopeScratch,
         );
         if (riderPose) {
-          playerRig.root.position.set(
-            playerPos.x + Math.sin(bodyYaw) * riderPose.worldOffsetForward,
-            playerPos.y + riderPose.worldOffsetY,
-            playerPos.z + Math.cos(bodyYaw) * riderPose.worldOffsetForward,
-          );
+          _riderOffsetScratch
+            .set(0, riderPose.worldOffsetY, riderPose.worldOffsetForward)
+            .applyQuaternion(vehicleManager.group.quaternion);
+          playerRig.root.position.copy(_vehicleVisualPos).add(_riderOffsetScratch);
           playerRig.root.rotation.order = 'YXZ';
           playerRig.root.rotation.set(
             riderPose.worldPitchX ?? 0,
@@ -1184,12 +1229,13 @@ export function VikikiViewport(props: VikikiViewportProps) {
         playerRig.root.visible = perspective === 'tpp';
       }
 
-      // Smooth Chase / First-Person Camera
+      // Smooth Chase / First-Person Camera (both position AND look target damped to eliminate hill jitter!)
+      const camBaseY = activeVehicle && !isRidingTrain ? vehicleVisualY : playerPos.y;
       if (perspective === 'fpp') {
-        camera.position.set(playerPos.x, playerPos.y + (usingRealisticCarPhys ? 1.18 : 1.62), playerPos.z);
+        camera.position.set(playerPos.x, camBaseY + (usingRealisticCarPhys ? 1.18 : 1.62), playerPos.z);
         _lookAtPt.set(
           playerPos.x + Math.sin(yaw) * Math.cos(pitch) * 18,
-          playerPos.y + (usingRealisticCarPhys ? 1.18 : 1.62) + Math.sin(pitch) * 18,
+          camBaseY + (usingRealisticCarPhys ? 1.18 : 1.62) + Math.sin(pitch) * 18,
           playerPos.z + Math.cos(yaw) * Math.cos(pitch) * 18,
         );
         camera.lookAt(_lookAtPt);
@@ -1203,7 +1249,7 @@ export function VikikiViewport(props: VikikiViewportProps) {
             ? 8.5
             : 5.2;
         const camHeight = activeVehicle ? (usingRealisticCarPhys ? 2.18 : 2.45) : isRidingTrain ? 3.2 : 2.1;
-        _tppTarget.set(playerPos.x, playerPos.y + camHeight, playerPos.z);
+        _tppTarget.set(playerPos.x, camBaseY + camHeight, playerPos.z);
         const horizDist = Math.cos(pitch) * camDist;
         _camGoal.set(
           _tppTarget.x - Math.sin(yaw) * horizDist,
@@ -1212,11 +1258,19 @@ export function VikikiViewport(props: VikikiViewportProps) {
         );
         const camGround = world.getGroundHeightAt(_camGoal.x, _camGoal.z, _camGoal.y);
         if (_camGoal.y < camGround + 0.55) _camGoal.y = camGround + 0.55;
-        currentCamPos.x = THREE.MathUtils.damp(currentCamPos.x, _camGoal.x, 10, dt);
-        currentCamPos.y = THREE.MathUtils.damp(currentCamPos.y, _camGoal.y, 10, dt);
-        currentCamPos.z = THREE.MathUtils.damp(currentCamPos.z, _camGoal.z, 10, dt);
+        if (currentCamPos.distanceToSquared(_camGoal) > 400) {
+          currentCamPos.copy(_camGoal);
+          smoothedLookTarget.copy(_tppTarget);
+        } else {
+          currentCamPos.x = THREE.MathUtils.damp(currentCamPos.x, _camGoal.x, 11, dt);
+          currentCamPos.y = THREE.MathUtils.damp(currentCamPos.y, _camGoal.y, 10, dt);
+          currentCamPos.z = THREE.MathUtils.damp(currentCamPos.z, _camGoal.z, 11, dt);
+          smoothedLookTarget.x = THREE.MathUtils.damp(smoothedLookTarget.x, _tppTarget.x, 15, dt);
+          smoothedLookTarget.y = THREE.MathUtils.damp(smoothedLookTarget.y, _tppTarget.y, 12, dt);
+          smoothedLookTarget.z = THREE.MathUtils.damp(smoothedLookTarget.z, _tppTarget.z, 15, dt);
+        }
         camera.position.copy(currentCamPos);
-        camera.lookAt(_tppTarget);
+        camera.lookAt(smoothedLookTarget);
       }
 
       // Dynamic FOV widening when driving fast or boosting!
