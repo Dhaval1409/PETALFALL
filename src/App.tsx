@@ -890,12 +890,17 @@ export default function App() {
     }
   }, [appMode, arenaHud.kills, economy.rewardArenaKills]);
 
-  // Enforce Beta outfit ownership & Coming Soon screen locks for non-admin players (gifted outfits remain wearable!)
+  // Enforce Beta outfit & emote ownership + Coming Soon screen locks for non-admin & guest players (Admin-gifted items remain usable!)
   useEffect(() => {
-    if (!economy.user || economy.isAdmin) return;
+    if (economy.isAdmin) return;
+    if (!economy.user && !isGuestActive) return;
+
+    const allowedOutfits = economy.user ? economy.profile.ownedOutfits : [DEFAULT_BETA_OUTFIT_ID];
+    const allowedEmotes = economy.user ? economy.profile.ownedEmotes : [];
+
     const ownsActiveOutfit =
       activeOutfitId === DEFAULT_BETA_OUTFIT_ID ||
-      economy.profile.ownedOutfits.includes(activeOutfitId);
+      allowedOutfits.includes(activeOutfitId);
     if (!ownsActiveOutfit) {
       const betaOutfit = DEFAULT_OUTFITS.find((o) => o.id === DEFAULT_BETA_OUTFIT_ID);
       if (betaOutfit) {
@@ -904,7 +909,7 @@ export default function App() {
         setActivePantsSrc(betaOutfit.pantsSrc);
       }
     }
-    if (activeOutfitId === DEFAULT_BETA_OUTFIT_ID) {
+    if (activeOutfitId === DEFAULT_BETA_OUTFIT_ID || !ownsActiveOutfit) {
       setAccessories((prev) => {
         if (
           prev.wingStyle === 'none' &&
@@ -927,6 +932,13 @@ export default function App() {
         };
       });
     }
+    // Block any unowned emote playback for non-admins / guests
+    if (
+      EMOTE_CATALOG.some((e) => e.id === animation) &&
+      !allowedEmotes.includes(animation)
+    ) {
+      setAnimation('idle');
+    }
     if (equippedItem !== 'none') {
       setEquippedItem('none');
     }
@@ -945,7 +957,10 @@ export default function App() {
     economy.user,
     economy.isAdmin,
     economy.profile.ownedOutfits,
+    economy.profile.ownedEmotes,
+    isGuestActive,
     activeOutfitId,
+    animation,
     equippedItem,
     appMode,
   ]);
@@ -2370,8 +2385,8 @@ export default function App() {
       {/* SCREEN 4: VAULT / CHARACTER INVENTORY */}
       {appMode === 'studio' && (
         <>
-          {/* Compact Right-Stage Camera & Spin Utility Strip (visible on all viewports above the right-half character preview) */}
-          <div className="fixed top-[54px] right-2 sm:right-4 z-20 flex items-center gap-1 sm:gap-1.5">
+          {/* Compact Right-Stage Camera & Spin Utility Strip (bottom-right so character head/hat stays 100% unobstructed) */}
+          <div className="fixed bottom-2.5 right-2 sm:right-4 z-20 flex items-center gap-1 sm:gap-1.5">
             <nav
               aria-label="Camera presets"
               className="flex items-center gap-0.5 sm:gap-1 p-0.5 sm:p-1 rounded-[4px] border bg-[#0e121e]/92 border-white/12 text-slate-300"

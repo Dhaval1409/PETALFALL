@@ -11,6 +11,7 @@ import {
   collection,
   doc,
   getDoc,
+  getDocs,
   limit,
   onSnapshot,
   query,
@@ -36,7 +37,10 @@ import {
   ALL_UNLOCKABLE_SHOULDERS,
   ALL_UNLOCKABLE_WINGS,
   createDefaultPlayerProfile,
+  DEFAULT_BETA_OUTFIT_ID,
   isPrizeOwned,
+  LEGACY_STARTER_EMOTES_TO_REVOKE,
+  LEGACY_STARTER_OUTFITS_TO_REVOKE,
   MEMBERSHIP_PLANS,
   ROYALE_BANNERS,
   STARTER_OWNED_AURAS,
@@ -71,6 +75,12 @@ function loadGuestProfile(): PlayerEconomyProfile {
         uid: 'guest_local',
         role: 'player',
         unlimitedCurrency: false,
+        ownedOutfits: [...STARTER_OWNED_OUTFITS],
+        ownedWings: [...STARTER_OWNED_WINGS],
+        ownedHeadpieces: [...STARTER_OWNED_HEADPIECES],
+        ownedShoulders: [...STARTER_OWNED_SHOULDERS],
+        ownedAuras: [...STARTER_OWNED_AURAS],
+        ownedEmotes: [...STARTER_OWNED_EMOTES],
       };
     }
   } catch {
@@ -241,6 +251,98 @@ export function usePlayerEconomy() {
               ownedEmotes: [...ALL_UNLOCKABLE_EMOTES],
               updatedAt: serverTimestamp(),
             });
+          }
+        } else {
+          // Existing non-admin account: revoke any old auto-granted starter outfits/emotes/accessories
+          // while strictly preserving every outfit or emote genuinely gifted by Admin via Mail!
+          const data = snap.data();
+          const rawOutfits = Array.isArray(data.ownedOutfits)
+            ? data.ownedOutfits.filter((v): v is string => typeof v === 'string')
+            : [];
+          const rawEmotes = Array.isArray(data.ownedEmotes)
+            ? data.ownedEmotes.filter((v): v is string => typeof v === 'string')
+            : [];
+          const hasLegacyOutfit = rawOutfits.some((id) =>
+            LEGACY_STARTER_OUTFITS_TO_REVOKE.includes(id),
+          );
+          const hasLegacyEmote = rawEmotes.some((id) =>
+            LEGACY_STARTER_EMOTES_TO_REVOKE.includes(id),
+          );
+          const hasExtraGear =
+            (Array.isArray(data.ownedWings) && data.ownedWings.some((v) => v !== 'none')) ||
+            (Array.isArray(data.ownedHeadpieces) && data.ownedHeadpieces.some((v) => v !== 'none')) ||
+            (Array.isArray(data.ownedShoulders) && data.ownedShoulders.some((v) => v !== 'none')) ||
+            (Array.isArray(data.ownedAuras) && data.ownedAuras.some((v) => v !== 'none'));
+
+          if (hasLegacyOutfit || hasLegacyEmote || hasExtraGear) {
+            const claimedGiftOutfits = new Set<string>();
+            const claimedGiftEmotes = new Set<string>();
+            try {
+              const mailSnap = await getDocs(
+                query(
+                  collection(db, 'users', uid, 'mails'),
+                  where('recipientUid', '==', uid),
+                  limit(100),
+                ),
+              );
+              mailSnap.forEach((docSnap) => {
+                const m = docSnap.data();
+                if (m.isClaimed === true) {
+                  if (typeof m.rewardOutfitId === 'string' && m.rewardOutfitId.trim()) {
+                    claimedGiftOutfits.add(m.rewardOutfitId.trim());
+                  }
+                  if (typeof m.rewardEmoteId === 'string' && m.rewardEmoteId.trim()) {
+                    claimedGiftEmotes.add(m.rewardEmoteId.trim());
+                  }
+                }
+              });
+            } catch {
+              // If mail lookup fails transiently, keep default + non-legacy items only
+            }
+
+            const cleanedOutfits = uniqueBounded(
+              [
+                DEFAULT_BETA_OUTFIT_ID,
+                ...rawOutfits.filter(
+                  (id) =>
+                    id === DEFAULT_BETA_OUTFIT_ID ||
+                    claimedGiftOutfits.has(id) ||
+                    !LEGACY_STARTER_OUTFITS_TO_REVOKE.includes(id),
+                ),
+                ...Array.from(claimedGiftOutfits),
+              ],
+              100,
+            );
+            const cleanedEmotes = uniqueBounded(
+              [
+                ...rawEmotes.filter(
+                  (id) =>
+                    claimedGiftEmotes.has(id) ||
+                    !LEGACY_STARTER_EMOTES_TO_REVOKE.includes(id),
+                ),
+                ...Array.from(claimedGiftEmotes),
+              ],
+              50,
+            );
+
+            const outfitsChanged =
+              cleanedOutfits.length !== rawOutfits.length ||
+              cleanedOutfits.some((id, idx) => rawOutfits[idx] !== id);
+            const emotesChanged =
+              cleanedEmotes.length !== rawEmotes.length ||
+              cleanedEmotes.some((id, idx) => rawEmotes[idx] !== id);
+
+            if (outfitsChanged || emotesChanged || hasExtraGear) {
+              await updateDoc(userDocRef, {
+                ownedOutfits: cleanedOutfits,
+                ownedEmotes: cleanedEmotes,
+                ownedWings: [...STARTER_OWNED_WINGS],
+                ownedHeadpieces: [...STARTER_OWNED_HEADPIECES],
+                ownedShoulders: [...STARTER_OWNED_SHOULDERS],
+                ownedAuras: [...STARTER_OWNED_AURAS],
+                updatedAt: serverTimestamp(),
+              });
+            }
           }
         }
       } catch (err) {

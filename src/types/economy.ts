@@ -148,8 +148,14 @@ export interface TopUpMilestone {
 
 export const DEFAULT_BETA_OUTFIT_ID = 'squid-game-green';
 
-export const STARTER_OWNED_OUTFITS: string[] = [
-  'squid-game-green',
+export const STARTER_OWNED_OUTFITS: string[] = [DEFAULT_BETA_OUTFIT_ID];
+export const STARTER_OWNED_WINGS: WingStyle[] = ['none'];
+export const STARTER_OWNED_HEADPIECES: HeadpieceStyle[] = ['none'];
+export const STARTER_OWNED_SHOULDERS: ShoulderStyle[] = ['none'];
+export const STARTER_OWNED_AURAS: AuraStyle[] = ['none'];
+export const STARTER_OWNED_EMOTES: EmoteName[] = [];
+
+export const LEGACY_STARTER_OUTFITS_TO_REVOKE: readonly string[] = [
   'crimson-arcane-overlord',
   'money-heist-robber',
   'akatsuki-rogue',
@@ -157,25 +163,7 @@ export const STARTER_OWNED_OUTFITS: string[] = [
   'squid-game-pink-guard',
 ];
 
-export const STARTER_OWNED_WINGS: WingStyle[] = ['none', 'crimsonArcaneSword'];
-export const STARTER_OWNED_HEADPIECES: HeadpieceStyle[] = [
-  'none',
-  'crimsonArcaneCrown',
-  'daliMaskHood',
-  'akatsukiStrawHat',
-  'wizardGlasses',
-  'squidGuardSquare',
-  'squidGuardTriangle',
-  'squidGuardCircle',
-];
-export const STARTER_OWNED_SHOULDERS: ShoulderStyle[] = [
-  'none',
-  'crimsonArcanePauldrons',
-  'akatsukiCollar',
-  'gryffindorScarf',
-];
-export const STARTER_OWNED_AURAS: AuraStyle[] = ['none', 'crimsonSoulWisps'];
-export const STARTER_OWNED_EMOTES: EmoteName[] = [
+export const LEGACY_STARTER_EMOTES_TO_REVOKE: readonly string[] = [
   'darkKingThrone',
   'floatingMeditation',
   'swordThrone',
