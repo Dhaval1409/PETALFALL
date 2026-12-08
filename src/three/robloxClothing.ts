@@ -7,6 +7,56 @@ export const USER_PANTS_TEMPLATE_URL = '/assets/aistudio/Template-Pants-R15_c572
 
 export const DEFAULT_OUTFITS: OutfitRecord[] = [
   {
+    id: 'lipstick-kiss-suit',
+    name: 'Lipstick Kiss White Shirt',
+    category: 'Built-in',
+    gender: 'unisex',
+    shirtSrc: 'builtin:lipstick-kiss-shirt',
+    pantsSrc: 'builtin:lipstick-kiss-pants',
+    swatchPrimary: '#f8fafc',
+    swatchSecondary: '#dc2626',
+    presetLook: {
+      skinColor: '#f5decb',
+      hairStyle: 'messyAnime',
+      hairColor: '#1b1615',
+      faceExpression: 'smirk',
+      headphones: false,
+      accessories: {
+        headpieceStyle: 'none',
+        wingStyle: 'none',
+        shoulderStyle: 'none',
+        auraStyle: 'none',
+        capeStyle: 'none',
+        headphoneStyle: 'none',
+      },
+    },
+  },
+  {
+    id: 'christmas-santa-knit',
+    name: 'Cozy Santa Knit',
+    category: 'Built-in',
+    gender: 'unisex',
+    shirtSrc: 'builtin:christmas-santa-shirt',
+    pantsSrc: 'builtin:christmas-santa-pants',
+    swatchPrimary: '#b91c1c',
+    swatchSecondary: '#f8fafc',
+    presetLook: {
+      skinColor: '#f5decb',
+      hairStyle: 'messyAnime',
+      hairColor: '#151316',
+      faceExpression: 'cool',
+      headphones: false,
+      accessories: {
+        headpieceStyle: 'santaHat',
+        wingStyle: 'none',
+        shoulderStyle: 'none',
+        auraStyle: 'none',
+        capeStyle: 'none',
+        headphoneStyle: 'none',
+      },
+    },
+  },
+  {
     id: 'crimson-arcane-overlord',
     name: 'Crimson Arcane Overlord',
     category: 'Built-in',
@@ -3842,6 +3892,543 @@ function generateBuiltInTemplate(key: string): HTMLCanvasElement {
     ctx.fillRect(308, 485, 64, 64);
     drawNoiseOverlay(ctx, 19, 355, 262, 86, 0.016);
     drawNoiseOverlay(ctx, 308, 355, 262, 86, 0.016);
+  } else if (key === 'builtin:lipstick-kiss-shirt') {
+    // Realistic Lipstick White Shirt — Crisp Satin Open-Collar Button-Down with Scattered Crimson Lipstick Kiss Prints across Collar, Chest, Shoulders & Upper Back
+    const satinWhite = '#f5f6f9';
+    const satinShade = '#dfe3ec';
+    const satinDeep = '#c5ccd9';
+
+    fillTorsoBoxes(ctx, satinWhite);
+    fillLimbBoxes(ctx, satinWhite, 106);
+
+    // Realistic silk-satin drape folds on torso front (231..359) & back (427..555)
+    const drawSatinFolds = (x0: number, w: number) => {
+      const grad = ctx.createLinearGradient(x0, 74, x0 + w, 202);
+      grad.addColorStop(0, 'rgba(180,188,205,0.24)');
+      grad.addColorStop(0.25, 'rgba(255,255,255,0.18)');
+      grad.addColorStop(0.55, 'rgba(185,193,210,0.2)');
+      grad.addColorStop(0.8, 'rgba(255,255,255,0.15)');
+      grad.addColorStop(1, 'rgba(170,178,195,0.26)');
+      ctx.fillStyle = grad;
+      ctx.fillRect(x0, 74, w, 128);
+
+      // Soft angled satin crease strokes near waist & underarms
+      ctx.strokeStyle = 'rgba(165,175,194,0.34)';
+      ctx.lineWidth = 2.2;
+      for (const [ax, ay, bx, by] of [
+        [x0 + 8, 134, x0 + 34, 152],
+        [x0 + w - 8, 136, x0 + w - 34, 154],
+        [x0 + 18, 178, x0 + 48, 194],
+        [x0 + w - 18, 180, x0 + w - 48, 195],
+      ]) {
+        ctx.beginPath();
+        ctx.moveTo(ax, ay);
+        ctx.quadraticCurveTo((ax + bx) * 0.5, (ay + by) * 0.5 + 4, bx, by);
+        ctx.stroke();
+      }
+    };
+    drawSatinFolds(231, 128);
+    drawSatinFolds(427, 128);
+
+    // Soft satin sleeve gathers near elbows and cuffs
+    for (const sx of [19, 85, 151, 217, 308, 374, 440, 506]) {
+      const sg = ctx.createLinearGradient(sx, 355, sx + 64, 460);
+      sg.addColorStop(0, 'rgba(182,190,206,0.22)');
+      sg.addColorStop(0.5, 'rgba(255,255,255,0.14)');
+      sg.addColorStop(1, 'rgba(176,184,200,0.26)');
+      ctx.fillStyle = sg;
+      ctx.fillRect(sx, 355, 64, 106);
+      // Tailored shirt cuff seam at bottom of sleeve
+      ctx.fillStyle = satinShade;
+      ctx.fillRect(sx, 449, 64, 2);
+    }
+
+    // Unbuttoned V-neck cutout showing natural chest skin (transparent cutout so player skin tone shows cleanly!)
+    ctx.clearRect(278, 74, 34, 16);
+    ctx.save();
+    ctx.globalCompositeOperation = 'destination-out';
+    ctx.beginPath();
+    ctx.moveTo(271, 74);
+    ctx.lineTo(319, 74);
+    ctx.lineTo(295, 114);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+
+    // Open folded shirt collar lapels + collar shadow
+    ctx.fillStyle = satinDeep;
+    ctx.beginPath();
+    ctx.moveTo(266, 74);
+    ctx.lineTo(276, 98);
+    ctx.lineTo(295, 115);
+    ctx.lineTo(286, 86);
+    ctx.closePath();
+    ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(324, 74);
+    ctx.lineTo(314, 98);
+    ctx.lineTo(295, 115);
+    ctx.lineTo(304, 86);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.fillStyle = '#ffffff';
+    ctx.strokeStyle = '#cbd5e1';
+    ctx.lineWidth = 1.6;
+    // Left lapel
+    ctx.beginPath();
+    ctx.moveTo(269, 74);
+    ctx.lineTo(255, 90);
+    ctx.lineTo(279, 96);
+    ctx.lineTo(289, 82);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    // Right lapel
+    ctx.beginPath();
+    ctx.moveTo(321, 74);
+    ctx.lineTo(335, 90);
+    ctx.lineTo(311, 96);
+    ctx.lineTo(301, 82);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Vertical center button placket + subtle pearl buttons
+    ctx.fillStyle = '#edf0f5';
+    ctx.fillRect(291, 112, 8, 90);
+    ctx.strokeStyle = '#cbd5e1';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(291, 112, 8, 90);
+    for (const by of [124, 146, 168, 190]) {
+      ctx.fillStyle = '#e2e8f0';
+      ctx.beginPath();
+      ctx.arc(295, by, 3.1, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#94a3b8';
+      ctx.lineWidth = 0.8;
+      ctx.stroke();
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(294.2, by - 0.8, 1.1, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Helper: realistic textured crimson/ruby lipstick kiss stamp (Cupid's bow upper lip + fuller lower lip + smudge highlights)
+    const drawLipstickKiss = (
+      cx: number,
+      cy: number,
+      scale: number,
+      angle: number,
+      alpha = 0.92,
+      shade = '#b91c1c',
+    ) => {
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate(angle);
+      ctx.scale(scale, scale);
+      ctx.globalAlpha = alpha;
+
+      // Soft outer lipstick blush smudge
+      ctx.fillStyle = 'rgba(220, 38, 38, 0.25)';
+      ctx.beginPath();
+      ctx.ellipse(0, 0, 12, 8, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Upper lip with Cupid's bow dip
+      ctx.fillStyle = shade;
+      ctx.beginPath();
+      ctx.moveTo(-10.5, -0.5);
+      ctx.bezierCurveTo(-7.5, -6.5, -2.5, -6.0, 0, -2.6);
+      ctx.bezierCurveTo(2.5, -6.0, 7.5, -6.5, 10.5, -0.5);
+      ctx.bezierCurveTo(5.5, -1.2, 2.5, -0.4, 0, -0.9);
+      ctx.bezierCurveTo(-2.5, -0.4, -5.5, -1.2, -10.5, -0.5);
+      ctx.closePath();
+      ctx.fill();
+
+      // Fuller curved lower lip with tiny center gap
+      ctx.beginPath();
+      ctx.moveTo(-9.5, 1.2);
+      ctx.bezierCurveTo(-5.5, 7.8, 5.5, 7.8, 9.5, 1.2);
+      ctx.bezierCurveTo(5.2, 2.2, -5.2, 2.2, -9.5, 1.2);
+      ctx.closePath();
+      ctx.fill();
+
+      // Subtle glossy darker crimson inner lip texture creases
+      ctx.strokeStyle = 'rgba(127, 29, 29, 0.55)';
+      ctx.lineWidth = 0.9;
+      for (const lx of [-5.5, -2.5, 1.5, 4.8]) {
+        ctx.beginPath();
+        ctx.moveTo(lx, 2.2);
+        ctx.lineTo(lx + 0.5, 5.1);
+        ctx.stroke();
+      }
+      // Subtle satin specular flecks so kisses look stamped on fabric
+      ctx.fillStyle = 'rgba(255, 240, 242, 0.35)';
+      ctx.fillRect(-3.5, -3.2, 2.2, 1.0);
+      ctx.fillRect(2.0, 3.0, 2.6, 1.1);
+      ctx.restore();
+    };
+
+    // Clustered crimson lipstick kisses across Front Collar, Shoulders & Upper Chest (matching reference image!)
+    const frontKisses: Array<[number, number, number, number, number, string]> = [
+      [246, 82, 0.88, -0.35, 0.94, '#b91c1c'],
+      [261, 86, 0.78, 0.28, 0.88, '#dc2626'],
+      [243, 98, 0.82, 0.18, 0.9, '#991b1b'],
+      [256, 105, 0.94, -0.22, 0.95, '#b91c1c'],
+      [273, 103, 0.72, 0.42, 0.84, '#dc2626'],
+      [245, 118, 0.85, -0.45, 0.92, '#b91c1c'],
+      [266, 119, 0.92, 0.14, 0.96, '#991b1b'],
+      [281, 125, 0.76, -0.28, 0.86, '#dc2626'],
+      [253, 134, 0.8, 0.36, 0.9, '#b91c1c'],
+      [268, 138, 0.72, -0.18, 0.82, '#dc2626'],
+      [246, 148, 0.75, 0.25, 0.88, '#991b1b'],
+      // Right chest & collar cluster
+      [340, 82, 0.86, 0.32, 0.94, '#b91c1c'],
+      [325, 88, 0.76, -0.26, 0.88, '#dc2626'],
+      [346, 98, 0.84, -0.18, 0.92, '#991b1b'],
+      [331, 104, 0.92, 0.24, 0.95, '#b91c1c'],
+      [314, 108, 0.74, -0.36, 0.84, '#dc2626'],
+      [342, 118, 0.88, 0.34, 0.94, '#b91c1c'],
+      [324, 121, 0.82, -0.16, 0.9, '#991b1b'],
+      [308, 127, 0.75, 0.28, 0.86, '#dc2626'],
+      [333, 136, 0.78, -0.24, 0.88, '#b91c1c'],
+      [315, 141, 0.7, 0.22, 0.8, '#dc2626'],
+    ];
+    for (const [kx, ky, ks, ka, kal, kc] of frontKisses) {
+      drawLipstickKiss(kx, ky, ks, ka, kal, kc);
+    }
+
+    // Scattered lipstick kisses across Top Shoulder Caps (231..359, y=8..72) & Upper Back (427..555, y=76..146)
+    const backAndShoulderKisses: Array<[number, number, number, number, number, string]> = [
+      // Top shoulder surface
+      [248, 34, 0.84, 0.24, 0.9, '#b91c1c'],
+      [266, 52, 0.76, -0.32, 0.86, '#dc2626'],
+      [324, 46, 0.82, 0.28, 0.9, '#b91c1c'],
+      [342, 28, 0.78, -0.22, 0.88, '#991b1b'],
+      // Upper back cluster (matching back preview!)
+      [442, 86, 0.86, -0.25, 0.94, '#b91c1c'],
+      [464, 83, 0.78, 0.32, 0.88, '#dc2626'],
+      [488, 86, 0.82, -0.18, 0.9, '#991b1b'],
+      [512, 84, 0.84, 0.26, 0.92, '#b91c1c'],
+      [536, 88, 0.88, -0.34, 0.94, '#b91c1c'],
+      [452, 102, 0.9, 0.2, 0.95, '#991b1b'],
+      [476, 100, 0.8, -0.28, 0.88, '#dc2626'],
+      [502, 104, 0.86, 0.16, 0.92, '#b91c1c'],
+      [528, 106, 0.78, -0.22, 0.88, '#dc2626'],
+      [462, 120, 0.82, -0.3, 0.9, '#b91c1c'],
+      [488, 118, 0.74, 0.36, 0.84, '#dc2626'],
+      [516, 122, 0.8, -0.14, 0.88, '#991b1b'],
+      [474, 136, 0.72, 0.24, 0.82, '#dc2626'],
+      [506, 138, 0.76, -0.28, 0.85, '#b91c1c'],
+      // Subtle kisses right near top of sleeves (shoulder caps)
+      [238, 366, 0.78, -0.22, 0.9, '#b91c1c'],
+      [256, 376, 0.7, 0.3, 0.84, '#dc2626'],
+      [330, 366, 0.78, 0.24, 0.9, '#b91c1c'],
+      [352, 375, 0.7, -0.28, 0.84, '#dc2626'],
+      [44, 366, 0.76, 0.18, 0.86, '#b91c1c'],
+      [528, 366, 0.76, -0.2, 0.86, '#b91c1c'],
+    ];
+    for (const [kx, ky, ks, ka, kal, kc] of backAndShoulderKisses) {
+      drawLipstickKiss(kx, ky, ks, ka, kal, kc);
+    }
+
+    drawNoiseOverlay(ctx, 165, 74, 390, 128, 0.012);
+  } else if (key === 'builtin:lipstick-kiss-pants') {
+    // Classic Black Pleated Formal Dress Pants + Sleek Polished Black Leather Dress Shoes
+    const jetBlack = '#0e0f13';
+    const pleatDark = '#050608';
+    const pleatHighlight = '#1d2029';
+
+    // Tailored high-waisted formal waistband + fly + belt loops
+    ctx.fillStyle = jetBlack;
+    ctx.fillRect(165, 166, 390, 36);
+    ctx.fillStyle = '#181a22';
+    ctx.fillRect(165, 166, 390, 10);
+    ctx.strokeStyle = '#07080b';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(165, 176);
+    ctx.lineTo(555, 176);
+    ctx.stroke();
+    // Tailored front fly stitch & subtle belt loops
+    ctx.strokeStyle = '#252834';
+    ctx.beginPath();
+    ctx.moveTo(295, 176);
+    ctx.lineTo(295, 198);
+    ctx.stroke();
+    for (const lx of [246, 276, 314, 344, 456, 526]) {
+      ctx.fillStyle = '#15171e';
+      ctx.fillRect(lx, 166, 5, 11);
+    }
+    // Back tailored welt pockets (back x=427..555)
+    ctx.fillStyle = '#06070a';
+    ctx.fillRect(444, 184, 34, 4);
+    ctx.fillRect(504, 184, 34, 4);
+    ctx.fillStyle = '#252834';
+    ctx.fillRect(444, 183, 34, 1);
+    ctx.fillRect(504, 183, 34, 1);
+
+    // Legs with classic vertical formal pleats + polished black dress shoes
+    for (const x of [19, 85, 151, 217, 308, 374, 440, 506]) {
+      ctx.fillStyle = jetBlack;
+      ctx.fillRect(x, 355, 64, 108);
+      // Crisp tailored front/back formal trouser pleats
+      ctx.fillStyle = pleatDark;
+      ctx.fillRect(x + 18, 355, 4, 102);
+      ctx.fillRect(x + 40, 355, 4, 102);
+      ctx.fillStyle = pleatHighlight;
+      ctx.fillRect(x + 22, 356, 3, 98);
+      ctx.fillRect(x + 44, 356, 2, 98);
+
+      // Polished black formal dress shoes (y=462..484)
+      ctx.fillStyle = '#07080b';
+      ctx.fillRect(x, 462, 64, 22);
+      // Sleek glossy leather toe-cap reflection
+      ctx.fillStyle = '#272a36';
+      ctx.beginPath();
+      ctx.ellipse(x + 32, 468, 22, 4.5, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#475569';
+      ctx.fillRect(x + 20, 466, 18, 2);
+      // Thin dress-shoe sole
+      ctx.fillStyle = '#14151a';
+      ctx.fillRect(x, 479, 64, 5);
+    }
+    ctx.fillStyle = jetBlack;
+    ctx.fillRect(217, 289, 64, 64);
+    ctx.fillRect(308, 289, 64, 64);
+    ctx.fillStyle = '#07080b';
+    ctx.fillRect(217, 485, 64, 64);
+    ctx.fillRect(308, 485, 64, 64);
+    drawNoiseOverlay(ctx, 19, 355, 262, 106, 0.012);
+    drawNoiseOverlay(ctx, 308, 355, 262, 106, 0.012);
+  } else if (key === 'builtin:christmas-santa-shirt') {
+    // Cozy Santa Knit — Deep Crimson Fair-Isle Nordic Christmas Sweater + White Collared Undershirt + Draped Silver Cross Chain Necklace!
+    const knitRed = '#a91620';
+    const knitDark = '#7c0f17';
+    const knitCream = '#f1f5f9';
+
+    fillTorsoBoxes(ctx, knitRed);
+    fillLimbBoxes(ctx, knitRed, 108);
+
+    // Subtle knitted wool rib horizontal/vertical texture across sweater
+    ctx.fillStyle = 'rgba(60, 5, 10, 0.16)';
+    for (let y = 74; y < 202; y += 4) {
+      ctx.fillRect(165, y, 390, 1);
+    }
+    for (const sx of [19, 85, 151, 217, 308, 374, 440, 506]) {
+      for (let y = 355; y < 463; y += 4) {
+        ctx.fillRect(sx, y, 64, 1);
+      }
+      // Chunky ribbed knit sleeve cuffs (y=449..463)
+      ctx.fillStyle = knitDark;
+      ctx.fillRect(sx, 449, 64, 14);
+      ctx.fillStyle = knitRed;
+      for (let rx = sx + 2; rx < sx + 62; rx += 5) {
+        ctx.fillRect(rx, 450, 2, 12);
+      }
+    }
+
+    // Helper: draw Nordic Fair-Isle band (dotted borders + zig-zag chevrons + knitted white pine trees & snowflakes!)
+    const drawNordicPatternBand = (x0: number, y0: number, w: number, scale = 1) => {
+      const hStep = Math.max(8, Math.round(12 * scale));
+      // Top & bottom dotted stitch rows
+      ctx.fillStyle = knitCream;
+      for (let x = x0 + 2; x < x0 + w - 2; x += 5) {
+        ctx.fillRect(x, y0, 2.5, 2.5);
+        ctx.fillRect(x, y0 + Math.round(52 * scale), 2.5, 2.5);
+      }
+      // Upper zig-zag chevron row
+      ctx.strokeStyle = knitCream;
+      ctx.lineWidth = Math.max(1.8, 2.4 * scale);
+      ctx.beginPath();
+      const zy = y0 + Math.round(14 * scale);
+      const zAmp = Math.round(6 * scale);
+      let up = true;
+      ctx.moveTo(x0, zy);
+      for (let x = x0 + hStep * 0.5; x <= x0 + w + hStep; x += hStep * 0.5) {
+        ctx.lineTo(Math.min(x0 + w, x), zy + (up ? -zAmp : zAmp));
+        up = !up;
+      }
+      ctx.stroke();
+
+      // Middle repeating white knitted pine trees & mini snowflakes
+      const treeBaseY = y0 + Math.round(44 * scale);
+      const treeH = Math.round(18 * scale);
+      const treeSpacing = Math.round(18 * scale);
+      for (let tx = x0 + Math.round(9 * scale); tx < x0 + w - 4; tx += treeSpacing) {
+        // Pine tree silhouette (3 stacked triangles + trunk)
+        ctx.fillStyle = knitCream;
+        ctx.beginPath();
+        ctx.moveTo(tx, treeBaseY - treeH);
+        ctx.lineTo(tx - 4.5 * scale, treeBaseY - treeH * 0.52);
+        ctx.lineTo(tx + 4.5 * scale, treeBaseY - treeH * 0.52);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.beginPath();
+        ctx.moveTo(tx, treeBaseY - treeH * 0.72);
+        ctx.lineTo(tx - 6 * scale, treeBaseY - treeH * 0.2);
+        ctx.lineTo(tx + 6 * scale, treeBaseY - treeH * 0.2);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.fillRect(tx - 1.4 * scale, treeBaseY - treeH * 0.2, 2.8 * scale, 4 * scale);
+
+        // Mini snowflake dot between trees
+        const sx = tx + treeSpacing * 0.5;
+        if (sx < x0 + w - 4) {
+          const sy = treeBaseY - treeH * 0.55;
+          ctx.fillRect(sx - 1.2, sy - 3.5, 2.4, 7);
+          ctx.fillRect(sx - 3.5, sy - 1.2, 7, 2.4);
+        }
+      }
+    };
+
+    // Draw Fair-Isle Nordic Christmas knit bands across Torso Front, Sides & Back
+    drawNordicPatternBand(165, 114, 390, 1.0);
+    // Ribbed red sweater bottom waist hem
+    ctx.fillStyle = knitDark;
+    ctx.fillRect(165, 186, 390, 16);
+    ctx.fillStyle = knitRed;
+    for (let rx = 167; rx < 553; rx += 5) {
+      ctx.fillRect(rx, 187, 2.5, 14);
+    }
+
+    // Matching Nordic Fair-Isle wrap-around bands on both sleeves!
+    for (const sx of [19, 85, 151, 217, 308, 374, 440, 506]) {
+      drawNordicPatternBand(sx, 376, 64, 0.85);
+    }
+
+    // Crisp White Collared Undershirt peeking cleanly at the front V-neckline!
+    ctx.fillStyle = '#f8fafc';
+    ctx.beginPath();
+    ctx.moveTo(268, 74);
+    ctx.lineTo(322, 74);
+    ctx.lineTo(295, 108);
+    ctx.closePath();
+    ctx.fill();
+    // Folded white shirt collar points + subtle shadow
+    ctx.strokeStyle = '#cbd5e1';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.moveTo(271, 74);
+    ctx.lineTo(283, 96);
+    ctx.lineTo(295, 86);
+    ctx.lineTo(307, 96);
+    ctx.lineTo(319, 74);
+    ctx.stroke();
+    // Sweater ribbed red V-neck edge hugging the white collar
+    ctx.strokeStyle = knitDark;
+    ctx.lineWidth = 4.2;
+    ctx.beginPath();
+    ctx.moveTo(265, 74);
+    ctx.lineTo(295, 111);
+    ctx.lineTo(325, 74);
+    ctx.stroke();
+
+    // Draped Metallic Silver Chain Necklace + Small Cross Pendant resting over collar & upper chest!
+    ctx.save();
+    ctx.strokeStyle = '#cbd5e1';
+    ctx.lineWidth = 3.2;
+    ctx.setLineDash([3.5, 2]);
+    ctx.beginPath();
+    ctx.moveTo(264, 75);
+    ctx.quadraticCurveTo(295, 128, 326, 75);
+    ctx.stroke();
+    // Bright specular highlight along chain links
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 1.2;
+    ctx.setLineDash([2, 3.5]);
+    ctx.beginPath();
+    ctx.moveTo(265, 74);
+    ctx.quadraticCurveTo(295, 126, 325, 74);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    // Delicate silver cross pendant hanging at center bottom of chain
+    ctx.fillStyle = '#e2e8f0';
+    ctx.fillRect(293.4, 104, 3.2, 16);
+    ctx.fillRect(289.2, 108.2, 11.6, 3.2);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(294.3, 105, 1.2, 14);
+    ctx.restore();
+
+    drawNoiseOverlay(ctx, 165, 74, 390, 128, 0.022);
+    drawNoiseOverlay(ctx, 19, 355, 262, 106, 0.02);
+    drawNoiseOverlay(ctx, 308, 355, 262, 106, 0.02);
+  } else if (key === 'builtin:christmas-santa-pants') {
+    // Cozy Santa Knit — Baggy Charcoal-Black Cargo/Denim Pants + Classic Black-and-White Sneakers
+    const denimCharcoal = '#14151a';
+    const denimHighlight = '#242731';
+    const denimSeam = '#0a0b0e';
+
+    // Pelvis / waist area with stitched denim pockets
+    ctx.fillStyle = denimCharcoal;
+    ctx.fillRect(165, 166, 390, 36);
+    ctx.fillStyle = '#0d0e12';
+    ctx.fillRect(165, 166, 390, 9);
+    // Front curved pocket stitch lines
+    ctx.strokeStyle = '#2d313d';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(234, 178);
+    ctx.quadraticCurveTo(252, 192, 264, 176);
+    ctx.moveTo(356, 178);
+    ctx.quadraticCurveTo(338, 192, 326, 176);
+    ctx.stroke();
+
+    // Baggy cargo legs + black sneakers with crisp white soles
+    for (const x of [19, 85, 151, 217, 308, 374, 440, 506]) {
+      ctx.fillStyle = denimCharcoal;
+      ctx.fillRect(x, 355, 64, 104);
+      // Soft baggy denim vertical highlight & fold shading
+      const lg = ctx.createLinearGradient(x, 355, x + 64, 458);
+      lg.addColorStop(0, 'rgba(0,0,0,0.22)');
+      lg.addColorStop(0.45, 'rgba(255,255,255,0.06)');
+      lg.addColorStop(1, 'rgba(0,0,0,0.26)');
+      ctx.fillStyle = lg;
+      ctx.fillRect(x, 355, 64, 104);
+
+      // Side cargo pocket detail on outer leg panels
+      if (x === 85 || x === 506 || x === 217 || x === 308) {
+        ctx.fillStyle = '#1b1d24';
+        ctx.fillRect(x + 12, 396, 40, 26);
+        ctx.strokeStyle = denimSeam;
+        ctx.lineWidth = 1.6;
+        ctx.strokeRect(x + 12, 396, 40, 26);
+        // Pocket flap seam
+        ctx.fillStyle = denimHighlight;
+        ctx.fillRect(x + 12, 396, 40, 6);
+      }
+
+      // Baggy stacked hem right above sneakers
+      ctx.fillStyle = denimSeam;
+      ctx.fillRect(x, 454, 64, 5);
+
+      // Classic black canvas/leather sneakers with crisp white foxing sole & white laces
+      ctx.fillStyle = '#111216';
+      ctx.fillRect(x, 459, 64, 16);
+      // Crisp white shoe midsole & toe edge (matching reference!)
+      ctx.fillStyle = '#f1f5f9';
+      ctx.fillRect(x, 474, 64, 8);
+      ctx.fillStyle = '#cbd5e1';
+      ctx.fillRect(x, 480, 64, 3);
+      // White sneaker lace dashes on front panels
+      if (x === 217 || x === 308) {
+        ctx.fillStyle = '#e2e8f0';
+        ctx.fillRect(x + 22, 463, 20, 2.5);
+        ctx.fillRect(x + 24, 468, 16, 2.5);
+      }
+    }
+    ctx.fillStyle = denimCharcoal;
+    ctx.fillRect(217, 289, 64, 64);
+    ctx.fillRect(308, 289, 64, 64);
+    ctx.fillStyle = '#e2e8f0';
+    ctx.fillRect(217, 485, 64, 64);
+    ctx.fillRect(308, 485, 64, 64);
+    drawNoiseOverlay(ctx, 19, 355, 262, 102, 0.02);
+    drawNoiseOverlay(ctx, 308, 355, 262, 102, 0.02);
   }
 
   return canvas;

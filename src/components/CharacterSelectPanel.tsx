@@ -119,7 +119,7 @@ export function CharacterSelectPanel({
         }
         return o.gender === 'boy' || o.gender === 'unisex' || !o.gender;
       })
-    : outfits.filter((o) => o.id === 'squid-game-green');
+    : outfits.filter((o) => o.id === 'squid-game-green' || ownedOutfits.includes(o.id));
 
   const hairOptions = bodyType === 'girl' ? GIRL_HAIRS : BOY_HAIRS;
   const faceOptions = bodyType === 'girl' ? GIRL_FACES : BOY_FACES;
@@ -250,14 +250,20 @@ export function CharacterSelectPanel({
                   ? bodyType === 'girl'
                     ? 'Girl Outfits'
                     : 'Boy Outfits'
-                  : 'Beta Default Outfit'}
+                  : filteredOutfits.length > 1
+                    ? 'Your Unlocked Outfits'
+                    : 'Beta Default Outfit'}
               </span>
               <span className="text-[10px] text-white/55 font-mono">
-                {isAdmin ? `${filteredOutfits.length} styles` : 'More Coming Soon'}
+                {isAdmin
+                  ? `${filteredOutfits.length} styles`
+                  : filteredOutfits.length > 1
+                    ? `${filteredOutfits.length} unlocked`
+                    : 'More Coming Soon'}
               </span>
             </div>
 
-            <div className={isAdmin ? 'grid grid-cols-2 gap-1.5' : 'grid grid-cols-1 gap-1.5'}>
+            <div className={filteredOutfits.length > 1 ? 'grid grid-cols-2 gap-1.5' : 'grid grid-cols-1 gap-1.5'}>
               {filteredOutfits.map((outfit) => {
                 const owned =
                   isAdmin ||
@@ -377,16 +383,14 @@ export function CharacterSelectPanel({
       {/* Footer Actions */}
       {!minimized && (
         <div className="p-3 border-t border-white/15 bg-black/30 flex items-center gap-2 shrink-0">
-          {isAdmin && (
-            <GameButton
-              variant="glass"
-              onClick={onOpenVault}
-              className="h-10 px-3 rounded-full text-xs font-bold flex items-center justify-center gap-1.5 shrink-0"
-            >
-              <Shirt className="w-3.5 h-3.5" />
-              <span>Vault</span>
-            </GameButton>
-          )}
+          <GameButton
+            variant="glass"
+            onClick={onOpenVault}
+            className="h-10 px-3 rounded-full text-xs font-bold flex items-center justify-center gap-1.5 shrink-0"
+          >
+            <Shirt className="w-3.5 h-3.5" />
+            <span>Vault</span>
+          </GameButton>
 
           <GameButton
             variant="active"

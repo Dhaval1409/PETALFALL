@@ -109,6 +109,8 @@ export interface PlayerMailRecord {
   body: string;
   rewardGold: number;
   rewardDiamonds: number;
+  rewardOutfitId?: string;
+  rewardEmoteId?: string;
   isRead: boolean;
   isClaimed: boolean;
   createdAtMs: number;

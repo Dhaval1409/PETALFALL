@@ -18,6 +18,8 @@ import {
 import { db, handleFirestoreError, isFirestoreOfflineError, OperationType } from '../firebase';
 import type { PlayerEconomyProfile } from '../types/economy';
 import type { AppMode } from '../types/arena';
+import { DEFAULT_OUTFITS } from '../three/robloxClothing';
+import { EMOTE_CATALOG } from '../types/rig';
 import {
   computeRankFromStats,
   createGuestStarterGlobalChat,
@@ -160,7 +162,17 @@ export interface UseSocialPipelineArgs {
   economyProfile: PlayerEconomyProfile;
   activeOutfitId: string;
   appMode: AppMode;
-  onGrantMailRewards: (gold: number, diamonds: number) => Promise<void>;
+  guestSession?: {
+    active: boolean;
+    uid: string;
+    displayName: string;
+  };
+  onGrantMailRewards: (
+    gold: number,
+    diamonds: number,
+    outfitId?: string,
+    emoteId?: string,
+  ) => Promise<void>;
   onSpendGoldForGift: (gold: number) => Promise<boolean>;
   onSyncDisplayName: (name: string) => Promise<void>;
   onToast: (msg: string) => void;
@@ -183,6 +195,7 @@ export function useSocialPipeline({
   economyProfile,
   activeOutfitId,
   appMode,
+  guestSession,
   onGrantMailRewards,
   onSpendGoldForGift,
   onSyncDisplayName,
@@ -197,7 +210,9 @@ export function useSocialPipeline({
   const [outgoingRequests, setOutgoingRequests] = useState<FriendRequestRecord[]>([]);
   const [friendships, setFriendships] = useState<FriendshipRecord[]>([]);
   const [leaderboard, setLeaderboard] = useState<PublicPlayerProfile[]>([]);
-  const [globalMessages, setGlobalMessages] = useState<GlobalChatMessage[]>(createGuestStarterGlobalChat);
+  const [firestoreGlobalMessages, setFirestoreGlobalMessages] = useState<GlobalChatMessage[]>([]);
+  const [wsGlobalMessages, setWsGlobalMessages] = useState<GlobalChatMessage[]>([]);
+  const chatWsRef = useRef<WebSocket | null>(null);
   const [directChats, setDirectChats] = useState<DirectChatThread[]>([]);
   const [activeDirectChatId, setActiveDirectChatId] = useState<string | null>(null);
   const [activeDirectMessages, setActiveDirectMessages] = useState<DirectChatMessage[]>([]);
@@ -250,6 +265,95 @@ export function useSocialPipeline({
     }));
   }, [user, economyProfile.totalKills, economyProfile.primePoints, activeOutfitId, appMode]);
 
+  // Live WebSocket Global Chat Relay (/ws/chat) — works for BOTH Signed-In Players & Guests
+  useEffect(() => {
+    if (!authReady || typeof window === 'undefined') return;
+    let closed = false;
+    let reconnectTimer: number | null = null;
+
+    const connect = () => {
+      if (closed) return;
+      try {
+        const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+        const ws = new WebSocket(`${protocol}//${window.location.host}/ws/chat`);
+        chatWsRef.current = ws;
+
+        ws.onmessage = (event) => {
+          try {
+            const payload = JSON.parse(String(event.data || '')) as {
+              type?: string;
+              messages?: GlobalChatMessage[];
+              message?: GlobalChatMessage;
+            };
+            if (payload.type === 'chat:history' && Array.isArray(payload.messages)) {
+              setWsGlobalMessages(payload.messages.slice(-80));
+            } else if (payload.type === 'chat:message' && payload.message?.messageId) {
+              const incoming = payload.message;
+              setWsGlobalMessages((prev) => {
+                if (prev.some((m) => m.messageId === incoming.messageId)) return prev;
+                return [...prev.slice(-79), incoming];
+              });
+            }
+          } catch {
+            // Ignore malformed WS chat payload
+          }
+        };
+
+        ws.onclose = () => {
+          if (chatWsRef.current === ws) chatWsRef.current = null;
+          if (!closed) {
+            reconnectTimer = window.setTimeout(connect, 3000);
+          }
+        };
+
+        ws.onerror = () => {
+          try {
+            ws.close();
+          } catch {
+            // ignore
+          }
+        };
+      } catch {
+        if (!closed) {
+          reconnectTimer = window.setTimeout(connect, 4000);
+        }
+      }
+    };
+
+    connect();
+
+    return () => {
+      closed = true;
+      if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
+      if (chatWsRef.current) {
+        try {
+          chatWsRef.current.close();
+        } catch {
+          // ignore
+        }
+        chatWsRef.current = null;
+      }
+    };
+  }, [authReady]);
+
+  // Merged live Global World Chat (Firestore history + Live WS Guest/Player messages)
+  const globalMessages: GlobalChatMessage[] = useMemo(() => {
+    const map = new Map<string, GlobalChatMessage>();
+    for (const m of firestoreGlobalMessages) {
+      map.set(m.messageId, m);
+    }
+    for (const m of wsGlobalMessages) {
+      if (!map.has(m.messageId)) {
+        map.set(m.messageId, m);
+      }
+    }
+    const merged = Array.from(map.values()).sort((a, b) => a.createdAtMs - b.createdAtMs);
+    if (merged.length === 0 && !user) {
+      return createGuestStarterGlobalChat();
+    }
+    return merged.slice(-80);
+  }, [firestoreGlobalMessages, wsGlobalMessages, user]);
+
   // Reset social collections cleanly when signing out
   useEffect(() => {
     if (!authReady) return;
@@ -260,7 +364,7 @@ export function useSocialPipeline({
     setOutgoingRequests([]);
     setFriendships([]);
     setLeaderboard([]);
-    setGlobalMessages(createGuestStarterGlobalChat());
+    setFirestoreGlobalMessages([]);
     setDirectChats([]);
     setActiveDirectChatId(null);
     setActiveDirectMessages([]);
@@ -648,7 +752,7 @@ export function useSocialPipeline({
             };
           })
           .sort((a, b) => a.createdAtMs - b.createdAtMs);
-        setGlobalMessages(msgs);
+        setFirestoreGlobalMessages(msgs);
       },
       (err) => handleFirestoreError(err, OperationType.LIST, 'globalMessages'),
     );
@@ -711,6 +815,14 @@ export function useSocialPipeline({
               body: String(data.body || ''),
               rewardGold: Number(data.rewardGold || 0),
               rewardDiamonds: Number(data.rewardDiamonds || 0),
+              rewardOutfitId:
+                typeof data.rewardOutfitId === 'string' && data.rewardOutfitId.trim()
+                  ? data.rewardOutfitId.trim()
+                  : undefined,
+              rewardEmoteId:
+                typeof data.rewardEmoteId === 'string' && data.rewardEmoteId.trim()
+                  ? data.rewardEmoteId.trim()
+                  : undefined,
               isRead: Boolean(data.isRead),
               isClaimed: Boolean(data.isClaimed),
               createdAtMs: toMillis(data.createdAt),
@@ -838,7 +950,16 @@ export function useSocialPipeline({
   const outgoingToUidSet = useMemo(() => new Set(outgoingRequests.map((r) => r.toUid)), [outgoingRequests]);
 
   const unreadMailCount = useMemo(
-    () => mails.filter((m) => !m.isRead || ((m.rewardGold > 0 || m.rewardDiamonds > 0) && !m.isClaimed)).length,
+    () =>
+      mails.filter(
+        (m) =>
+          !m.isRead ||
+          ((m.rewardGold > 0 ||
+            m.rewardDiamonds > 0 ||
+            Boolean(m.rewardOutfitId) ||
+            Boolean(m.rewardEmoteId)) &&
+            !m.isClaimed),
+      ).length,
     [mails],
   );
   const pendingRequestCount = incomingRequests.length;
@@ -1038,23 +1159,40 @@ export function useSocialPipeline({
       const me = myProfileRef.current;
 
       if (!user) {
-        const localMsg: GlobalChatMessage = {
+        const guestMsg: GlobalChatMessage = {
           messageId: makeSafeId('wmsg'),
           channel: 'world',
-          senderUid: 'guest_local',
-          senderGameId: me.gameId,
-          senderName: me.displayName,
-          senderLevel: me.level,
+          senderUid: guestSession?.uid || 'guest_local',
+          senderGameId: 'GUEST',
+          senderName: (guestSession?.displayName || me.displayName || 'Guest').slice(0, 32),
+          senderLevel: 1,
           senderIsAdmin: false,
           text,
           createdAtMs: Date.now(),
         };
-        setGlobalMessages((prev) => [...prev.slice(-79), localMsg]);
+        const ws = chatWsRef.current;
+        if (ws && ws.readyState === WebSocket.OPEN) {
+          ws.send(JSON.stringify({ type: 'chat:send', message: guestMsg }));
+        }
+        setWsGlobalMessages((prev) =>
+          prev.some((m) => m.messageId === guestMsg.messageId) ? prev : [...prev.slice(-79), guestMsg],
+        );
         return true;
       }
 
       const messageId = makeSafeId('wmsg');
       const path = `globalMessages/${messageId}`;
+      const liveRelayMsg: GlobalChatMessage = {
+        messageId,
+        channel: 'world',
+        senderUid: user.uid,
+        senderGameId: me.gameId,
+        senderName: me.displayName.slice(0, 64),
+        senderLevel: Math.max(1, Math.min(99, me.level)),
+        senderIsAdmin: Boolean(isAdmin),
+        text,
+        createdAtMs: Date.now(),
+      };
       try {
         await setDoc(doc(db, 'globalMessages', messageId), {
           messageId,
@@ -1067,6 +1205,11 @@ export function useSocialPipeline({
           text,
           createdAt: serverTimestamp(),
         });
+        // Also relay to /ws/chat so Guests immediately see signed-in players' live messages
+        const ws = chatWsRef.current;
+        if (ws && ws.readyState === WebSocket.OPEN) {
+          ws.send(JSON.stringify({ type: 'chat:send', message: liveRelayMsg }));
+        }
         return true;
       } catch (err) {
         handleFirestoreError(err, OperationType.CREATE, path);
@@ -1074,7 +1217,7 @@ export function useSocialPipeline({
         return false;
       }
     },
-    [isAdmin, onToast, user],
+    [guestSession?.displayName, guestSession?.uid, isAdmin, onToast, user],
   );
 
   const openDirectChatWithPlayer = useCallback(
@@ -1179,22 +1322,42 @@ export function useSocialPipeline({
   const claimMailReward = useCallback(
     async (mail: PlayerMailRecord): Promise<boolean> => {
       if (mail.isClaimed) return false;
-      const hasReward = mail.rewardGold > 0 || mail.rewardDiamonds > 0;
+      const hasReward =
+        mail.rewardGold > 0 ||
+        mail.rewardDiamonds > 0 ||
+        Boolean(mail.rewardOutfitId) ||
+        Boolean(mail.rewardEmoteId);
       if (!hasReward) {
         await markMailRead(mail);
         return false;
       }
 
+      const rewardParts: string[] = [];
+      if (mail.rewardGold > 0) rewardParts.push(`+${mail.rewardGold.toLocaleString()} Gold`);
+      if (mail.rewardDiamonds > 0) rewardParts.push(`+${mail.rewardDiamonds.toLocaleString()} Diamonds`);
+      if (mail.rewardOutfitId) {
+        const outfitLabel =
+          DEFAULT_OUTFITS.find((o) => o.id === mail.rewardOutfitId)?.name || mail.rewardOutfitId;
+        rewardParts.push(`Outfit: ${outfitLabel}`);
+      }
+      if (mail.rewardEmoteId) {
+        const emoteLabel =
+          EMOTE_CATALOG.find((e) => e.id === mail.rewardEmoteId)?.label || mail.rewardEmoteId;
+        rewardParts.push(`Emote: ${emoteLabel}`);
+      }
+      const rewardSummary = rewardParts.join(' · ');
+
       if (!user) {
         setMails((prev) =>
           prev.map((m) => (m.mailId === mail.mailId ? { ...m, isRead: true, isClaimed: true } : m)),
         );
-        await onGrantMailRewards(mail.rewardGold, mail.rewardDiamonds);
-        onToast(
-          `Claimed ${mail.rewardGold > 0 ? `+${mail.rewardGold.toLocaleString()} Gold` : ''}${
-            mail.rewardGold > 0 && mail.rewardDiamonds > 0 ? ' & ' : ''
-          }${mail.rewardDiamonds > 0 ? `+${mail.rewardDiamonds.toLocaleString()} Diamonds` : ''}!`,
+        await onGrantMailRewards(
+          mail.rewardGold,
+          mail.rewardDiamonds,
+          mail.rewardOutfitId,
+          mail.rewardEmoteId,
         );
+        onToast(`Claimed ${rewardSummary}!`);
         return true;
       }
 
@@ -1205,12 +1368,13 @@ export function useSocialPipeline({
           isClaimed: true,
           updatedAt: serverTimestamp(),
         });
-        await onGrantMailRewards(mail.rewardGold, mail.rewardDiamonds);
-        onToast(
-          `Claimed ${mail.rewardGold > 0 ? `+${mail.rewardGold.toLocaleString()} Gold` : ''}${
-            mail.rewardGold > 0 && mail.rewardDiamonds > 0 ? ' & ' : ''
-          }${mail.rewardDiamonds > 0 ? `+${mail.rewardDiamonds.toLocaleString()} Diamonds` : ''}!`,
+        await onGrantMailRewards(
+          mail.rewardGold,
+          mail.rewardDiamonds,
+          mail.rewardOutfitId,
+          mail.rewardEmoteId,
         );
+        onToast(`Claimed ${rewardSummary}!`);
         return true;
       } catch (err) {
         handleFirestoreError(err, OperationType.UPDATE, path);
@@ -1222,24 +1386,36 @@ export function useSocialPipeline({
   );
 
   const claimAllMails = useCallback(async () => {
-    const claimable = mails.filter((m) => !m.isClaimed && (m.rewardGold > 0 || m.rewardDiamonds > 0));
+    const claimable = mails.filter(
+      (m) =>
+        !m.isClaimed &&
+        (m.rewardGold > 0 ||
+          m.rewardDiamonds > 0 ||
+          Boolean(m.rewardOutfitId) ||
+          Boolean(m.rewardEmoteId)),
+    );
     if (claimable.length === 0) {
       onToast('No unclaimed mail rewards right now.');
       return;
     }
     let totalGold = 0;
     let totalDiamonds = 0;
+    let itemCount = 0;
     for (const m of claimable) {
       const ok = await claimMailReward(m);
       if (ok) {
         totalGold += m.rewardGold;
         totalDiamonds += m.rewardDiamonds;
+        if (m.rewardOutfitId) itemCount += 1;
+        if (m.rewardEmoteId) itemCount += 1;
       }
     }
-    if (totalGold > 0 || totalDiamonds > 0) {
-      onToast(
-        `Claimed all rewards: +${totalGold.toLocaleString()} Gold & +${totalDiamonds.toLocaleString()} Diamonds!`,
-      );
+    if (totalGold > 0 || totalDiamonds > 0 || itemCount > 0) {
+      const parts: string[] = [];
+      if (totalGold > 0) parts.push(`+${totalGold.toLocaleString()} Gold`);
+      if (totalDiamonds > 0) parts.push(`+${totalDiamonds.toLocaleString()} Diamonds`);
+      if (itemCount > 0) parts.push(`${itemCount} Gift Item${itemCount > 1 ? 's' : ''}`);
+      onToast(`Claimed all rewards: ${parts.join(' · ')}!`);
     }
   }, [claimMailReward, mails, onToast]);
 
@@ -1268,6 +1444,8 @@ export function useSocialPipeline({
       body: string;
       rewardGold: number;
       rewardDiamonds: number;
+      rewardOutfitId?: string;
+      rewardEmoteId?: string;
       asAdmin: boolean;
     }): Promise<boolean> => {
       if (!user) {
@@ -1284,6 +1462,14 @@ export function useSocialPipeline({
       const diamondAmount = useAdminMode
         ? Math.max(0, Math.min(10000, Math.round(params.rewardDiamonds)))
         : 0;
+      const outfitId =
+        useAdminMode && typeof params.rewardOutfitId === 'string' && params.rewardOutfitId.trim()
+          ? params.rewardOutfitId.trim().slice(0, 64)
+          : '';
+      const emoteId =
+        useAdminMode && typeof params.rewardEmoteId === 'string' && params.rewardEmoteId.trim()
+          ? params.rewardEmoteId.trim().slice(0, 64)
+          : '';
 
       if (!useAdminMode && target.uid === user.uid) {
         onToast('Cannot send friend gift mail to yourself.');
@@ -1300,23 +1486,34 @@ export function useSocialPipeline({
       const path = `users/${target.uid}/mails/${mailId}`;
       const me = myProfileRef.current;
 
+      const mailPayload: Record<string, unknown> = {
+        mailId,
+        recipientUid: target.uid,
+        senderUid: user.uid,
+        senderName: (useAdminMode ? `${me.displayName} [ADMIN]` : me.displayName).slice(0, 64),
+        category: useAdminMode ? (outfitId || emoteId ? 'gift' : 'reward') : goldAmount > 0 ? 'gift' : 'friend',
+        title: (
+          params.title.trim() ||
+          (useAdminMode
+            ? outfitId || emoteId
+              ? 'Admin Outfit / Emote Gift'
+              : 'Admin Supply Drop'
+            : 'Friend Mail')
+        ).slice(0, 80),
+        body: (params.body.trim() || 'Check out your inbox delivery!').slice(0, 500),
+        rewardGold: goldAmount,
+        rewardDiamonds: diamondAmount,
+        isRead: false,
+        isClaimed: false,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      };
+      if (outfitId) mailPayload.rewardOutfitId = outfitId;
+      if (emoteId) mailPayload.rewardEmoteId = emoteId;
+
       try {
-        await setDoc(doc(db, 'users', target.uid, 'mails', mailId), {
-          mailId,
-          recipientUid: target.uid,
-          senderUid: user.uid,
-          senderName: (useAdminMode ? `${me.displayName} [ADMIN]` : me.displayName).slice(0, 64),
-          category: useAdminMode ? 'reward' : goldAmount > 0 ? 'gift' : 'friend',
-          title: (params.title.trim() || (useAdminMode ? 'Admin Supply Drop' : 'Friend Mail')).slice(0, 80),
-          body: (params.body.trim() || 'Check out your inbox delivery!').slice(0, 500),
-          rewardGold: goldAmount,
-          rewardDiamonds: diamondAmount,
-          isRead: false,
-          isClaimed: false,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
-        onToast(`Mail delivered to ${target.displayName} (ID: ${target.gameId})!`);
+        await setDoc(doc(db, 'users', target.uid, 'mails', mailId), mailPayload);
+        onToast(`Gift delivered to ${target.displayName} (ID: ${target.gameId})!`);
         return true;
       } catch (err) {
         handleFirestoreError(err, OperationType.CREATE, path);

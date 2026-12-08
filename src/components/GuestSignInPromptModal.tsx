@@ -3,7 +3,6 @@ import {
   Camera,
   Lock,
   LogIn,
-  MessageCircle,
   ShieldCheck,
   Swords,
   Users,
@@ -65,15 +64,15 @@ export function GuestSignInPromptModal({
             {title}
           </h2>
           <p className="text-xs sm:text-[13px] text-slate-300 leading-relaxed">
-            You&apos;re exploring Sakura City as a Guest (walking, benches &amp; metro). Sign in free
-            with Google to unlock multiplayer and all features:
+            You&apos;re exploring Sakura City as a Guest (walking, benches, metro &amp; live chat —
+            your temporary ID vanishes on logout). Sign in free with Google to unlock:
           </p>
         </div>
 
         <div className="grid grid-cols-2 gap-2 text-left text-[11px] text-slate-200">
           <div className="p-2.5 rounded-xl bg-white/[0.04] border border-white/10 flex items-center gap-2">
-            <MessageCircle className="w-4 h-4 text-sky-300 shrink-0" />
-            <span>Head Bubble &amp; World Chat</span>
+            <Users className="w-4 h-4 text-sky-300 shrink-0" />
+            <span>Add Friends &amp; Private DMs</span>
           </div>
           <div className="p-2.5 rounded-xl bg-white/[0.04] border border-white/10 flex items-center gap-2">
             <Bike className="w-4 h-4 text-teal-300 shrink-0" />
@@ -85,7 +84,7 @@ export function GuestSignInPromptModal({
           </div>
           <div className="p-2.5 rounded-xl bg-white/[0.04] border border-white/10 flex items-center gap-2">
             <Camera className="w-4 h-4 text-pink-300 shrink-0" />
-            <span>Photo Spots &amp; Friends</span>
+            <span>Photo Spots &amp; Saved Profile</span>
           </div>
         </div>
 

@@ -150,6 +150,7 @@ interface ControlDockProps {
 
   // Economy / Luck Royale ownership props
   ownedOutfits?: string[];
+  ownedEmotes?: string[];
   isAdmin?: boolean;
   onOpenRoyale?: () => void;
 }
@@ -227,6 +228,7 @@ const WING_OPTIONS: Array<{ id: WingStyle; label: string; rarity: Exclude<Rarity
 
 const HEADPIECE_OPTIONS: Array<{ id: HeadpieceStyle; label: string; rarity: Exclude<RarityTier, 'all'>; tint: string }> = [
   { id: 'none', label: 'None', rarity: 'classic', tint: '#475569' },
+  { id: 'santaHat', label: 'Santa Knit Hat', rarity: 'legendary', tint: '#dc2626' },
   { id: 'crimsonArcaneCrown', label: 'Crimson Hood + Crown', rarity: 'mythic', tint: '#ef4444' },
   { id: 'daliMaskHood', label: 'Dalí Mask + Red Hood', rarity: 'legendary', tint: '#dc2626' },
   { id: 'akatsukiStrawHat', label: 'Akatsuki Straw Hat', rarity: 'legendary', tint: '#d6b475' },
@@ -509,6 +511,15 @@ function OutfitCardArt({ outfit }: { outfit: OutfitRecord }) {
       <rect x="38" y="21" width="20" height="19" rx="4" fill={outfit.presetLook?.skinColor ?? '#f3e5d8'} />
       <path d="M36 26 Q48 14 60 26 L58 20 Q48 14 38 20 Z" fill={outfit.presetLook?.hairColor ?? '#1e293b'} />
 
+      {/* Cozy Santa Hat accent for Christmas Santa Knit */}
+      {outfit.id === 'christmas-santa-knit' && (
+        <g>
+          <path d="M35 23 Q48 4 64 20 L68 27 L58 21 Z" fill="#b91c1c" />
+          <rect x="35" y="19" width="26" height="5" rx="2.5" fill="#f8fafc" />
+          <circle cx="67" cy="27" r="3.4" fill="#f8fafc" />
+        </g>
+      )}
+
       {/* Girl Headgear Accents */}
       {isSnowyGirl && (
         <g>
@@ -751,30 +762,58 @@ export function ControlDock(props: ControlDockProps) {
     return true;
   };
 
+  // Non-admins only see their Default outfit + Admin-gifted outfits they claimed in Mail
+  const visibleOutfits = useMemo(() => {
+    if (props.isAdmin) return props.outfits;
+    return props.outfits.filter(
+      (o) =>
+        o.id === 'squid-game-green' ||
+        Boolean(props.ownedOutfits?.includes(o.id)),
+    );
+  }, [props.isAdmin, props.outfits, props.ownedOutfits]);
+
+  const visibleEmotes = useMemo(() => {
+    if (props.isAdmin) return EMOTE_CATALOG;
+    if (!props.ownedEmotes) return [];
+    return EMOTE_CATALOG.filter((e) => props.ownedEmotes?.includes(e.id));
+  }, [props.isAdmin, props.ownedEmotes]);
+
   const filteredOutfits = useMemo(
-    () => props.outfits.filter((o) => matchesFilter(o.name, getOutfitRarity(o))),
+    () => visibleOutfits.filter((o) => matchesFilter(o.name, getOutfitRarity(o))),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [props.outfits, rarityFilter, query],
+    [visibleOutfits, rarityFilter, query],
   );
 
   const filteredEmotes = useMemo(() => {
     const base =
       props.emoteCategory === 'all'
-        ? EMOTE_CATALOG
-        : EMOTE_CATALOG.filter((e) => e.category === props.emoteCategory);
+        ? visibleEmotes
+        : visibleEmotes.filter((e) => e.category === props.emoteCategory);
     return base.filter((e) => {
       const r: Exclude<RarityTier, 'all'> =
-        e.category === 'viral'
+        e.rarity ??
+        (e.category === 'viral'
           ? 'mythic'
           : e.category === 'victory'
             ? 'legendary'
             : e.category === 'roblox'
               ? 'epic'
-              : 'classic';
+              : 'classic');
       return matchesFilter(e.label, r);
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [props.emoteCategory, rarityFilter, query]);
+  }, [visibleEmotes, props.emoteCategory, rarityFilter, query]);
+
+  // Keep non-admins on valid sections & fashion sub-slots
+  useEffect(() => {
+    if (props.isAdmin) return;
+    if (mainSection !== 'fashion' && mainSection !== 'emote') {
+      setMainSection('fashion');
+    }
+    if (fashionSlot !== 'sets' && fashionSlot !== 'hair' && fashionSlot !== 'face') {
+      setFashionSlot('sets');
+    }
+  }, [props.isAdmin, mainSection, fashionSlot]);
 
   const activeOutfit = props.outfits.find((o) => o.id === props.activeOutfitId) ?? props.outfits[0];
   const activeJointMeta = JOINT_META_MAP[props.selectedJoint];
@@ -798,56 +837,69 @@ export function ControlDock(props: ControlDockProps) {
     );
   }
 
-  const MAIN_CATEGORIES: Array<{ id: VaultMainSection; label: string }> = [
-    { id: 'fashion', label: 'FASHION' },
-    ...(props.isAdmin ? [{ id: 'emote' as VaultMainSection, label: 'EMOTE' }] : []),
-    { id: 'posture', label: 'POSTURE' },
-    { id: 'weapons', label: 'WEAPONS' },
-    { id: 'rig', label: 'RIG POSE' },
-    { id: 'stage', label: 'STAGE' },
-  ];
+  const MAIN_CATEGORIES: Array<{ id: VaultMainSection; label: string }> = props.isAdmin
+    ? [
+        { id: 'fashion', label: 'FASHION' },
+        { id: 'emote', label: 'EMOTE' },
+        { id: 'posture', label: 'POSTURE' },
+        { id: 'weapons', label: 'WEAPONS' },
+        { id: 'rig', label: 'RIG POSE' },
+        { id: 'stage', label: 'STAGE' },
+      ]
+    : [
+        { id: 'fashion', label: 'FASHION' },
+        { id: 'emote', label: 'EMOTES' },
+      ];
 
-  const FASHION_SUB_SLOTS: Array<{ id: FashionSubSlot; label: string; count: number; icon: React.ReactNode }> = [
-    { id: 'sets', label: 'Full Sets', count: props.outfits.length, icon: <Shirt className="w-5 h-5" /> },
-    { id: 'back', label: 'Back & Wings', count: WING_OPTIONS.length - 1, icon: <Swords className="w-5 h-5" /> },
-    { id: 'head', label: 'Headgear', count: HEADPIECE_OPTIONS.length - 1, icon: <Crown className="w-5 h-5" /> },
-    { id: 'gear', label: 'Shoulders & Cape', count: SHOULDER_OPTIONS.length - 1, icon: <Shield className="w-5 h-5" /> },
-    { id: 'aura', label: 'Aura FX', count: AURA_OPTIONS.length - 1, icon: <Flame className="w-5 h-5" /> },
-    { id: 'hair', label: 'Hair Styles', count: HAIR_STYLES.length, icon: <Wind className="w-5 h-5" /> },
-    { id: 'face', label: 'Faces & Skin', count: ALL_FACES.length, icon: <Smile className="w-5 h-5" /> },
-    { id: 'custom', label: 'Custom PNG', count: props.outfits.filter((o) => o.category === 'Custom').length, icon: <Upload className="w-5 h-5" /> },
-  ];
+  const FASHION_SUB_SLOTS: Array<{ id: FashionSubSlot; label: string; count: number; icon: React.ReactNode }> = props.isAdmin
+    ? [
+        { id: 'sets', label: 'Full Sets', count: visibleOutfits.length, icon: <Shirt className="w-4 h-4 sm:w-5 sm:h-5" /> },
+        { id: 'back', label: 'Back & Wings', count: WING_OPTIONS.length - 1, icon: <Swords className="w-4 h-4 sm:w-5 sm:h-5" /> },
+        { id: 'head', label: 'Headgear', count: HEADPIECE_OPTIONS.length - 1, icon: <Crown className="w-4 h-4 sm:w-5 sm:h-5" /> },
+        { id: 'gear', label: 'Shoulders & Cape', count: SHOULDER_OPTIONS.length - 1, icon: <Shield className="w-4 h-4 sm:w-5 sm:h-5" /> },
+        { id: 'aura', label: 'Aura FX', count: AURA_OPTIONS.length - 1, icon: <Flame className="w-4 h-4 sm:w-5 sm:h-5" /> },
+        { id: 'hair', label: 'Hair Styles', count: HAIR_STYLES.length, icon: <Wind className="w-4 h-4 sm:w-5 sm:h-5" /> },
+        { id: 'face', label: 'Faces & Skin', count: ALL_FACES.length, icon: <Smile className="w-4 h-4 sm:w-5 sm:h-5" /> },
+        { id: 'custom', label: 'Custom PNG', count: visibleOutfits.filter((o) => o.category === 'Custom').length, icon: <Upload className="w-4 h-4 sm:w-5 sm:h-5" /> },
+      ]
+    : [
+        { id: 'sets', label: 'My Outfits', count: visibleOutfits.length, icon: <Shirt className="w-4 h-4 sm:w-5 sm:h-5" /> },
+        { id: 'hair', label: 'Hair Styles', count: HAIR_STYLES.length, icon: <Wind className="w-4 h-4 sm:w-5 sm:h-5" /> },
+        { id: 'face', label: 'Faces & Skin', count: ALL_FACES.length, icon: <Smile className="w-4 h-4 sm:w-5 sm:h-5" /> },
+      ];
 
   const EMOTE_SUB_SLOTS: Array<{ id: EmoteCategory; label: string; count: number }> = [
-    { id: 'all', label: 'All', count: EMOTE_CATALOG.length },
-    { id: 'viral', label: 'Viral', count: EMOTE_CATALOG.filter((e) => e.category === 'viral').length },
-    { id: 'roblox', label: 'Classic', count: EMOTE_CATALOG.filter((e) => e.category === 'roblox').length },
-    { id: 'victory', label: 'Victory', count: EMOTE_CATALOG.filter((e) => e.category === 'victory').length },
-    { id: 'chill', label: 'Chill', count: EMOTE_CATALOG.filter((e) => e.category === 'chill').length },
+    { id: 'all', label: 'All', count: visibleEmotes.length },
+    { id: 'viral', label: 'Viral', count: visibleEmotes.filter((e) => e.category === 'viral').length },
+    { id: 'roblox', label: 'Classic', count: visibleEmotes.filter((e) => e.category === 'roblox').length },
+    { id: 'victory', label: 'Victory', count: visibleEmotes.filter((e) => e.category === 'victory').length },
+    { id: 'chill', label: 'Chill', count: visibleEmotes.filter((e) => e.category === 'chill').length },
   ];
 
   return (
     <aside
       aria-label="Character Vault Inventory"
-      className="fixed top-[58px] bottom-3 left-3 z-20 w-[min(560px,54vw)] max-md:w-[calc(100vw-24px)] max-md:top-[56px] max-md:bottom-2 flex flex-col rounded-md overflow-hidden bg-[#0a0c12]/93 backdrop-blur-md border border-white/12 shadow-[0_20px_56px_rgba(0,0,0,0.72)] text-slate-100 select-none"
+      className="fixed top-[54px] bottom-2 left-2 z-20 w-[min(520px,49vw)] flex flex-col rounded-lg overflow-hidden bg-[#0a0c12]/92 backdrop-blur-md border border-white/12 shadow-[0_20px_56px_rgba(0,0,0,0.72)] text-slate-100 select-none"
     >
-      {/* Top Vault Identity Strip — mirrors the screenshot's equipped profile + vault bar */}
-      <div className="flex items-center justify-between gap-2 px-3 py-2 bg-[#07090e] border-b border-white/10 shrink-0">
-        <div className="flex items-center gap-2.5 min-w-0">
+      {/* Top Vault Identity Strip */}
+      <div className="flex items-center justify-between gap-2 px-2.5 sm:px-3 py-1.5 sm:py-2 bg-[#07090e] border-b border-white/10 shrink-0">
+        <div className="flex items-center gap-2 min-w-0">
           <div
-            className="w-8 h-8 rounded-[3px] border border-[#f5b700]/75 shrink-0 flex items-center justify-center overflow-hidden"
+            className="w-7 h-7 sm:w-8 sm:h-8 rounded-[3px] border border-[#f5b700]/75 shrink-0 flex items-center justify-center overflow-hidden"
             style={{
               background: `linear-gradient(135deg, ${activeOutfit?.swatchPrimary ?? '#16181e'}, ${activeOutfit?.swatchSecondary ?? '#60a5fa'})`,
             }}
           >
-            <User className="w-4 h-4 text-white drop-shadow" />
+            <User className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-white drop-shadow" />
           </div>
           <div className="min-w-0">
-            <div className="text-xs font-bold tracking-wide text-amber-300 truncate leading-tight">
+            <div className="text-[11px] sm:text-xs font-bold tracking-wide text-amber-300 truncate leading-tight">
               {activeOutfit?.name ?? 'Custom Loadout'}
             </div>
-            <div className="text-[10.5px] text-slate-400 tabular-nums truncate">
-              {props.outfits.length} Outfits · {WING_OPTIONS.length + HEADPIECE_OPTIONS.length + SHOULDER_OPTIONS.length + AURA_OPTIONS.length - 4} Gear · {EMOTE_CATALOG.length} Emotes
+            <div className="text-[9.5px] sm:text-[10.5px] text-slate-400 tabular-nums truncate">
+              {props.isAdmin
+                ? `${visibleOutfits.length} Outfits · ${WING_OPTIONS.length + HEADPIECE_OPTIONS.length + SHOULDER_OPTIONS.length + AURA_OPTIONS.length - 4} Gear · ${visibleEmotes.length} Emotes`
+                : `${visibleOutfits.length} Outfit${visibleOutfits.length === 1 ? '' : 's'} · ${visibleEmotes.length} Emote${visibleEmotes.length === 1 ? '' : 's'}`}
             </div>
           </div>
         </div>
@@ -855,20 +907,20 @@ export function ControlDock(props: ControlDockProps) {
         <button
           type="button"
           onClick={props.onToggleCollapsed}
-          title="Collapse Vault (H)"
-          className="flex items-center gap-1 px-2.5 py-1 rounded-[3px] bg-white/[0.06] hover:bg-white/[0.14] text-slate-300 hover:text-white text-[11px] font-semibold transition-colors cursor-pointer shrink-0"
+          title="Hide Vault to view full screen (H)"
+          className="flex items-center gap-1 px-2 py-1 rounded-[3px] bg-white/[0.06] hover:bg-white/[0.14] text-slate-300 hover:text-white text-[10px] sm:text-[11px] font-semibold transition-colors cursor-pointer shrink-0"
         >
           <span>Hide</span>
-          <X className="w-3.5 h-3.5" />
+          <X className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
         </button>
       </div>
 
-      {/* Main 3-Column Vault Body */}
+      {/* Main 3-Column Vault Body (strictly constrained to Left Half so Right Half shows 3D Character clearly!) */}
       <div className="flex-1 min-h-0 flex">
-        {/* COLUMN 1: Left Primary Category Rail (Gold active bar just like Free Fire Vault) */}
+        {/* COLUMN 1: Left Primary Category Rail */}
         <nav
           aria-label="Vault categories"
-          className="w-[106px] sm:w-[118px] shrink-0 bg-[#07090d]/95 border-r border-white/10 flex flex-col py-1.5 overflow-y-auto"
+          className="w-[66px] sm:w-[92px] lg:w-[106px] shrink-0 bg-[#07090d]/95 border-r border-white/10 flex flex-col py-1 overflow-y-auto studio-scroll"
         >
           {MAIN_CATEGORIES.map((cat) => {
             const active = mainSection === cat.id;
@@ -877,7 +929,7 @@ export function ControlDock(props: ControlDockProps) {
                 key={cat.id}
                 type="button"
                 onClick={() => handleSelectMainSection(cat.id)}
-                className={`relative w-full text-left px-3 py-3 text-[11.5px] font-bold tracking-wider uppercase transition-all cursor-pointer whitespace-nowrap ${
+                className={`relative w-full text-left px-2 sm:px-3 py-2.5 sm:py-3 text-[10px] sm:text-[11px] font-bold tracking-wider uppercase transition-all cursor-pointer whitespace-nowrap truncate ${
                   active
                     ? 'bg-gradient-to-r from-[#f5b700] via-[#eab308] to-[#ca8a04] text-[#090b10] shadow-[inset_0_1px_0_rgba(255,255,255,0.4)]'
                     : 'text-slate-300/85 hover:bg-white/[0.06] hover:text-white'
@@ -890,7 +942,7 @@ export function ControlDock(props: ControlDockProps) {
         </nav>
 
         {/* COLUMN 2: Vertical Sub-Category Icon Strip with item counts */}
-        <div className="w-[56px] sm:w-[62px] shrink-0 bg-[#0b0e15]/95 border-r border-white/10 flex flex-col gap-1 p-1 overflow-y-auto">
+        <div className="w-[42px] sm:w-[54px] shrink-0 bg-[#0b0e15]/95 border-r border-white/10 flex flex-col gap-1 p-1 overflow-y-auto studio-scroll">
           {mainSection === 'fashion' &&
             FASHION_SUB_SLOTS.map((slot) => {
               const active = fashionSlot === slot.id;
@@ -1091,13 +1143,13 @@ export function ControlDock(props: ControlDockProps) {
           )}
 
           {/* Scrollable Content Grid */}
-          <div className="flex-1 min-h-0 overflow-y-auto p-2.5 space-y-3">
+          <div className="flex-1 min-h-0 overflow-y-auto studio-scroll p-2 sm:p-2.5 space-y-2.5">
             {/* ==================== FASHION -> FULL SETS ==================== */}
             {mainSection === 'fashion' && fashionSlot === 'sets' && (
               <>
-                {props.onOpenRoyale && (
+                {props.isAdmin && props.onOpenRoyale && (
                   <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-[3px] bg-amber-500/10 border border-amber-400/30 text-[11px]">
-                    <span className="text-amber-100">
+                    <span className="text-amber-100 truncate">
                       Win locked Mythic & Girl outfits in Luck Royale
                     </span>
                     <button
@@ -1109,29 +1161,42 @@ export function ControlDock(props: ControlDockProps) {
                     </button>
                   </div>
                 )}
-                <div className="grid grid-cols-3 gap-2">
+                {!props.isAdmin && (
+                  <div className="px-2.5 py-1.5 rounded-[3px] bg-white/[0.04] border border-white/10 text-[10.5px] text-slate-300 leading-snug">
+                    Showing your Default outfit & any gifts claimed from Mail. Tap an outfit to preview & wear it on the right.
+                  </div>
+                )}
+                <div className="grid grid-cols-2 lg:grid-cols-3 gap-2">
                   {filteredOutfits.map((outfit) => {
                     const isOwned =
                       props.isAdmin ||
+                      outfit.id === 'squid-game-green' ||
                       outfit.category === 'Custom' ||
                       !props.ownedOutfits ||
                       props.ownedOutfits.includes(outfit.id);
+                    const subtitle = !isOwned
+                      ? 'Locked'
+                      : !props.isAdmin
+                        ? outfit.id === 'squid-game-green'
+                          ? 'Default'
+                          : 'Gifted'
+                        : outfit.category === 'Custom'
+                          ? 'Custom Saved'
+                          : RARITY_STYLES[getOutfitRarity(outfit)].label;
                     return (
                       <VaultItemCard
                         key={outfit.id}
                         title={outfit.name}
-                        subtitle={
-                          !isOwned
-                            ? 'Luck Royale'
-                            : outfit.category === 'Custom'
-                              ? 'Custom Saved'
-                              : RARITY_STYLES[getOutfitRarity(outfit)].label
-                        }
+                        subtitle={subtitle}
                         rarity={getOutfitRarity(outfit)}
                         active={props.activeOutfitId === outfit.id}
                         locked={!isOwned}
                         onClick={() => props.onSelectOutfit(outfit)}
-                        onDelete={outfit.category === 'Custom' ? () => props.onDeleteCustomOutfit(outfit.id) : undefined}
+                        onDelete={
+                          props.isAdmin && outfit.category === 'Custom'
+                            ? () => props.onDeleteCustomOutfit(outfit.id)
+                            : undefined
+                        }
                       >
                         <OutfitCardArt outfit={outfit} />
                       </VaultItemCard>
@@ -1426,33 +1491,42 @@ export function ControlDock(props: ControlDockProps) {
 
             {/* ==================== EMOTE SECTION ==================== */}
             {mainSection === 'emote' && (
-              <div className="grid grid-cols-3 gap-2">
-                {filteredEmotes.map((em) => {
-                  const rarity: Exclude<RarityTier, 'all'> =
-                    em.rarity ??
-                    (em.category === 'viral'
-                      ? 'mythic'
-                      : em.category === 'victory'
-                        ? 'legendary'
-                        : em.category === 'roblox'
-                          ? 'epic'
-                          : 'classic');
-                  return (
-                    <VaultItemCard
-                      key={em.id}
-                      title={em.label}
-                      subtitle={`${em.bpm} BPM`}
-                      rarity={rarity}
-                      active={props.animation === em.id}
-                      onClick={() => props.onAnimationChange(em.id)}
-                    >
-                      <div className="w-11 h-11 rounded-md bg-white/[0.06] border border-white/10 flex items-center justify-center text-amber-300">
-                        <Music className="w-5 h-5" />
-                      </div>
-                    </VaultItemCard>
-                  );
-                })}
-              </div>
+              <>
+                <div className="grid grid-cols-2 lg:grid-cols-3 gap-2">
+                  {filteredEmotes.map((em) => {
+                    const rarity: Exclude<RarityTier, 'all'> =
+                      em.rarity ??
+                      (em.category === 'viral'
+                        ? 'mythic'
+                        : em.category === 'victory'
+                          ? 'legendary'
+                          : em.category === 'roblox'
+                            ? 'epic'
+                            : 'classic');
+                    return (
+                      <VaultItemCard
+                        key={em.id}
+                        title={em.label}
+                        subtitle={`${em.bpm} BPM`}
+                        rarity={rarity}
+                        active={props.animation === em.id}
+                        onClick={() => props.onAnimationChange(em.id)}
+                      >
+                        <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-md bg-white/[0.06] border border-white/10 flex items-center justify-center text-amber-300">
+                          <Music className="w-5 h-5" />
+                        </div>
+                      </VaultItemCard>
+                    );
+                  })}
+                </div>
+                {filteredEmotes.length === 0 && (
+                  <div className="py-10 text-center text-xs text-slate-400">
+                    {searchQuery
+                      ? `No emotes match "${searchQuery}"`
+                      : 'No emotes unlocked yet. Emotes gifted from Mail appear here!'}
+                  </div>
+                )}
+              </>
             )}
 
             {/* ==================== POSTURE / ANIMATION SECTION ==================== */}

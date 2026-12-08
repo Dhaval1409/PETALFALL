@@ -59,12 +59,12 @@ export interface Viewport3DProps {
 }
 
 const CAMERA_PRESETS: Record<CameraPreset, { pos: [number, number, number]; target: [number, number, number] }> = {
-  threeQuarter: { pos: [3.9, 3.35, 6.2], target: [0, 2.45, 0] },
-  front: { pos: [0, 2.85, 7.1], target: [0, 2.5, 0] },
-  back: { pos: [0, 2.85, -7.1], target: [0, 2.5, 0] },
-  side: { pos: [6.8, 2.8, 0.3], target: [0, 2.5, 0] },
-  headClose: { pos: [1.55, 4.75, 2.95], target: [0, 4.45, 0] },
-  legsClose: { pos: [2.5, 1.45, 3.85], target: [0, 1.1, 0] },
+  threeQuarter: { pos: [4.2, 3.85, 11.4], target: [0, 2.45, 0] },
+  front: { pos: [0, 3.35, 11.8], target: [0, 2.45, 0] },
+  back: { pos: [0, 3.35, -11.8], target: [0, 2.45, 0] },
+  side: { pos: [11.6, 3.3, 0.5], target: [0, 2.45, 0] },
+  headClose: { pos: [1.85, 4.85, 3.65], target: [0, 4.45, 0] },
+  legsClose: { pos: [2.9, 1.55, 4.55], target: [0, 1.2, 0] },
 };
 
 const STUDIO_PALETTES: Record<
@@ -377,8 +377,8 @@ export function Viewport3D(props: Viewport3DProps) {
     controls.target.set(...startCam.target);
     controls.enableDamping = !isSoftwareGl;
     controls.dampingFactor = 0.075;
-    controls.minDistance = 2.1;
-    controls.maxDistance = 16;
+    controls.minDistance = 2.6;
+    controls.maxDistance = 20;
     controls.maxPolarAngle = Math.PI * 0.495;
     controls.update();
 
@@ -501,12 +501,12 @@ export function Viewport3D(props: Viewport3DProps) {
     stageGroup.add(lobbyGroundMesh);
 
     const fujiBackdropGroup = new THREE.Group();
-    const fujiBackdropGeo = new THREE.PlaneGeometry(68, 38, 28, 1);
+    const fujiBackdropGeo = new THREE.PlaneGeometry(80, 44, 28, 1);
     const fujiPos = fujiBackdropGeo.attributes.position;
     for (let i = 0; i < fujiPos.count; i++) {
       const px = fujiPos.getX(i);
       // Gentle cinematic curve wrapping subtly around the avatar
-      const curveZ = (px * px) * 0.0085;
+      const curveZ = (px * px) * 0.0062;
       fujiPos.setZ(i, curveZ);
     }
     fujiBackdropGeo.computeVertexNormals();
@@ -669,13 +669,27 @@ export function Viewport3D(props: Viewport3DProps) {
     renderer.domElement.addEventListener('pointerdown', onPointerDown);
     renderer.domElement.addEventListener('pointerup', onPointerUp);
 
-    // Track viewport dimensions & smooth right-stage offset when the Left Vault panel is open
+    // Track viewport dimensions & smooth right-half stage offset whenever the Left Vault panel is open
+    const computeVaultOffsetPx = (w: number, open: boolean) => {
+      if (!open) return 0;
+      const leftPanelW = Math.min(520, w * 0.49) + 8;
+      return leftPanelW * 0.5;
+    };
+    const computeTargetFov = (w: number, h: number, open: boolean) => {
+      const aspect = w / Math.max(1, h);
+      const portraitBoost = aspect < 0.85 ? Math.min(16, (0.85 - aspect) * 38) : 0;
+      const baseFov = open && w < 960 ? 44 : 38;
+      return baseFov + portraitBoost;
+    };
     let viewportW = width;
     let viewportH = height;
-    let currentOffsetPx = propsRef.current.vaultOpen && width >= 900 ? Math.min(285, width * 0.22) : 0;
+    let currentOffsetPx = computeVaultOffsetPx(width, Boolean(propsRef.current.vaultOpen));
+    let currentFov = computeTargetFov(width, height, Boolean(propsRef.current.vaultOpen));
+    camera.fov = currentFov;
     if (currentOffsetPx > 0.25) {
       camera.setViewOffset(viewportW, viewportH, -currentOffsetPx, 0, viewportW, viewportH);
     }
+    camera.updateProjectionMatrix();
 
     // Bulletproof viewport resize & live graphics sync for rotation, fullscreen & quality changes
     let appliedPixelRatio = computeEffectivePixelRatio(initialGfx.resolutionScale, isSoftwareGl);
@@ -753,16 +767,26 @@ export function Viewport3D(props: Viewport3DProps) {
 
       const cur = propsRef.current;
 
-      // Smoothly shift camera framing into the right open showcase stage when the Vault panel is open
-      const targetOffsetPx = cur.vaultOpen && viewportW >= 900 ? Math.min(285, viewportW * 0.22) : 0;
-      if (Math.abs(currentOffsetPx - targetOffsetPx) > 0.25) {
-        currentOffsetPx = THREE.MathUtils.damp(currentOffsetPx, targetOffsetPx, 9.5, rawDelta);
+      // Smoothly shift camera framing dead-center into the open right half on ALL screen sizes when Vault is open
+      const targetOffsetPx = computeVaultOffsetPx(viewportW, Boolean(cur.vaultOpen));
+      const targetFov = computeTargetFov(viewportW, viewportH, Boolean(cur.vaultOpen));
+      const offsetChanged = Math.abs(currentOffsetPx - targetOffsetPx) > 0.25;
+      const fovChanged = Math.abs(currentFov - targetFov) > 0.08;
+      if (offsetChanged || fovChanged) {
+        if (offsetChanged) {
+          currentOffsetPx = THREE.MathUtils.damp(currentOffsetPx, targetOffsetPx, 9.5, rawDelta);
+        }
+        if (fovChanged) {
+          currentFov = THREE.MathUtils.damp(currentFov, targetFov, 9.5, rawDelta);
+          camera.fov = currentFov;
+        }
         if (Math.abs(currentOffsetPx) < 0.25 && targetOffsetPx === 0) {
           currentOffsetPx = 0;
           camera.clearViewOffset();
         } else {
           camera.setViewOffset(viewportW, viewportH, -currentOffsetPx, 0, viewportW, viewportH);
         }
+        camera.updateProjectionMatrix();
       }
 
       if (cur.isPlaying && cur.animation !== 'custom') {

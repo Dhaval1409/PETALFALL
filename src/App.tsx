@@ -75,6 +75,7 @@ import {
 import { VikikiHud } from './components/VikikiHud';
 import type { VikikiTimePreset } from './three/vikikiWorld';
 import { SakuraGrandMallExperience } from './components/SakuraGrandMallExperience';
+import { SpellboundExperience } from './components/SpellboundExperience';
 import { LobbyTopBar } from './components/LobbyTopBar';
 import { LobbyOverlay } from './components/LobbyOverlay';
 import { AboutGamePanel } from './components/AboutGamePanel';
@@ -92,6 +93,7 @@ import { GuestSignInPromptModal } from './components/GuestSignInPromptModal';
 import { SetPermanentNameModal } from './components/SetPermanentNameModal';
 import { GameLoadingScreen } from './components/GameLoadingScreen';
 import {
+  DEFAULT_MUSIC_VOLUME,
   loadSavedGraphicsSettings,
   saveGraphicsSettings,
   type GraphicsSettings,
@@ -102,6 +104,9 @@ import {
   saveTimeOfDayMode,
   type TimeOfDayMode,
 } from './three/dayNightCycle';
+
+const PETALFALL_BGM_URL =
+  'https://res.cloudinary.com/xbicmhte/video/upload/v1796730104/Petalfall_1.mp3';
 
 const INITIAL_ARENA_HUD: ArenaHudSnapshot = {
   hp: 100,
@@ -232,6 +237,11 @@ function isMallPathname(): boolean {
   return window.location.pathname.replace(/\/+$/, '') === '/mall';
 }
 
+function isSpellboundPathname(): boolean {
+  if (typeof window === 'undefined') return false;
+  return window.location.pathname.replace(/\/+$/, '').toLowerCase() === '/spellbound';
+}
+
 const INITIAL_VIKIKI_HUD: VikikiHudSnapshot = {
   zoneName: 'Shiozaki Anime Bay Slope',
   phaseLabel: 'Summer Day',
@@ -302,24 +312,43 @@ function generateRandomGuestName(): string {
   return `${prefix}-${num}`;
 }
 
-function loadGuestSession(): { active: boolean; name: string } {
+function generateGuestUid(): string {
+  return `guest_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+}
+
+function loadGuestSession(): { active: boolean; name: string; uid: string } {
   try {
     const raw = window.sessionStorage.getItem(GUEST_SESSION_STORAGE_KEY);
     if (raw) {
-      const parsed = JSON.parse(raw) as { active?: boolean; name?: string };
+      const parsed = JSON.parse(raw) as { active?: boolean; name?: string; uid?: string };
       if (parsed && typeof parsed.name === 'string' && parsed.name.trim()) {
-        return { active: Boolean(parsed.active), name: parsed.name.trim() };
+        return {
+          active: Boolean(parsed.active),
+          name: parsed.name.trim(),
+          uid:
+            typeof parsed.uid === 'string' && parsed.uid.startsWith('guest_')
+              ? parsed.uid
+              : generateGuestUid(),
+        };
       }
     }
   } catch {
     // Ignore sessionStorage errors
   }
-  return { active: false, name: generateRandomGuestName() };
+  return { active: false, name: generateRandomGuestName(), uid: generateGuestUid() };
 }
 
-function saveGuestSession(active: boolean, name: string): void {
+function saveGuestSession(active: boolean, name: string, uid: string): void {
   try {
-    window.sessionStorage.setItem(GUEST_SESSION_STORAGE_KEY, JSON.stringify({ active, name }));
+    window.sessionStorage.setItem(GUEST_SESSION_STORAGE_KEY, JSON.stringify({ active, name, uid }));
+  } catch {
+    // Ignore sessionStorage errors
+  }
+}
+
+function clearGuestSession(): void {
+  try {
+    window.sessionStorage.removeItem(GUEST_SESSION_STORAGE_KEY);
   } catch {
     // Ignore sessionStorage errors
   }
@@ -330,7 +359,7 @@ export default function App() {
   const economy = usePlayerEconomy();
   const fullscreen = useFullscreenGame(economy.showToast);
 
-  // Default landing screen is the Battle Royale Game Lobby (or /dead, /vikiki, /mall if visited directly)
+  // Default landing screen is the Battle Royale Game Lobby (or /dead, /vikiki, /mall, /spellbound if visited directly)
   const [appMode, setAppMode] = useState<AppMode>(() =>
     isDeadPathname()
       ? 'dead'
@@ -338,7 +367,9 @@ export default function App() {
         ? 'vikiki'
         : isMallPathname()
           ? 'mall'
-          : 'lobby',
+          : isSpellboundPathname()
+            ? 'spellbound'
+            : 'lobby',
   );
   const [topUpInitialTab, setTopUpInitialTab] = useState<'topup' | 'membership' | 'event' | 'orders' | 'admin'>('topup');
   const [lobbyPerspective, setLobbyPerspective] = useState<CameraPerspective>('tpp');
@@ -352,13 +383,14 @@ export default function App() {
   const [mailModalTab, setMailModalTab] = useState<MailModalTab>('inbox');
   const [mailTargetGameId, setMailTargetGameId] = useState<string>('');
 
-  // Zero-Sign-Up Guest Visitor Mode (Walk, Sit on Benches & Ride Metro only; Chat/Cycles/PVP locked)
-  const initialGuestRef = useRef<{ active: boolean; name: string } | null>(null);
+  // Zero-Sign-Up Guest Visitor Mode (Walk, Sit, Metro & Live Chat; Friends/Cycles/PVP locked; ID gone on logout)
+  const initialGuestRef = useRef<{ active: boolean; name: string; uid: string } | null>(null);
   if (!initialGuestRef.current) {
     initialGuestRef.current = loadGuestSession();
   }
   const [isGuest, setIsGuest] = useState<boolean>(initialGuestRef.current.active);
   const [guestName, setGuestName] = useState<string>(initialGuestRef.current.name);
+  const [guestUid, setGuestUid] = useState<string>(initialGuestRef.current.uid);
   const [guestPromptFeature, setGuestPromptFeature] = useState<string | null>(null);
   const isGuestActive = isGuest && !economy.user;
 
@@ -366,9 +398,9 @@ export default function App() {
     if (economy.user) {
       setIsGuest(false);
       setGuestPromptFeature(null);
-      saveGuestSession(false, guestName);
+      clearGuestSession();
     }
-  }, [economy.user, guestName]);
+  }, [economy.user]);
 
   const openGuestSignInPrompt = useCallback((featureLabel: string) => {
     if (document.pointerLockElement) {
@@ -380,8 +412,23 @@ export default function App() {
   const handleShuffleGuestName = useCallback(() => {
     const next = generateRandomGuestName();
     setGuestName(next);
-    saveGuestSession(isGuest, next);
-  }, [isGuest]);
+    saveGuestSession(isGuest, next, guestUid);
+  }, [guestUid, isGuest]);
+
+  const handleExitGuest = useCallback(() => {
+    if (document.pointerLockElement) {
+      document.exitPointerLock?.();
+    }
+    clearGuestSession();
+    setIsGuest(false);
+    setChatModalOpen(false);
+    setGuestPromptFeature(null);
+    // Wipe temporary Guest identity completely so a new session gets a brand new Guest ID & name
+    setGuestName(generateRandomGuestName());
+    setGuestUid(generateGuestUid());
+    setAppMode('lobby');
+    economy.showToast('Logged out of Guest Mode. Your temporary Guest ID is gone.');
+  }, [economy]);
 
   const [arenaHud, setArenaHud] = useState<ArenaHudSnapshot>(INITIAL_ARENA_HUD);
   const [deadHud, setDeadHud] = useState<DeadTdmHudSnapshot>(INITIAL_DEAD_TDM_HUD);
@@ -405,6 +452,7 @@ export default function App() {
   const deadCommandRef = useRef<DeadTdmCommandBridge | null>(null);
   const vikikiCommandRef = useRef<VikikiCommandBridge | null>(null);
   const lastArenaKillsRef = useRef(0);
+  const petalfallBgmRef = useRef<HTMLAudioElement | null>(null);
 
   // Safety timeout so initial boot loading screen can never get stuck
   useEffect(() => {
@@ -490,7 +538,7 @@ export default function App() {
     };
   }, [appMode, economy.isAdmin]);
 
-  // Keep browser Back/Forward synced with /dead, /vikiki, and /mall routes
+  // Keep browser Back/Forward synced with /dead, /vikiki, /mall, and /spellbound routes
   useEffect(() => {
     const onPopState = () => {
       setAppMode(
@@ -500,7 +548,9 @@ export default function App() {
             ? 'vikiki'
             : isMallPathname()
               ? 'mall'
-              : 'lobby',
+              : isSpellboundPathname()
+                ? 'spellbound'
+                : 'lobby',
       );
     };
     window.addEventListener('popstate', onPopState);
@@ -601,6 +651,11 @@ export default function App() {
     economyProfile: economy.profile,
     activeOutfitId,
     appMode,
+    guestSession: {
+      active: isGuestActive,
+      uid: guestUid,
+      displayName: guestName,
+    },
     onGrantMailRewards: economy.grantMailRewards,
     onSpendGoldForGift: economy.spendGoldForGift,
     onSyncDisplayName: economy.updateDisplayName,
@@ -742,14 +797,10 @@ export default function App() {
   );
 
   const handleOpenWorldChat = useCallback(() => {
-    if (isGuestActive) {
-      openGuestSignInPrompt('World Chat');
-      return;
-    }
     setChatModalTab('world');
     setChatTargetUid(null);
     setChatModalOpen(true);
-  }, [isGuestActive, openGuestSignInPrompt]);
+  }, []);
 
   const handleOpenDirectChat = useCallback(
     (targetUid: string) => {
@@ -801,11 +852,11 @@ export default function App() {
         openGuestSignInPrompt('Sending Gifts');
         return;
       }
-      setMailModalTab('gift');
+      setMailModalTab(economy.isAdmin ? 'admin' : 'gift');
       setMailTargetGameId(targetGameId);
       setMailModalOpen(true);
     },
-    [isGuestActive, openGuestSignInPrompt],
+    [economy.isAdmin, isGuestActive, openGuestSignInPrompt],
   );
 
   // Persist user-added outfits cleanly to localStorage
@@ -839,52 +890,71 @@ export default function App() {
     }
   }, [appMode, arenaHud.kills, economy.rewardArenaKills]);
 
-  // Enforce Beta default Squid Game green tracksuit & Coming Soon screen locks for non-admin players
+  // Enforce Beta outfit ownership & Coming Soon screen locks for non-admin players (gifted outfits remain wearable!)
   useEffect(() => {
     if (!economy.user || economy.isAdmin) return;
-    const betaOutfit = DEFAULT_OUTFITS.find((o) => o.id === DEFAULT_BETA_OUTFIT_ID);
-    if (betaOutfit && activeOutfitId !== betaOutfit.id) {
-      setActiveOutfitId(betaOutfit.id);
-      setActiveShirtSrc(betaOutfit.shirtSrc);
-      setActivePantsSrc(betaOutfit.pantsSrc);
-    }
-    setAccessories((prev) => {
-      if (
-        prev.wingStyle === 'none' &&
-        prev.capeStyle === 'none' &&
-        prev.headphoneStyle === 'none' &&
-        prev.headpieceStyle === 'none' &&
-        prev.auraStyle === 'none' &&
-        prev.shoulderStyle === 'none'
-      ) {
-        return prev;
+    const ownsActiveOutfit =
+      activeOutfitId === DEFAULT_BETA_OUTFIT_ID ||
+      economy.profile.ownedOutfits.includes(activeOutfitId);
+    if (!ownsActiveOutfit) {
+      const betaOutfit = DEFAULT_OUTFITS.find((o) => o.id === DEFAULT_BETA_OUTFIT_ID);
+      if (betaOutfit) {
+        setActiveOutfitId(betaOutfit.id);
+        setActiveShirtSrc(betaOutfit.shirtSrc);
+        setActivePantsSrc(betaOutfit.pantsSrc);
       }
-      return {
-        ...prev,
-        wingStyle: 'none',
-        capeStyle: 'none',
-        headphoneStyle: 'none',
-        headpieceStyle: 'none',
-        auraStyle: 'none',
-        shoulderStyle: 'none',
-      };
-    });
+    }
+    if (activeOutfitId === DEFAULT_BETA_OUTFIT_ID) {
+      setAccessories((prev) => {
+        if (
+          prev.wingStyle === 'none' &&
+          prev.capeStyle === 'none' &&
+          prev.headphoneStyle === 'none' &&
+          prev.headpieceStyle === 'none' &&
+          prev.auraStyle === 'none' &&
+          prev.shoulderStyle === 'none'
+        ) {
+          return prev;
+        }
+        return {
+          ...prev,
+          wingStyle: 'none',
+          capeStyle: 'none',
+          headphoneStyle: 'none',
+          headpieceStyle: 'none',
+          auraStyle: 'none',
+          shoulderStyle: 'none',
+        };
+      });
+    }
     if (equippedItem !== 'none') {
       setEquippedItem('none');
     }
-    if (appMode === 'royale' || appMode === 'topup' || appMode === 'studio' || appMode === 'vikiki') {
-      if (isVikikiPathname()) {
+    if (
+      appMode === 'royale' ||
+      appMode === 'topup' ||
+      appMode === 'vikiki' ||
+      appMode === 'spellbound'
+    ) {
+      if (isVikikiPathname() || isSpellboundPathname()) {
         window.history.replaceState({}, '', '/');
       }
       setAppMode('lobby');
     }
-  }, [economy.user, economy.isAdmin, activeOutfitId, equippedItem, appMode]);
+  }, [
+    economy.user,
+    economy.isAdmin,
+    economy.profile.ownedOutfits,
+    activeOutfitId,
+    equippedItem,
+    appMode,
+  ]);
 
-  // Also kick guest/unauthenticated visitors out of /vikiki once auth resolves
+  // Also kick guest/unauthenticated visitors out of /vikiki and /spellbound once auth resolves
   useEffect(() => {
     if (!economy.authReady) return;
-    if (!economy.isAdmin && appMode === 'vikiki') {
-      if (isVikikiPathname()) {
+    if (!economy.isAdmin && (appMode === 'vikiki' || appMode === 'spellbound')) {
+      if (isVikikiPathname() || isSpellboundPathname()) {
         window.history.replaceState({}, '', '/');
       }
       setAppMode('lobby');
@@ -913,6 +983,76 @@ export default function App() {
     return () => {
       beatEngineRef.current?.dispose();
       beatEngineRef.current = null;
+    };
+  }, []);
+
+  // Looping Petalfall background music in Lobby & Sakura City (medium-soft perceptual gain)
+  useEffect(() => {
+    if (!petalfallBgmRef.current) {
+      const audio = new Audio(PETALFALL_BGM_URL);
+      audio.loop = true;
+      audio.preload = 'auto';
+      petalfallBgmRef.current = audio;
+    }
+
+    const audio = petalfallBgmRef.current;
+    const inBgmMode =
+      appMode === 'lobby' ||
+      appMode === 'character' ||
+      appMode === 'profile' ||
+      appMode === 'studio' ||
+      appMode === 'about' ||
+      appMode === 'arena';
+    const mutedByArena = appMode === 'arena' && arenaAudioMuted;
+    const volPct = Math.max(
+      0,
+      Math.min(100, graphicsSettings.musicVolume ?? DEFAULT_MUSIC_VOLUME),
+    );
+    const shouldPlay = inBgmMode && !mutedByArena && volPct > 0;
+
+    // Gentle perceptual volume curve so 35% default sounds pleasant & medium-soft, never loud
+    audio.volume = Math.min(1, Math.pow(volPct / 100, 1.35) * 0.65);
+
+    let unlockListener: (() => void) | null = null;
+    const removeUnlockListeners = () => {
+      if (!unlockListener) return;
+      window.removeEventListener('pointerdown', unlockListener);
+      window.removeEventListener('keydown', unlockListener);
+      unlockListener = null;
+    };
+
+    if (shouldPlay) {
+      if (audio.paused) {
+        audio.play().catch(() => {
+          // Autoplay blocked until first user interaction — resume cleanly on pointer/key event
+          if (unlockListener) return;
+          unlockListener = () => {
+            removeUnlockListeners();
+            const current = petalfallBgmRef.current;
+            if (current && current.paused && current.volume > 0) {
+              current.play().catch(() => {});
+            }
+          };
+          window.addEventListener('pointerdown', unlockListener, { passive: true });
+          window.addEventListener('keydown', unlockListener, { passive: true });
+        });
+      }
+    } else if (!audio.paused) {
+      audio.pause();
+    }
+
+    return () => {
+      removeUnlockListeners();
+    };
+  }, [appMode, arenaAudioMuted, graphicsSettings.musicVolume]);
+
+  useEffect(() => {
+    return () => {
+      if (petalfallBgmRef.current) {
+        petalfallBgmRef.current.pause();
+        petalfallBgmRef.current.src = '';
+        petalfallBgmRef.current = null;
+      }
     };
   }, []);
 
@@ -953,7 +1093,13 @@ export default function App() {
 
   const handleAnimationChange = useCallback(
     (nextAnim: AnimationName) => {
-      if (!economy.isAdmin && nextAnim !== 'idle') return;
+      if (
+        !economy.isAdmin &&
+        nextAnim !== 'idle' &&
+        !economy.profile.ownedEmotes.includes(nextAnim)
+      ) {
+        return;
+      }
       setAnimation(nextAnim);
       setIsPlaying(true);
       if (nextAnim === 'batSwing' && equippedItem !== 'bat' && equippedItem !== 'scissors') {
@@ -981,7 +1127,7 @@ export default function App() {
         setEquippedItem('none');
       }
     },
-    [equippedItem, economy.isAdmin],
+    [equippedItem, economy.isAdmin, economy.profile.ownedEmotes],
   );
 
   const handleTriggerItemAction = useCallback(
@@ -1057,40 +1203,54 @@ export default function App() {
     });
   }, [selectedJoint]);
 
-  const handleSelectOutfit = useCallback((outfit: OutfitRecord) => {
-    setActiveOutfitId(outfit.id);
-    setActiveShirtSrc(outfit.shirtSrc);
-    setActivePantsSrc(outfit.pantsSrc);
-    if (outfit.presetLook) {
-      if (outfit.presetLook.bodyType) {
-        setBodyType(outfit.presetLook.bodyType);
+  const handleSelectOutfit = useCallback(
+    (outfit: OutfitRecord) => {
+      const canEquip =
+        economy.isAdmin ||
+        outfit.id === DEFAULT_BETA_OUTFIT_ID ||
+        economy.profile.ownedOutfits.includes(outfit.id);
+      if (!canEquip) {
+        economy.showToast('This outfit is locked. Claim gifts from Mail to unlock outfits!');
+        return;
       }
-      setSkinColor(outfit.presetLook.skinColor);
-      setHairStyle(outfit.presetLook.hairStyle);
-      setHairColor(outfit.presetLook.hairColor);
-      setFaceExpression(outfit.presetLook.faceExpression);
-      setAccessories((prev) => ({
-        ...prev,
-        headphoneStyle: outfit.presetLook?.headphones
-          ? prev.headphoneStyle === 'none'
-            ? 'studio'
-            : prev.headphoneStyle
-          : 'none',
-        ...(outfit.presetLook?.accessories ?? {}),
-      }));
-    }
-  }, []);
+      setActiveOutfitId(outfit.id);
+      setActiveShirtSrc(outfit.shirtSrc);
+      setActivePantsSrc(outfit.pantsSrc);
+      if (outfit.presetLook) {
+        if (outfit.presetLook.bodyType) {
+          setBodyType(outfit.presetLook.bodyType);
+        }
+        setSkinColor(outfit.presetLook.skinColor);
+        setHairStyle(outfit.presetLook.hairStyle);
+        setHairColor(outfit.presetLook.hairColor);
+        setFaceExpression(outfit.presetLook.faceExpression);
+        setAccessories((prev) => ({
+          ...prev,
+          headphoneStyle: outfit.presetLook?.headphones
+            ? prev.headphoneStyle === 'none'
+              ? 'studio'
+              : prev.headphoneStyle
+            : 'none',
+          ...(outfit.presetLook?.accessories ?? {}),
+        }));
+      }
+    },
+    [economy],
+  );
 
   const handleSelectBodyType = useCallback(
     (next: BodyType) => {
       setBodyType(next);
       if (!economy.isAdmin) {
-        // Non-admin Beta players wear the single default Squid Game green tracksuit on both Boy & Girl
-        const betaOutfit = DEFAULT_OUTFITS.find((o) => o.id === DEFAULT_BETA_OUTFIT_ID);
-        if (betaOutfit) {
-          setActiveOutfitId(betaOutfit.id);
-          setActiveShirtSrc(betaOutfit.shirtSrc);
-          setActivePantsSrc(betaOutfit.pantsSrc);
+        // Keep gifted outfit if owned, otherwise wear default Squid Game green tracksuit
+        const ownsCurrent = economy.profile.ownedOutfits.includes(activeOutfitId);
+        if (!ownsCurrent) {
+          const betaOutfit = DEFAULT_OUTFITS.find((o) => o.id === DEFAULT_BETA_OUTFIT_ID);
+          if (betaOutfit) {
+            setActiveOutfitId(betaOutfit.id);
+            setActiveShirtSrc(betaOutfit.shirtSrc);
+            setActivePantsSrc(betaOutfit.pantsSrc);
+          }
         }
         setHairStyle(next === 'girl' ? 'longWavy' : 'messyAnime');
         setFaceExpression(next === 'girl' ? 'girlSweet' : 'cool');
@@ -1194,13 +1354,19 @@ export default function App() {
 
   const handleNavigate = useCallback(
     (next: AppMode) => {
-      if (isGuestActive && next !== 'lobby' && next !== 'arena' && next !== 'about') {
+      if (
+        isGuestActive &&
+        next !== 'lobby' &&
+        next !== 'arena' &&
+        next !== 'about'
+      ) {
         const labelMap: Record<AppMode, string> = {
           lobby: 'Lobby',
           arena: 'Sakura City',
           about: 'About',
           dead: '/DEAD 40-Kill TDM',
           mall: 'Sakura Grand Mall',
+          spellbound: 'Spellbound — Voice Magic Arena',
           character: 'Character Customization',
           profile: 'Battle Profile',
           studio: 'Vault & Outfit Studio',
@@ -1211,9 +1377,19 @@ export default function App() {
         openGuestSignInPrompt(labelMap[next] ?? 'this feature');
         return;
       }
-      if (!economy.isAdmin && (next === 'royale' || next === 'topup' || next === 'studio' || next === 'vikiki')) {
+      if (
+        !economy.isAdmin &&
+        (next === 'royale' ||
+          next === 'topup' ||
+          next === 'vikiki' ||
+          next === 'spellbound')
+      ) {
         economy.showToast(
-          next === 'vikiki' ? 'Vikiki Coast City is Admin-only!' : 'Coming Soon in Public Beta!',
+          next === 'vikiki'
+            ? 'Vikiki Coast City is Admin-only!'
+            : next === 'spellbound'
+              ? 'Spellbound is Admin-only!'
+              : 'Coming Soon in Public Beta!',
         );
         return;
       }
@@ -1240,7 +1416,16 @@ export default function App() {
         if (!isMallPathname()) {
           window.history.pushState({}, '', '/mall');
         }
-      } else if (isDeadPathname() || isVikikiPathname() || isMallPathname()) {
+      } else if (next === 'spellbound') {
+        if (!isSpellboundPathname()) {
+          window.history.pushState({}, '', '/spellbound');
+        }
+      } else if (
+        isDeadPathname() ||
+        isVikikiPathname() ||
+        isMallPathname() ||
+        isSpellboundPathname()
+      ) {
         window.history.pushState({}, '', '/');
       }
       setAppMode(next);
@@ -1249,7 +1434,7 @@ export default function App() {
   );
 
   const handlePlayAsGuest = useCallback(() => {
-    saveGuestSession(true, guestName);
+    saveGuestSession(true, guestName, guestUid);
     setIsGuest(true);
     setGuestPromptFeature(null);
     const isMobileTouch =
@@ -1262,7 +1447,7 @@ export default function App() {
     setArenaMounted(false);
     setArenaSceneReady(false);
     setAppMode('arena');
-  }, [fullscreen, guestName]);
+  }, [fullscreen, guestName, guestUid]);
 
   const handleCycleTimeOfDay = useCallback(() => {
     setTimeOfDayMode((prev) => {
@@ -1296,6 +1481,7 @@ export default function App() {
       dead: 'PETALFALL /DEAD — Abandoned Hospital 40-Kill Horror TDM',
       vikiki: 'VIKIKI — 2 km × 2 km Interactive Shiozaki Coastal Open World',
       mall: 'Sakura Grand Mall (₹) — Indian Rupees Shopping & Cashier Job',
+      spellbound: 'SPELLBOUND — The Voice of Magic (1v1 Voice-Controlled Magic Arena)',
       about: 'About PETALFALL — Free 3D Browser Multiplayer Battle Arena',
       character: 'PETALFALL Character Select — Boy & Girl R15 Customization',
       profile: 'PETALFALL Battle Profile — Stats & Game ID',
@@ -1316,6 +1502,7 @@ export default function App() {
     appMode !== 'dead' &&
     appMode !== 'vikiki' &&
     appMode !== 'mall' &&
+    appMode !== 'spellbound' &&
     economy.authReady &&
     !economy.user &&
     !isGuest;
@@ -1323,6 +1510,7 @@ export default function App() {
     appMode !== 'dead' &&
     appMode !== 'vikiki' &&
     appMode !== 'mall' &&
+    appMode !== 'spellbound' &&
     economy.authReady &&
     Boolean(economy.user) &&
     economy.userDocReady &&
@@ -1368,8 +1556,8 @@ export default function App() {
               onGtaPlayerDied={gta.reportDeath}
               onGtaNearbyStealChange={setGtaNearbySteal}
               timeOfDayMode={timeOfDayMode}
-              localPlayerUid={social.myPublicProfile?.uid ?? economy.user?.uid ?? 'local'}
-              chatMessages={isGuestActive ? [] : social.globalMessages}
+              localPlayerUid={isGuestActive ? guestUid : (social.myPublicProfile?.uid ?? economy.user?.uid ?? 'local')}
+              chatMessages={social.globalMessages}
               onHudUpdate={setArenaHud}
               commandRef={arenaCommandRef}
               onReady={handleArenaSceneReady}
@@ -1388,17 +1576,14 @@ export default function App() {
             guestName={guestName}
             onGuestBlocked={openGuestSignInPrompt}
             onSignIn={() => openGuestSignInPrompt('Full Multiplayer Access')}
+            onExitGuest={handleExitGuest}
             playerLevel={social.myPublicProfile?.level ?? (economy.isAdmin ? 65 : 1)}
             gtaEnabled={effectiveGtaEnabled}
             onSendChatMessage={(text) => {
-              if (isGuestActive) {
-                openGuestSignInPrompt('Live Head Bubble Chat');
-                return;
-              }
               arenaCommandRef.current?.pushLocalChatBubble?.(text);
               void social.sendGlobalMessage(text);
             }}
-            recentChatMessages={isGuestActive ? [] : social.globalMessages}
+            recentChatMessages={social.globalMessages}
           />
           {effectiveGtaEnabled && !arenaHud.isPhotoMode && (
             <GtaHudOverlay
@@ -1445,7 +1630,8 @@ export default function App() {
                 handleOpenWorldChat();
               }}
               chatOpen={chatModalOpen}
-              allowEmotes={economy.isAdmin}
+              allowEmotes={economy.isAdmin || (!isGuestActive && economy.profile.ownedEmotes.length > 0)}
+              ownedEmotes={economy.isAdmin ? undefined : economy.profile.ownedEmotes}
               minimalMode={true}
               showLayoutEditor={true}
               drivingActive={Boolean(arenaHud.activeVehicle) && !arenaHud.isRidingMetro}
@@ -1657,6 +1843,12 @@ export default function App() {
             void economy.grantMallRewards(gold, tokens, shards, reason);
           }}
         />
+      ) : appMode === 'spellbound' && economy.isAdmin ? (
+        <SpellboundExperience
+          playerId={economy.user?.uid || social.myPublicProfile.gameId || ''}
+          playerName={displayProfile.displayName || 'Arcane Duelist'}
+          onExit={() => handleNavigate('lobby')}
+        />
       ) : (
         <Viewport3D
           animation={animation}
@@ -1693,7 +1885,11 @@ export default function App() {
       )}
 
       {/* Persistent Battle Royale Top Bar (Lobby, Character, Vault, Luck Royale, Top-Up, Profile) */}
-      {appMode !== 'arena' && appMode !== 'dead' && appMode !== 'vikiki' && appMode !== 'mall' ? (
+      {appMode !== 'arena' &&
+      appMode !== 'dead' &&
+      appMode !== 'vikiki' &&
+      appMode !== 'mall' &&
+      appMode !== 'spellbound' ? (
         !needsAuthGate && (
           <LobbyTopBar
           appMode={appMode}
@@ -1728,6 +1924,7 @@ export default function App() {
           onCycleTimeOfDay={handleCycleTimeOfDay}
           onSignIn={() => void economy.signInWithGoogle()}
           onSignOut={() => void economy.signOutUser()}
+          onExitGuest={handleExitGuest}
           onOpenAdminPanel={() => {
             if (!economy.isAdmin) return;
             setAdminDashboardOpen(true);
@@ -1941,7 +2138,13 @@ export default function App() {
           onSignIn={() => void economy.signInWithGoogle()}
           onToast={economy.showToast}
           onPlayLobbyEmote={(anim) => {
-            if (!economy.isAdmin && anim !== 'idle') return;
+            if (
+              !economy.isAdmin &&
+              anim !== 'idle' &&
+              !economy.profile.ownedEmotes.includes(anim)
+            ) {
+              return;
+            }
             setAnimation(anim);
             setIsPlaying(true);
           }}
@@ -1951,8 +2154,8 @@ export default function App() {
               openGuestSignInPrompt('Vault & Outfit Studio');
               return;
             }
-            if (!economy.isAdmin) {
-              economy.showToast('Coming Soon in Public Beta!');
+            if (!economy.isAdmin && tab === 'items') {
+              economy.showToast('Weapons Armory is Coming Soon in Public Beta!');
               return;
             }
             setActiveTab(tab);
@@ -2005,6 +2208,17 @@ export default function App() {
             }
             handleNavigate('mall');
           }}
+          onStartSpellbound={() => {
+            if (isGuestActive) {
+              openGuestSignInPrompt('Spellbound — Voice Magic Arena');
+              return;
+            }
+            if (!economy.isAdmin) {
+              economy.showToast('Spellbound is Admin-only!');
+              return;
+            }
+            handleNavigate('spellbound');
+          }}
           lobbyPerspective={lobbyPerspective}
           onChangeLobbyPerspective={setLobbyPerspective}
         />
@@ -2053,9 +2267,9 @@ export default function App() {
           allOutfits={allOutfits}
           activeOutfitId={activeOutfitId}
           onPreviewOutfit={(outfit) => {
-            if (!economy.isAdmin) return;
+            if (!economy.isAdmin && !economy.profile.ownedOutfits.includes(outfit.id)) return;
             handleSelectOutfit(outfit);
-            economy.showToast(`Previewing ${outfit.name}`);
+            economy.showToast(`Equipped ${outfit.name}`);
           }}
           onOpenDirectChat={handleOpenDirectChat}
           onOpenSendGift={handleOpenSendGift}
@@ -2099,6 +2313,12 @@ export default function App() {
           isAdmin={economy.isAdmin}
           onClose={() => setMailModalOpen(false)}
           onSignIn={() => void economy.signInWithGoogle()}
+          onOpenVault={(tab) => {
+            setMailModalOpen(false);
+            setActiveTab(tab ?? 'outfits');
+            setDockCollapsed(false);
+            setAppMode('studio');
+          }}
         />
       )}
 
@@ -2150,14 +2370,15 @@ export default function App() {
       {/* SCREEN 4: VAULT / CHARACTER INVENTORY */}
       {appMode === 'studio' && (
         <>
-          {/* Compact Right-Stage Camera & Rig Utility Strip (below TopBar) */}
-          <div className="fixed top-16 right-4 z-20 hidden lg:flex items-center gap-1.5">
+          {/* Compact Right-Stage Camera & Spin Utility Strip (visible on all viewports above the right-half character preview) */}
+          <div className="fixed top-[54px] right-2 sm:right-4 z-20 flex items-center gap-1 sm:gap-1.5">
             <nav
               aria-label="Camera presets"
-              className="flex items-center gap-1 p-1 rounded-[4px] border bg-[#0e121e]/92 border-white/12 text-slate-300"
+              className="flex items-center gap-0.5 sm:gap-1 p-0.5 sm:p-1 rounded-[4px] border bg-[#0e121e]/92 border-white/12 text-slate-300"
             >
               {CAMERA_BUTTONS.map((cam) => {
                 const active = cameraPreset === cam.id;
+                const hideOnSmall = cam.id === 'side' || cam.id === 'legsClose';
                 return (
                   <button
                     key={cam.id}
@@ -2166,7 +2387,9 @@ export default function App() {
                       setCameraPreset(cam.id);
                       setCameraRequestNonce((n) => n + 1);
                     }}
-                    className={`px-2 py-1 rounded-[3px] text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                    className={`px-1.5 sm:px-2 py-1 rounded-[3px] text-[10px] sm:text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                      hideOnSmall ? 'hidden lg:inline-flex' : ''
+                    } ${
                       active
                         ? 'bg-[#f5b700] text-slate-950'
                         : 'hover:bg-white/[0.08] hover:text-white'
@@ -2178,29 +2401,31 @@ export default function App() {
               })}
             </nav>
 
-            <button
-              type="button"
-              onClick={() => setShowBones((b) => !b)}
-              className={`flex items-center gap-1 px-2.5 py-1.5 rounded-[4px] border text-[11px] font-semibold transition-colors cursor-pointer ${
-                showBones
-                  ? 'bg-sky-500 text-slate-950 border-sky-400'
-                  : 'bg-[#0e121e]/92 border-white/12 text-slate-200 hover:bg-[#1a2233]'
-              }`}
-            >
-              <Bone className="w-3.5 h-3.5" />
-              <span>Bones</span>
-            </button>
+            {economy.isAdmin && (
+              <button
+                type="button"
+                onClick={() => setShowBones((b) => !b)}
+                className={`hidden md:flex items-center gap-1 px-2.5 py-1.5 rounded-[4px] border text-[11px] font-semibold transition-colors cursor-pointer ${
+                  showBones
+                    ? 'bg-sky-500 text-slate-950 border-sky-400'
+                    : 'bg-[#0e121e]/92 border-white/12 text-slate-200 hover:bg-[#1a2233]'
+                }`}
+              >
+                <Bone className="w-3.5 h-3.5" />
+                <span>Bones</span>
+              </button>
+            )}
 
             <button
               type="button"
               onClick={() => setTurntableSpin((s) => !s)}
-              className={`flex items-center gap-1 px-2.5 py-1.5 rounded-[4px] border text-[11px] font-semibold transition-colors cursor-pointer ${
+              className={`flex items-center gap-1 px-2 sm:px-2.5 py-1 sm:py-1.5 rounded-[4px] border text-[10px] sm:text-[11px] font-semibold transition-colors cursor-pointer ${
                 turntableSpin
                   ? 'bg-[#f5b700] text-slate-950 border-amber-400'
                   : 'bg-[#0e121e]/92 border-white/12 text-slate-200 hover:bg-[#1a2233]'
               }`}
             >
-              <RotateCw className="w-3.5 h-3.5" />
+              <RotateCw className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
               <span>Spin</span>
             </button>
           </div>
@@ -2282,8 +2507,9 @@ export default function App() {
             turntableSpin={turntableSpin}
             onToggleTurntable={() => setTurntableSpin((s) => !s)}
             ownedOutfits={economy.profile.ownedOutfits}
+            ownedEmotes={economy.profile.ownedEmotes}
             isAdmin={economy.isAdmin}
-            onOpenRoyale={() => handleNavigate('royale')}
+            onOpenRoyale={economy.isAdmin ? () => handleNavigate('royale') : undefined}
           />
         </>
       )}
@@ -2403,6 +2629,7 @@ export default function App() {
             appMode !== 'dead' &&
             appMode !== 'vikiki' &&
             appMode !== 'mall' &&
+            appMode !== 'spellbound' &&
             (!economy.authReady || (!lobbySceneReady && appMode !== 'arena'))) ||
           (appMode === 'arena' && !arenaSceneReady) ||
           (appMode === 'dead' && !deadSceneReady) ||

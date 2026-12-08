@@ -11,6 +11,7 @@ import {
   Flame,
   Lock,
   LogIn,
+  LogOut,
   Map as MapIcon,
   MessageCircle,
   Paintbrush,
@@ -59,6 +60,7 @@ interface ArenaHudProps {
   guestName?: string;
   onGuestBlocked?: (featureLabel: string) => void;
   onSignIn?: () => void;
+  onExitGuest?: () => void;
   playerLevel: number;
   gtaEnabled?: boolean;
   onSendChatMessage?: (text: string) => void;
@@ -140,6 +142,7 @@ export function ArenaHud({
   guestName = 'Guest',
   onGuestBlocked,
   onSignIn,
+  onExitGuest,
   playerLevel,
   gtaEnabled = false,
   onSendChatMessage,
@@ -257,10 +260,6 @@ export function ArenaHud({
       }
       if (e.key === '/') {
         e.preventDefault();
-        if (isGuest) {
-          onGuestBlocked?.('Live Head Bubble Chat');
-          return;
-        }
         setMapOpen(false);
         setGarageOpen(false);
         if (document.pointerLockElement) {
@@ -764,10 +763,6 @@ export function ArenaHud({
             <button
               type="button"
               onClick={() => {
-                if (isGuest) {
-                  onGuestBlocked?.('Live Head Bubble Chat');
-                  return;
-                }
                 setBubbleChatOpen((prev) => {
                   const next = !prev;
                   if (next) {
@@ -777,23 +772,17 @@ export function ArenaHud({
                   return next;
                 });
               }}
-              title={isGuest ? 'Sign in to use Live Chat' : 'Roblox-Style Head Bubble Chat [/]'}
+              title="Roblox-Style Head Bubble Chat [/]"
               className={`flex items-center gap-1.5 rounded-full border font-bold shadow-[0_4px_12px_rgba(0,0,0,0.45)] cursor-pointer active:scale-95 transition ${
                 isTouch ? 'h-8 px-2.5 text-[10.5px]' : 'h-8 px-3 text-[11px]'
               } ${
                 bubbleChatOpen
                   ? 'bg-white text-slate-950 border-white'
-                  : isGuest
-                    ? 'bg-[#0b1120]/75 hover:bg-[#152038] border-amber-300/35 text-slate-200'
-                    : 'bg-[#0b1120]/82 hover:bg-[#152038] border-white/30 text-white'
+                  : 'bg-[#0b1120]/82 hover:bg-[#152038] border-white/30 text-white'
               }`}
             >
-              {isGuest ? (
-                <Lock className="w-3 h-3 shrink-0 text-amber-300" />
-              ) : (
-                <MessageCircle className={`w-3.5 h-3.5 shrink-0 ${bubbleChatOpen ? 'text-slate-900' : 'text-sky-300'}`} />
-              )}
-              <span>{bubbleChatOpen ? 'Close Chat' : isTouch ? 'Chat' : isGuest ? 'Chat' : 'Chat [/]'}</span>
+              <MessageCircle className={`w-3.5 h-3.5 shrink-0 ${bubbleChatOpen ? 'text-slate-900' : 'text-sky-300'}`} />
+              <span>{bubbleChatOpen ? 'Close Chat' : isTouch ? 'Chat' : 'Chat [/]'}</span>
             </button>
 
             {!hud.inPvpZone && !hud.isRidingMetro && !hud.isCycleTransitioning && (
@@ -970,6 +959,17 @@ export function ArenaHud({
                 <LogIn className="w-2.5 h-2.5 shrink-0" />
                 <span>Sign In</span>
               </button>
+              {onExitGuest && (
+                <button
+                  type="button"
+                  onClick={() => onExitGuest()}
+                  title="Log out Guest (temporary Guest ID will be lost)"
+                  className="pointer-events-auto inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-rose-500/25 hover:bg-rose-500/45 border border-rose-300/40 text-rose-100 font-bold text-[9.5px] sm:text-[10.5px] cursor-pointer active:scale-95 transition whitespace-nowrap"
+                >
+                  <LogOut className="w-2.5 h-2.5 shrink-0" />
+                  <span className="hidden sm:inline">Log Out</span>
+                </button>
+              )}
             </>
           ) : (
             <>

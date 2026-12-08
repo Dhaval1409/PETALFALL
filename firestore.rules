@@ -307,6 +307,7 @@ service cloud.firestore {
         data.keys().hasOnly([
           'mailId', 'recipientUid', 'senderUid', 'senderName', 'category',
           'title', 'body', 'rewardGold', 'rewardDiamonds',
+          'rewardOutfitId', 'rewardEmoteId',
           'isRead', 'isClaimed', 'createdAt', 'updatedAt'
         ]) &&
         isValidId(data.mailId) && data.mailId == mailId && data.mailId.size() <= 64 &&
@@ -318,6 +319,8 @@ service cloud.firestore {
         data.body is string && data.body.size() >= 1 && data.body.size() <= 500 &&
         data.rewardGold is number && data.rewardGold >= 0 && data.rewardGold <= 100000 &&
         data.rewardDiamonds is number && data.rewardDiamonds >= 0 && data.rewardDiamonds <= 10000 &&
+        (!('rewardOutfitId' in data) || (data.rewardOutfitId is string && data.rewardOutfitId.size() >= 1 && data.rewardOutfitId.size() <= 64)) &&
+        (!('rewardEmoteId' in data) || (data.rewardEmoteId is string && data.rewardEmoteId.size() >= 1 && data.rewardEmoteId.size() <= 64)) &&
         data.isRead is bool &&
         data.isClaimed is bool &&
         data.createdAt is timestamp &&
@@ -507,14 +510,18 @@ service cloud.firestore {
               incoming().senderUid == 'system_hq' &&
               incoming().category in ['system', 'reward'] &&
               incoming().rewardGold <= 1500 &&
-              incoming().rewardDiamonds <= 50
+              incoming().rewardDiamonds <= 50 &&
+              !('rewardOutfitId' in incoming()) &&
+              !('rewardEmoteId' in incoming())
             ) ||
             (
               incoming().senderUid == request.auth.uid &&
               request.auth.uid != userId &&
               incoming().category in ['friend', 'gift'] &&
               incoming().rewardGold <= 500 &&
-              incoming().rewardDiamonds == 0
+              incoming().rewardDiamonds == 0 &&
+              !('rewardOutfitId' in incoming()) &&
+              !('rewardEmoteId' in incoming())
             )
           );
 

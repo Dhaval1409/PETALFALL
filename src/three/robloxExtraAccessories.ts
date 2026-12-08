@@ -2303,6 +2303,119 @@ export function buildHeadpiece(style: Exclude<HeadpieceStyle, 'none'>): Animated
     group.add(bridge);
   } else if (style === 'squidGuardSquare' || style === 'squidGuardTriangle' || style === 'squidGuardCircle') {
     buildSquidGuardHeadpiece({ group, trackGeo, trackMat, texs }, style);
+  } else if (style === 'santaHat') {
+    // Cozy Festive Crimson Santa Hat with Fluffy White Fleece Brim Cuff & 3D White Snowflake Tip Charm!
+    const velvetRedMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0xb91c1c,
+        roughness: 0.78,
+        metalness: 0.04,
+      }),
+    );
+    const deepRedShadeMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0x8f1419,
+        roughness: 0.84,
+        metalness: 0.04,
+      }),
+    );
+    const fluffyWhiteMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0xf8fafc,
+        roughness: 0.92,
+        metalness: 0.0,
+      }),
+    );
+    const snowflakeMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0xf1f5f9,
+        emissive: 0xcbd5e1,
+        emissiveIntensity: 0.35,
+        roughness: 0.32,
+        metalness: 0.15,
+      }),
+    );
+
+    const hatGroup = new THREE.Group();
+    hatGroup.position.set(0, 0.92, -0.02);
+    hatGroup.rotation.x = -0.1;
+    group.add(hatGroup);
+
+    // 1. Thick Plush Fluffy White Fleece Brim Cuff encircling the head over hair
+    const brimBase = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.67, 0.155, 14, 32)), fluffyWhiteMat);
+    brimBase.rotation.x = Math.PI / 2;
+    brimBase.scale.set(1.04, 1.08, 0.92);
+    hatGroup.add(brimBase);
+
+    const puffGeo = trackGeo(new THREE.SphereGeometry(0.145, 10, 10));
+    for (let i = 0; i < 16; i++) {
+      const a = (i / 16) * Math.PI * 2;
+      const puff = new THREE.Mesh(puffGeo, fluffyWhiteMat);
+      const rX = 0.69 + (i % 2 === 0 ? 0.02 : -0.02);
+      const rZ = 0.72 + (i % 2 === 1 ? 0.02 : -0.02);
+      puff.position.set(Math.cos(a) * rX, (i % 2 === 0 ? 0.025 : -0.025), Math.sin(a) * rZ);
+      puff.scale.set(1.12, 0.88 + (i % 3) * 0.08, 1.12);
+      hatGroup.add(puff);
+    }
+
+    // 2. Sculpted Curved Crimson Santa Cap tapering smoothly up & drooping to the right side (+X)
+    const domeBase = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.65, 22, 16, 0, Math.PI * 2, 0, Math.PI * 0.56)), velvetRedMat);
+    domeBase.position.set(0, 0.06, 0);
+    domeBase.scale.set(1.03, 1.06, 1.06);
+    hatGroup.add(domeBase);
+
+    // Curved tapering tail along a natural drooping CatmullRom arc to the right
+    const tailPts = [
+      new THREE.Vector3(0.0, 0.42, 0.0),
+      new THREE.Vector3(0.16, 0.74, -0.04),
+      new THREE.Vector3(0.48, 0.84, -0.06),
+      new THREE.Vector3(0.8, 0.62, -0.02),
+      new THREE.Vector3(0.95, 0.24, 0.04),
+      new THREE.Vector3(1.03, -0.02, 0.08),
+    ];
+    const tailCurve = new THREE.CatmullRomCurve3(tailPts);
+    const segs = 14;
+    for (let i = 0; i < segs; i++) {
+      const t0 = i / segs;
+      const t1 = (i + 1) / segs;
+      const p0 = tailCurve.getPoint(t0);
+      const p1 = tailCurve.getPoint(t1);
+      const mid = p0.clone().add(p1).multiplyScalar(0.5);
+      const dir = p1.clone().sub(p0);
+      const len = dir.length();
+      const rBottom = 0.54 * Math.pow(1 - t0, 0.88) + 0.035;
+      const rTop = 0.54 * Math.pow(1 - t1, 0.88) + 0.03;
+      const segGeo = trackGeo(new THREE.CylinderGeometry(rTop, rBottom, len + 0.045, 16));
+      const segMesh = new THREE.Mesh(segGeo, i % 3 === 1 ? deepRedShadeMat : velvetRedMat);
+      segMesh.position.copy(mid);
+      segMesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize());
+      hatGroup.add(segMesh);
+    }
+
+    // 3. Crisp 3D 6-Point White Snowflake Charm dangling from the curved tip!
+    const flakePivot = new THREE.Group();
+    flakePivot.position.set(1.05, -0.08, 0.1);
+    hatGroup.add(flakePivot);
+
+    const coreSphere = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.06, 10, 10)), snowflakeMat);
+    flakePivot.add(coreSphere);
+    const armGeo = trackGeo(new THREE.BoxGeometry(0.042, 0.36, 0.042));
+    const barbGeo = trackGeo(new THREE.BoxGeometry(0.028, 0.11, 0.028));
+    for (let i = 0; i < 3; i++) {
+      const arm = new THREE.Mesh(armGeo, snowflakeMat);
+      arm.rotation.z = (i * Math.PI) / 3;
+      flakePivot.add(arm);
+    }
+    for (let i = 0; i < 6; i++) {
+      const ang = (i * Math.PI) / 3;
+      for (const side of [-1, 1]) {
+        const barb = new THREE.Mesh(barbGeo, snowflakeMat);
+        barb.position.set(Math.sin(ang) * 0.115, Math.cos(ang) * 0.115, 0);
+        barb.rotation.z = -ang + side * 0.72;
+        flakePivot.add(barb);
+      }
+    }
+    orbitingStars.push(flakePivot);
   }
 
   return {
@@ -2332,6 +2445,12 @@ export function buildHeadpiece(style: Exclude<HeadpieceStyle, 'none'>): Animated
         // Gentle wind sway on hanging white cloth strips around the bamboo straw hat
         for (let i = 0; i < orbitingStars.length; i++) {
           orbitingStars[i].rotation.x = 0.08 + Math.sin(t * 2.8 + i * 0.7) * 0.12;
+        }
+      } else if (style === 'santaHat') {
+        // Playful gentle snowflake charm jingle & spin at the tip of the Santa hat
+        for (let i = 0; i < orbitingStars.length; i++) {
+          orbitingStars[i].rotation.z = Math.sin(t * 3.1) * 0.16;
+          orbitingStars[i].rotation.y = Math.sin(t * 1.6) * 0.42;
         }
       } else {
         for (let i = 0; i < orbitingStars.length; i++) {

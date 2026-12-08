@@ -184,6 +184,8 @@ export const STARTER_OWNED_EMOTES: EmoteName[] = [
 ];
 
 export const ALL_UNLOCKABLE_OUTFITS: string[] = [
+  'lipstick-kiss-suit',
+  'christmas-santa-knit',
   'crimson-arcane-overlord',
   'money-heist-robber',
   'akatsuki-rogue',
@@ -224,6 +226,7 @@ export const ALL_UNLOCKABLE_WINGS: WingStyle[] = [
 
 export const ALL_UNLOCKABLE_HEADPIECES: HeadpieceStyle[] = [
   'none',
+  'santaHat',
   'crimsonArcaneCrown',
   'daliMaskHood',
   'akatsukiStrawHat',

@@ -14,6 +14,11 @@ import {
   getPetalfallZoneName,
   isInPetalfallDistrict,
 } from './petalfallDistrict';
+import {
+  SAKURA_CHRISTMAS_EVENT_ACTIVE,
+  buildSakuraChristmasEvent,
+  createSakuraSnowGroundTexture,
+} from './sakuraChristmasEvent';
 
 export interface SakuraStationInfo {
   id: string;
@@ -473,7 +478,15 @@ export function buildSakuraWorld(maxAniso = 4): SakuraWorld {
       h.scale.set(rg(110, 190), rg(40, 85), rg(50, 80));
       backdrop.push(h);
     }
-    ns(mesh(holeGeo(-2500, 2500, -2500, 2500), M(0x16301f, 1), 0, -0.3, 0));
+    ns(
+      mesh(
+        holeGeo(-2500, 2500, -2500, 2500),
+        M(SAKURA_CHRISTMAS_EVENT_ACTIVE ? 0xdbe7f5 : 0x16301f, 1),
+        0,
+        -0.3,
+        0,
+      ),
+    );
   }
 
   let PANO = false;
@@ -542,9 +555,17 @@ export function buildSakuraWorld(maxAniso = 4): SakuraWorld {
   gT.wrapS = THREE.RepeatWrapping;
   gT.wrapT = THREE.RepeatWrapping;
   gT.repeat.set(0.15625, 0.15625);
-  const groundMat = new THREE.MeshStandardMaterial({ map: gT, roughness: 1 });
+  const snowGroundTex = SAKURA_CHRISTMAS_EVENT_ACTIVE
+    ? createSakuraSnowGroundTexture(maxAniso)
+    : null;
+  const groundMat = new THREE.MeshStandardMaterial({
+    map: snowGroundTex ?? gT,
+    roughness: SAKURA_CHRISTMAS_EVENT_ACTIVE ? 0.92 : 1,
+  });
   mesh(holeGeo(-480, 330, -335, 325), groundMat, 0, 0, 0);
-  loadInto(groundMat, 'grass_night', [0.125, 0.125], 0.14);
+  if (!SAKURA_CHRISTMAS_EVENT_ACTIVE) {
+    loadInto(groundMat, 'grass_night', [0.125, 0.125], 0.14);
+  }
 
   type RoadDef = [number, number, number, number, string?];
   const ROADS: RoadDef[] = [
@@ -3297,11 +3318,18 @@ export function buildSakuraWorld(maxAniso = 4): SakuraWorld {
   // ================= BUILD PETALFALL MEMORIAL DISTRICT (STORY EXPANSION) =================
   const petalfallDistrict = buildPetalfallDistrict(ctx);
 
+  // ================= TEMPORARY SEASONAL CHRISTMAS SNOW & TREE EVENT =================
+  const christmasEvent = SAKURA_CHRISTMAS_EVENT_ACTIVE
+    ? buildSakuraChristmasEvent(root, addC)
+    : null;
+
   // ---------- flush Sakura trees ----------
   {
     const tr: InstSpec[] = [];
     const cr: InstSpec[] = [];
-    const PP = [0xffc2d9, 0xffb0cc, 0xff9fc0, 0xffd6e6, 0xf9a8c9, 0xffe4ee];
+    const PP = SAKURA_CHRISTMAS_EVENT_ACTIVE
+      ? [0xf8fafc, 0xeef5ff, 0xffe4ee, 0xf1f5f9, 0xffd6e6, 0xffffff]
+      : [0xffc2d9, 0xffb0cc, 0xff9fc0, 0xffd6e6, 0xf9a8c9, 0xffe4ee];
     const pk = () => PP[(rr() * 6) | 0];
     TREES.forEach(({ x, z, s }) => {
       tr.push({ x, y: 2.1 * s, z, sx: 0.34 * s, sy: 4.2 * s, sz: 0.34 * s, c: 0x5a3a28 });
@@ -3645,6 +3673,21 @@ export function buildSakuraWorld(maxAniso = 4): SakuraWorld {
       defaultPitch: -0.05,
       defaultDist: 4.4,
     },
+    ...(christmasEvent
+      ? [
+          {
+            id: 'christmas-tree-photo',
+            name: 'Christmas Tree Plaza',
+            subtitle: 'Holiday Snow & Gift Tree',
+            x: christmasEvent.treePosition.x + 6.4,
+            y: 0.12,
+            z: christmasEvent.treePosition.z - 5.2,
+            playerYaw: 0.65,
+            defaultPitch: -0.14,
+            defaultDist: 5.4,
+          },
+        ]
+      : []),
   ];
 
   {
@@ -4580,6 +4623,7 @@ export function buildSakuraWorld(maxAniso = 4): SakuraWorld {
 
     // Smooth real-time Day <-> Night visual crossfade (pano_day_fuji <-> pano_night_fuji)
     const dayFactor = options?.dayFactor ?? 0;
+    christmasEvent?.update(dt, elapsed, camPos.x, camPos.z, dayFactor, animLevel);
     skyDay.visible = dayFactor > 0.01;
     skyDayMat.opacity = dayFactor;
     sky.visible = dayFactor < 0.995;
@@ -4784,6 +4828,8 @@ export function buildSakuraWorld(maxAniso = 4): SakuraWorld {
     update,
     drawMinimap,
     dispose: () => {
+      christmasEvent?.dispose();
+      snowGroundTex?.dispose();
       petalfallDistrict.dispose();
       ctx.dispose();
     },

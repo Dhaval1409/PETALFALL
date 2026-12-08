@@ -10,6 +10,7 @@ export type AppMode =
   | 'dead'
   | 'vikiki'
   | 'mall'
+  | 'spellbound'
   | 'profile'
   | 'about';
 

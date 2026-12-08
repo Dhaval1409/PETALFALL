@@ -28,7 +28,7 @@ import {
   Zap,
 } from 'lucide-react';
 import type { ArenaWeaponId } from '../types/arena';
-import type { AnimationName } from '../types/rig';
+import { EMOTE_CATALOG, type AnimationName } from '../types/rig';
 import {
   mobileDriveInput,
   mobileInput,
@@ -64,6 +64,7 @@ export interface MobileControlsProps {
   chatOpen?: boolean;
   chatUnread?: number;
   allowEmotes?: boolean;
+  ownedEmotes?: string[];
   minimalMode?: boolean;
   showLayoutEditor?: boolean;
   onOpenGraphicsSettings?: () => void;
@@ -944,6 +945,7 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
   chatOpen = false,
   chatUnread = 0,
   allowEmotes = true,
+  ownedEmotes,
   minimalMode = true,
   showLayoutEditor = true,
   onOpenGraphicsSettings,
@@ -1187,15 +1189,21 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
                 </RoundBtn>
 
                 {emoteOpen && !editing && (
-                  <div className="flex items-center gap-1 rounded-full bg-[#1a1c20]/90 border border-white/25 p-1 shadow-xl">
-                    {(
-                      [
-                        { id: 'wave', icon: '👋', label: 'Wave' },
-                        { id: 'dance', icon: '💃', label: 'Dance' },
-                        { id: 'fly', icon: '🦸', label: 'Fly' },
-                        { id: 'backflip', icon: '🤸', label: 'Backflip' },
-                        { id: 'siuuu', icon: '⚽', label: 'Siuuu' },
-                      ] as Array<{ id: AnimationName; icon: string; label: string }>
+                  <div className="flex items-center gap-1 rounded-full bg-[#1a1c20]/90 border border-white/25 p-1 shadow-xl max-w-[70vw] overflow-x-auto">
+                    {(ownedEmotes
+                      ? EMOTE_CATALOG.filter((e) => ownedEmotes.includes(e.id)).map((e) => ({
+                          id: e.id as AnimationName,
+                          icon: e.label.slice(0, 4),
+                          label: e.label,
+                          isText: true,
+                        }))
+                      : [
+                          { id: 'wave' as AnimationName, icon: '👋', label: 'Wave', isText: false },
+                          { id: 'dance' as AnimationName, icon: '💃', label: 'Dance', isText: false },
+                          { id: 'fly' as AnimationName, icon: '🦸', label: 'Fly', isText: false },
+                          { id: 'backflip' as AnimationName, icon: '🤸', label: 'Backflip', isText: false },
+                          { id: 'siuuu' as AnimationName, icon: '⚽', label: 'Siuuu', isText: false },
+                        ]
                     ).map((em) => (
                       <RoundBtn
                         key={em.id}
@@ -1208,7 +1216,9 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
                           setEmoteOpen(false);
                         }}
                       >
-                        <span className="text-sm leading-none">{em.icon}</span>
+                        <span className={em.isText ? 'text-[9px] font-bold leading-none px-0.5' : 'text-sm leading-none'}>
+                          {em.icon}
+                        </span>
                       </RoundBtn>
                     ))}
                     <RoundBtn

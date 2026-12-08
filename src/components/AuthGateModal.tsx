@@ -121,8 +121,9 @@ export function AuthGateModal({
             </button>
 
             <p className="text-[10.5px] text-slate-400 leading-snug">
-              Guests can walk around Sakura City, sit on benches &amp; ride the metro. Sign in
-              anytime to unlock Chat, Cycles, Photo Mode &amp; PVP.
+              Guests can walk around Sakura City, sit on benches, ride the metro &amp; chat live
+              (guest ID disappears on logout). Sign in anytime to add Friends, ride Cycles, use Photo
+              Mode &amp; enter PVP.
             </p>
           </div>
         </div>

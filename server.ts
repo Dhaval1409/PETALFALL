@@ -9,8 +9,10 @@ import { verifyFirebaseIdToken } from './server/gta/authVerify';
 import { PlayerDirectoryStore } from './server/admin/playerDirectoryStore';
 import { MallStore } from './server/mall/mallStore';
 import { registerMallRoutes } from './server/mall/mallRoutes';
+import { registerSpellboundRoutes } from './server/spellbound/spellboundServer';
 import type { GtaClientMessage, GtaServerMessage } from './src/types/gta';
 import type { MallClientWsMessage, MallRemotePlayer, MallServerWsMessage } from './src/types/mall';
+import type { GlobalChatMessage } from './src/types/social';
 
 const PORT = Number(process.env.PORT || 3000);
 const IS_PROD = process.env.NODE_ENV === 'production';
@@ -63,6 +65,8 @@ async function startServer(): Promise<void> {
   const server = http.createServer(app);
   const wss = new WebSocketServer({ noServer: true });
   const mallWss = new WebSocketServer({ noServer: true });
+  const spellboundWss = new WebSocketServer({ noServer: true });
+  const chatWss = new WebSocketServer({ noServer: true });
 
   server.on('upgrade', (request, socket, head) => {
     const pathname = (request.url || '').split('?')[0];
@@ -73,6 +77,14 @@ async function startServer(): Promise<void> {
     } else if (pathname === '/ws/mall') {
       mallWss.handleUpgrade(request, socket, head, (ws) => {
         mallWss.emit('connection', ws, request);
+      });
+    } else if (pathname === '/ws/spellbound') {
+      spellboundWss.handleUpgrade(request, socket, head, (ws) => {
+        spellboundWss.emit('connection', ws, request);
+      });
+    } else if (pathname === '/ws/chat') {
+      chatWss.handleUpgrade(request, socket, head, (ws) => {
+        chatWss.emit('connection', ws, request);
       });
     } else {
       socket.destroy();
@@ -198,6 +210,92 @@ async function startServer(): Promise<void> {
   // REST API: Sakura Grand Mall (Indian Rupees Shopping + Cashier + Quests)
   // =========================================================================
   registerMallRoutes(app, mallStore);
+
+  // =========================================================================
+  // REST & WebSocket: SPELLBOUND — THE VOICE OF MAGIC (1v1 PvP & Leaderboard)
+  // =========================================================================
+  registerSpellboundRoutes(app, spellboundWss);
+
+  // =========================================================================
+  // WebSocket Server (/ws/chat): Live World Chat Relay (Signed-In + Guests)
+  // =========================================================================
+  const globalChatHistory: GlobalChatMessage[] = [];
+  const lastChatSentBySocket = new WeakMap<WebSocket, number>();
+
+  chatWss.on('connection', (ws) => {
+    if (ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify({ type: 'chat:history', messages: globalChatHistory }));
+    }
+
+    ws.on('message', (raw) => {
+      try {
+        const textRaw = typeof raw === 'string' ? raw : raw.toString('utf8');
+        if (textRaw.length > 2048) return;
+        const payload = JSON.parse(textRaw) as {
+          type?: string;
+          message?: Partial<GlobalChatMessage>;
+        };
+        if (!payload || payload.type !== 'chat:send' || !payload.message) return;
+
+        const now = Date.now();
+        const prevSent = lastChatSentBySocket.get(ws) ?? 0;
+        if (now - prevSent < 380) return;
+        lastChatSentBySocket.set(ws, now);
+
+        const m = payload.message;
+        const cleanText =
+          typeof m.text === 'string' ? m.text.replace(/\s+/g, ' ').trim().slice(0, 240) : '';
+        if (!cleanText) return;
+
+        const cleanUid =
+          typeof m.senderUid === 'string' && m.senderUid.trim()
+            ? m.senderUid.trim().replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64)
+            : `guest_${now}`;
+        const cleanName =
+          typeof m.senderName === 'string' && m.senderName.trim()
+            ? m.senderName.trim().slice(0, 32)
+            : 'Guest';
+        const cleanGameId =
+          typeof m.senderGameId === 'string' && m.senderGameId.trim()
+            ? m.senderGameId.trim().slice(0, 24)
+            : 'GUEST';
+        const cleanId =
+          typeof m.messageId === 'string' && m.messageId.trim()
+            ? m.messageId.trim().replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64)
+            : `wmsg_${now}_${Math.random().toString(36).slice(2, 7)}`;
+
+        if (globalChatHistory.some((existing) => existing.messageId === cleanId)) {
+          return;
+        }
+
+        const msg: GlobalChatMessage = {
+          messageId: cleanId,
+          channel: 'world',
+          senderUid: cleanUid,
+          senderGameId: cleanGameId,
+          senderName: cleanName,
+          senderLevel: Math.max(1, Math.min(99, Number(m.senderLevel) || 1)),
+          senderIsAdmin: Boolean(m.senderIsAdmin),
+          text: cleanText,
+          createdAtMs: typeof m.createdAtMs === 'number' && Number.isFinite(m.createdAtMs) ? m.createdAtMs : now,
+        };
+
+        globalChatHistory.push(msg);
+        if (globalChatHistory.length > 80) {
+          globalChatHistory.splice(0, globalChatHistory.length - 80);
+        }
+
+        const out = JSON.stringify({ type: 'chat:message', message: msg });
+        for (const client of chatWss.clients) {
+          if (client.readyState === WebSocket.OPEN) {
+            client.send(out);
+          }
+        }
+      } catch {
+        // Ignore malformed chat frames
+      }
+    });
+  });
 
   // =========================================================================
   // WebSocket Server (/ws/mall): Multiplayer Mall Presence (Private Sessions)
@@ -431,7 +529,17 @@ async function startServer(): Promise<void> {
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(process.cwd(), 'dist');
-    const spaRoutes = new Set(['/', '/mall', '/mall/', '/dead', '/dead/', '/vikiki', '/vikiki/']);
+    const spaRoutes = new Set([
+      '/',
+      '/mall',
+      '/mall/',
+      '/dead',
+      '/dead/',
+      '/vikiki',
+      '/vikiki/',
+      '/spellbound',
+      '/spellbound/',
+    ]);
     app.use(express.static(distDir));
     app.get('*', (req, res) => {
       const normalizedPath = (req.path || '/').toLowerCase();

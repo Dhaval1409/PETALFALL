@@ -14,9 +14,12 @@ export interface GraphicsSettings {
   smoothCamera: boolean;
   /** Camera look sensitivity from 0% to 100% (default 50%) */
   cameraSensitivity: number;
+  /** Background music volume from 0% to 100% (default 35% medium-soft) */
+  musicVolume: number;
 }
 
 export const DEFAULT_CAMERA_SENSITIVITY = 50;
+export const DEFAULT_MUSIC_VOLUME = 35;
 
 export const CAMERA_SENSITIVITY_PRESETS = [
   { label: 'Low', value: 25 },
@@ -84,6 +87,7 @@ export function detectRecommendedGraphics(): GraphicsSettings {
       pvpBoost: true,
       smoothCamera: true,
       cameraSensitivity: DEFAULT_CAMERA_SENSITIVITY,
+      musicVolume: DEFAULT_MUSIC_VOLUME,
     };
   }
 
@@ -115,6 +119,7 @@ export function detectRecommendedGraphics(): GraphicsSettings {
     pvpBoost: true,
     smoothCamera: true,
     cameraSensitivity: DEFAULT_CAMERA_SENSITIVITY,
+    musicVolume: DEFAULT_MUSIC_VOLUME,
   };
 }
 
@@ -162,6 +167,10 @@ export function loadSavedGraphicsSettings(): GraphicsSettings {
       typeof parsed.cameraSensitivity === 'number' && Number.isFinite(parsed.cameraSensitivity)
         ? Math.round(Math.min(100, Math.max(0, parsed.cameraSensitivity)))
         : DEFAULT_CAMERA_SENSITIVITY;
+    const musicVolume =
+      typeof parsed.musicVolume === 'number' && Number.isFinite(parsed.musicVolume)
+        ? Math.round(Math.min(100, Math.max(0, parsed.musicVolume)))
+        : DEFAULT_MUSIC_VOLUME;
 
     return {
       preset,
@@ -173,6 +182,7 @@ export function loadSavedGraphicsSettings(): GraphicsSettings {
       pvpBoost: typeof parsed.pvpBoost === 'boolean' ? parsed.pvpBoost : true,
       smoothCamera: typeof parsed.smoothCamera === 'boolean' ? parsed.smoothCamera : true,
       cameraSensitivity,
+      musicVolume,
     };
   } catch {
     return fallback;

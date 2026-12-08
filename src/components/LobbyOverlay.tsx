@@ -57,6 +57,7 @@ interface LobbyOverlayProps {
   onStartDeadTdm: () => void;
   onStartVikiki: () => void;
   onStartMall: () => void;
+  onStartSpellbound: () => void;
   lobbyPerspective: CameraPerspective;
   onChangeLobbyPerspective: (p: CameraPerspective) => void;
 }
@@ -87,6 +88,7 @@ export function LobbyOverlay({
   onStartDeadTdm,
   onStartVikiki,
   onStartMall,
+  onStartSpellbound,
   lobbyPerspective,
   onChangeLobbyPerspective,
 }: LobbyOverlayProps) {
@@ -168,32 +170,30 @@ export function LobbyOverlay({
           )}
         </GameButton>
 
-        {/* VAULT / INVENTORY (Admin Active / Beta Coming Soon) */}
+        {/* VAULT / INVENTORY (Available to all signed-in players for Default + Gifted Outfits & Emotes) */}
         <GameButton
           variant="glass"
-          onClick={() => (isAdmin ? onOpenVaultTab('outfits') : notifyComingSoon('Vault'))}
-          title={isAdmin ? `${profile.ownedOutfits.length}/${ALL_UNLOCKABLE_OUTFITS.length} Outfits` : 'Vault · Coming Soon'}
-          className={`group flex items-center justify-between h-8 lg:h-9 px-2 lg:px-2.5 rounded-xl text-left shrink-0 ${
-            isAdmin ? '' : 'opacity-70 border-white/20'
-          }`}
+          onClick={() => onOpenVaultTab('outfits')}
+          title={
+            isAdmin
+              ? `${profile.ownedOutfits.length}/${ALL_UNLOCKABLE_OUTFITS.length} Outfits`
+              : `${profile.ownedOutfits.length} Owned Outfit${profile.ownedOutfits.length === 1 ? '' : 's'}`
+          }
+          className="group flex items-center justify-between h-8 lg:h-9 px-2 lg:px-2.5 rounded-xl text-left shrink-0"
         >
           <div className="flex items-center gap-1.5 lg:gap-2 min-w-0">
-            <div className="w-5 h-5 lg:w-6 lg:h-6 rounded-full bg-white/15 border border-white/30 text-white/80 flex items-center justify-center shrink-0">
-              {isAdmin ? <Shirt className="w-3 h-3 lg:w-3.5 lg:h-3.5" /> : <Lock className="w-2.5 h-2.5 lg:w-3 lg:h-3" />}
+            <div className="w-5 h-5 lg:w-6 lg:h-6 rounded-full bg-white/15 border border-white/30 text-amber-200 flex items-center justify-center shrink-0">
+              <Shirt className="w-3 h-3 lg:w-3.5 lg:h-3.5" />
             </div>
             <span className="font-display text-[11px] lg:text-xs font-bold tracking-wide text-white uppercase leading-none truncate">
               Vault
             </span>
           </div>
-          {isAdmin ? (
-            <span className="text-[9px] font-mono text-white/65 shrink-0 hidden lg:inline">
-              {profile.ownedOutfits.length}/{ALL_UNLOCKABLE_OUTFITS.length}
-            </span>
-          ) : (
-            <span className="text-[8px] font-mono font-bold uppercase text-amber-300/90 shrink-0">
-              Soon
-            </span>
-          )}
+          <span className="text-[9px] font-mono tabular-nums text-white/75 shrink-0 hidden lg:inline">
+            {isAdmin
+              ? `${profile.ownedOutfits.length}/${ALL_UNLOCKABLE_OUTFITS.length}`
+              : `${profile.ownedOutfits.length}`}
+          </span>
         </GameButton>
 
         {/* TOP-UP / STORE (Admin Active / Beta Coming Soon) */}
@@ -248,8 +248,8 @@ export function LobbyOverlay({
           )}
         </GameButton>
 
-        {/* QUICK EMOTES (Admin Only) */}
-        {isAdmin && (
+        {/* QUICK EMOTES (Admin or Players with Gifted Emotes) */}
+        {(isAdmin || (isSignedIn && ownedEmoteList.length > 0)) && (
           <GameButton
             variant={emoteWheelOpen ? 'active' : 'glass'}
             onClick={() => setEmoteWheelOpen((o) => !o)}
@@ -278,8 +278,8 @@ export function LobbyOverlay({
           </GameButton>
         )}
 
-        {/* Expandable Emote Pill Tray (Admin Only) */}
-        {isAdmin && emoteWheelOpen && (
+        {/* Expandable Emote Pill Tray (Admin or Players with Gifted Emotes) */}
+        {(isAdmin || (isSignedIn && ownedEmoteList.length > 0)) && emoteWheelOpen && (
           <div className="p-1.5 rounded-xl bg-black/60 backdrop-blur-md border border-white/35 grid grid-cols-1 gap-1 max-h-28 overflow-y-auto shadow-xl">
             <GameButton
               variant={activeAnimation === 'idle' ? 'active' : 'glass'}
@@ -421,6 +421,18 @@ export function LobbyOverlay({
             {lobbyPerspective === 'fpp' ? 'First Person (FPP)' : 'Third Person (TPP)'}
           </span>
         </GameButton>
+
+        {/* /SPELLBOUND Voice-Controlled 1v1 Magic Arena (Admin Only) */}
+        {isAdmin && (
+          <GameButton
+            variant="glass"
+            onClick={onStartSpellbound}
+            className="w-full h-8 lg:h-9 px-3 rounded-full font-display text-[10px] lg:text-xs font-black tracking-[0.08em] uppercase flex items-center justify-center gap-1.5 border border-amber-400/80 bg-indigo-950/90 hover:bg-indigo-900 text-amber-200 shadow-[0_4px_16px_rgba(245,158,11,0.32)]"
+          >
+            <Sparkles className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+            <span className="truncate">/SPELLBOUND · VOICE 1V1</span>
+          </GameButton>
+        )}
 
         {/* /MALL Sakura Grand Mall (Indian Rupees Shopping + Cashier Job) */}
         <GameButton

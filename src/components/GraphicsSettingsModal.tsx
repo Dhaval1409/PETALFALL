@@ -1,17 +1,22 @@
 import {
   Crosshair,
   Gauge,
+  Minus,
   Move,
+  Plus,
   RotateCcw,
   SlidersHorizontal,
   Sparkles,
   Swords,
+  Volume2,
+  VolumeX,
   X,
   Zap,
 } from 'lucide-react';
 import {
   CAMERA_SENSITIVITY_PRESETS,
   DEFAULT_CAMERA_SENSITIVITY,
+  DEFAULT_MUSIC_VOLUME,
   detectRecommendedGraphics,
   GRAPHICS_PRESET_CONFIGS,
   type FpsLimit,
@@ -336,6 +341,71 @@ export function GraphicsSettingsModal({
             </div>
           </div>
 
+          {/* 5B. Lobby & Sakura City Music Audio Volume */}
+          {(() => {
+            const musicVol = Math.round(settings.musicVolume ?? DEFAULT_MUSIC_VOLUME);
+            const setVol = (v: number) =>
+              onChange({
+                ...settings,
+                musicVolume: Math.round(Math.max(0, Math.min(100, v))),
+              });
+            return (
+              <div className="p-3 rounded-xl border border-white/15 bg-white/[0.04]">
+                <div className="flex items-center justify-between gap-2 mb-2.5">
+                  <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-white/85">
+                    {musicVol === 0 ? (
+                      <VolumeX className="w-3.5 h-3.5 text-rose-300" />
+                    ) : (
+                      <Volume2 className="w-3.5 h-3.5 text-amber-300" />
+                    )}
+                    <span>Music Volume (Lobby &amp; Sakura)</span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className="font-mono tabular-nums text-xs font-black text-amber-300">
+                      {musicVol === 0 ? 'Muted' : `${musicVol}%`}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setVol(musicVol === 0 ? DEFAULT_MUSIC_VOLUME : 0)}
+                      className="px-2 py-0.5 rounded-md border border-white/15 bg-white/[0.07] hover:bg-white/[0.14] text-[10px] font-bold uppercase text-white/85 cursor-pointer"
+                    >
+                      {musicVol === 0 ? 'Unmute' : 'Mute'}
+                    </button>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setVol(musicVol - 10)}
+                    aria-label="Decrease music volume"
+                    className="w-7 h-7 rounded-lg border border-white/15 bg-white/[0.07] hover:bg-white/[0.15] flex items-center justify-center text-white cursor-pointer shrink-0 active:scale-95"
+                  >
+                    <Minus className="w-3.5 h-3.5" />
+                  </button>
+                  <input
+                    type="range"
+                    min={0}
+                    max={100}
+                    step={1}
+                    value={musicVol}
+                    onChange={(e) => setVol(Number(e.target.value))}
+                    aria-label="Music Volume"
+                    className="flex-1 h-2 rounded-full accent-amber-400 cursor-pointer"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setVol(musicVol + 10)}
+                    aria-label="Increase music volume"
+                    className="w-7 h-7 rounded-lg border border-white/15 bg-white/[0.07] hover:bg-white/[0.15] flex items-center justify-center text-white cursor-pointer shrink-0 active:scale-95"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+            );
+          })()}
+
           {/* 6. PVP Smooth Boost & Silky Camera Toggles */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
             <button
@@ -402,6 +472,7 @@ export function GraphicsSettingsModal({
               onChange({
                 ...detectRecommendedGraphics(),
                 cameraSensitivity: settings.cameraSensitivity ?? DEFAULT_CAMERA_SENSITIVITY,
+                musicVolume: settings.musicVolume ?? DEFAULT_MUSIC_VOLUME,
               })
             }
             className="flex items-center gap-1.5 px-3.5 h-9 rounded-full text-xs font-bold"

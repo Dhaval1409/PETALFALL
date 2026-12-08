@@ -190,7 +190,8 @@ export type HeadpieceStyle =
   | 'wizardGlasses'
   | 'squidGuardSquare'
   | 'squidGuardTriangle'
-  | 'squidGuardCircle';
+  | 'squidGuardCircle'
+  | 'santaHat';
 
 export type AuraStyle =
   | 'none'

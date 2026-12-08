@@ -51,6 +51,7 @@ interface LobbyTopBarProps {
   onCycleTimeOfDay: () => void;
   onSignIn: () => void;
   onSignOut: () => void;
+  onExitGuest?: () => void;
   onOpenAdminPanel: () => void;
 }
 
@@ -81,6 +82,7 @@ export function LobbyTopBar({
   onCycleTimeOfDay,
   onSignIn,
   onSignOut,
+  onExitGuest,
   onOpenAdminPanel,
 }: LobbyTopBarProps) {
   const prime = getPrimeLevel(profile.primePoints);
@@ -360,15 +362,29 @@ export function LobbyTopBar({
             <span className="hidden lg:inline">Sign Out</span>
           </GameButton>
         ) : (
-          <GameButton
-            variant="active"
-            disabled={authBusy}
-            onClick={onSignIn}
-            className="flex items-center gap-1 px-2.5 h-7 lg:h-8 rounded-full text-[11px] font-black tracking-wide whitespace-nowrap"
-          >
-            <LogIn className="w-3 h-3" />
-            <span>{authBusy ? '...' : 'Sign In'}</span>
-          </GameButton>
+          <div className="flex items-center gap-1">
+            <GameButton
+              variant="active"
+              disabled={authBusy}
+              onClick={onSignIn}
+              className="flex items-center gap-1 px-2.5 h-7 lg:h-8 rounded-full text-[11px] font-black tracking-wide whitespace-nowrap"
+            >
+              <LogIn className="w-3 h-3" />
+              <span>{authBusy ? '...' : 'Sign In'}</span>
+            </GameButton>
+            {isGuest && onExitGuest && (
+              <GameButton
+                variant="glass"
+                onClick={onExitGuest}
+                aria-label="Log Out Guest"
+                title="Log out Guest (your temporary Guest ID will be lost)"
+                className="flex items-center justify-center gap-1 w-7 lg:w-auto lg:px-2.5 h-7 lg:h-8 rounded-full text-[11px] font-bold text-rose-200 border-rose-400/40 whitespace-nowrap"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+                <span className="hidden lg:inline">Log Out</span>
+              </GameButton>
+            )}
+          </div>
         )}
 
         {screenTitle && (

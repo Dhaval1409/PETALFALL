@@ -304,7 +304,15 @@ export function usePlayerEconomy() {
             ? Array.isArray(data.ownedOutfits)
               ? data.ownedOutfits
               : fallback.ownedOutfits
-            : [...STARTER_OWNED_OUTFITS],
+            : uniqueBounded(
+                [
+                  ...STARTER_OWNED_OUTFITS,
+                  ...(Array.isArray(data.ownedOutfits)
+                    ? data.ownedOutfits.filter((v): v is string => typeof v === 'string')
+                    : []),
+                ],
+                100,
+              ),
           ownedWings: isVerifiedAdmin
             ? Array.isArray(data.ownedWings)
               ? data.ownedWings
@@ -329,7 +337,15 @@ export function usePlayerEconomy() {
             ? Array.isArray(data.ownedEmotes)
               ? data.ownedEmotes
               : fallback.ownedEmotes
-            : [...STARTER_OWNED_EMOTES],
+            : uniqueBounded(
+                [
+                  ...STARTER_OWNED_EMOTES,
+                  ...(Array.isArray(data.ownedEmotes)
+                    ? data.ownedEmotes.filter((v): v is string => typeof v === 'string')
+                    : []),
+                ],
+                50,
+              ),
           claimedTopUpMilestones: Array.isArray(data.claimedTopUpMilestones) ? data.claimedTopUpMilestones : [],
           pityCosmic: typeof data.pityCosmic === 'number' ? data.pityCosmic : 50,
           pityEmote: typeof data.pityEmote === 'number' ? data.pityEmote : 50,
@@ -851,13 +867,26 @@ export function usePlayerEconomy() {
   );
 
   const grantMailRewards = useCallback(
-    async (addGold: number, addDiamonds: number) => {
-      if (addGold <= 0 && addDiamonds <= 0) return;
+    async (
+      addGold: number,
+      addDiamonds: number,
+      addOutfitId?: string,
+      addEmoteId?: string,
+    ) => {
+      const cleanOutfit = typeof addOutfitId === 'string' && addOutfitId.trim() ? addOutfitId.trim() : '';
+      const cleanEmote = typeof addEmoteId === 'string' && addEmoteId.trim() ? addEmoteId.trim() : '';
+      if (addGold <= 0 && addDiamonds <= 0 && !cleanOutfit && !cleanEmote) return;
       const cur = profileRef.current;
-      await persistProfilePatch({
-        gold: cur.gold + Math.max(0, addGold),
-        diamonds: cur.diamonds + Math.max(0, addDiamonds),
-      });
+      const patch: Partial<PlayerEconomyProfile> = {};
+      if (addGold > 0) patch.gold = cur.gold + Math.max(0, addGold);
+      if (addDiamonds > 0) patch.diamonds = cur.diamonds + Math.max(0, addDiamonds);
+      if (cleanOutfit) {
+        patch.ownedOutfits = uniqueBounded([...cur.ownedOutfits, cleanOutfit], 100);
+      }
+      if (cleanEmote) {
+        patch.ownedEmotes = uniqueBounded([...cur.ownedEmotes, cleanEmote], 50);
+      }
+      await persistProfilePatch(patch);
     },
     [persistProfilePatch],
   );
