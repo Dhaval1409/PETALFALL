@@ -43,7 +43,10 @@ function getLegacyFirebase(): { legacyAuth: Auth; legacyDb: Firestore } {
     try {
       cachedLegacyDb = initializeFirestore(
         cachedLegacyApp,
-        { experimentalAutoDetectLongPolling: true },
+        {
+          experimentalForceLongPolling: true,
+          experimentalLongPollingOptions: { timeoutSeconds: 20 },
+        },
         LEGACY_DB_ID,
       );
     } catch {

@@ -28,7 +28,19 @@ import type {
   HairStyle,
 } from '../types/rig';
 import { createZeroPose } from '../types/rig';
-import { evaluateAnimationFrame } from '../three/animations';
+import { evaluateAnimationFrame, evaluateFishingFrame, evaluateSwingRideFrame } from '../three/animations';
+import {
+  FISHING_BAITS,
+  FISHING_RODS,
+  loadFishingSave,
+  persistFishingSave,
+  rollCaughtFish,
+  type CaughtFishItem,
+  type FishSpeciesDef,
+  type FishingBaitId,
+  type FishingMinigamePhase,
+  type FishingRodId,
+} from '../types/fishing';
 import { RobloxCharacterRig } from '../three/robloxRig';
 import { StagePropsManager } from '../three/stageProps';
 import {
@@ -55,7 +67,7 @@ import {
 } from '../three/cycleTransitionAnim';
 import { RemotePlayerCycle } from '../three/remoteCycleMesh';
 import { RobloxChatBubbleStack } from '../three/robloxChatBubble';
-import { FAST_TRAVEL_SPOTS, HOSPITAL_PVP_BOUNDS } from '../three/sakuraTextures';
+import { ADMIN_ONLY_PHOTO_SPOT_IDS, FAST_TRAVEL_SPOTS, HOSPITAL_PVP_BOUNDS } from '../three/sakuraTextures';
 import {
   createArenaWeaponModel,
   FirstPersonWeaponRig,
@@ -509,7 +521,8 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
     const currentSunOffset = { ...initialDn.sunOffset };
 
     // Build complete Sakura Village + Sakura General Hospital 3D World
-    const world = buildSakuraWorld(maxAniso);
+    let appliedWorldAdminAccess = Boolean(propsRef.current.isAdmin);
+    const world = buildSakuraWorld(maxAniso, appliedWorldAdminAccess);
     scene.add(world.root);
 
     const vfx = new ArenaVfxManager();
@@ -610,6 +623,27 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
       tppWeapons.surgeShotgun.group,
       tppWeapons.scissors.group,
     );
+
+    // Sleek 3D Fishing Rod mounted on Right Hand (shown automatically while fishing at Petalfall Fishing Pier!)
+    const tppFishingRodGroup = new THREE.Group();
+    tppFishingRodGroup.visible = false;
+    tppFishingRodGroup.position.set(0.02, -0.08, 0.14);
+    tppFishingRodGroup.rotation.set(Math.PI * 0.44, 0, 0);
+    const rodHandleMat = new THREE.MeshStandardMaterial({ color: 0x5c361d, roughness: 0.85 });
+    const rodShaftMat = new THREE.MeshStandardMaterial({ color: 0xd97706, roughness: 0.45, metalness: 0.25 });
+    const rodReelMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.35, metalness: 0.78 });
+    const rodHandle = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.048, 0.48, 8), rodHandleMat);
+    rodHandle.position.y = 0.14;
+    const rodShaft = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.036, 2.35, 8), rodShaftMat);
+    rodShaft.position.y = 1.48;
+    const rodReelBody = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.075, 0.12, 10), rodReelMat);
+    rodReelBody.rotation.z = Math.PI / 2;
+    rodReelBody.position.set(0, 0.44, 0.09);
+    const rodTipMarker = new THREE.Object3D();
+    rodTipMarker.position.set(0, 2.66, 0);
+    tppFishingRodGroup.add(rodHandle, rodShaft, rodReelBody, rodTipMarker);
+    handMount.add(tppFishingRodGroup);
+    const _rodTipWorld = new THREE.Vector3();
 
     // Dedicated FPP Weapon Viewmodel Rig mounted onto Camera (hidden outside Hospital PVP!)
     const fppRig = new FirstPersonWeaponRig();
@@ -804,15 +838,164 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
       lastOptimisticChatMs = performance.now();
     };
 
-    // Interactive Sakura City 3-Seater Benches, Free Travel Cycle Stands & Scenic Photo Spots
+    // Interactive Sakura City 3-Seater Benches, Fire Camp Logs, Meadow Swing, Cycle Stands & Scenic Photo Spots
     let isSittingOnBench = false;
     let activeBench: SakuraBenchSpot | null = null;
     let activeBenchSeat: SakuraBenchSeat | null = null;
+    let activeSwingPitchX = 0;
+    let activeSwingAngleRad = 0;
+    let activeSwingAngVel = 0;
     let benchStandGraceTimer = 0;
     let nearbyBench: SakuraBenchSpot | null = null;
     let nearbyCycleStand: SakuraCycleStand | null = null;
     let nearbyPhotoSpot: SakuraPhotoSpot | null = null;
     let interactScanTimer = 0;
+
+    // Interactive Petalfall Fishing Area Gameplay State (Cast -> Wait -> Bite -> Reel -> Catch!)
+    let fishingNearDock = false;
+    let fishingNearShop = false;
+    let fishingPhase: FishingMinigamePhase = 'idle';
+    let fishingPhaseTimer = 0;
+    let fishingWaitTarget = 3.2;
+    let fishingBiteWindow = 2.6;
+    let fishingReelProgress = 35;
+    let fishingBobberPos = { x: 380, y: 0.14, z: -132 };
+    let fishingHookedSpecies: FishSpeciesDef | null = null;
+    let fishingHookedItem: CaughtFishItem | null = null;
+    let fishingLastCatch: CaughtFishItem | null = null;
+    let fishingLastSpecies: FishSpeciesDef | null = null;
+    let fishingRodId: FishingRodId = loadFishingSave().equippedRod;
+    let fishingBaitId: FishingBaitId = loadFishingSave().equippedBait;
+
+    const applyRodColor = (rodId: FishingRodId) => {
+      const def = FISHING_RODS.find((r) => r.id === rodId) ?? FISHING_RODS[0];
+      rodShaftMat.color.set(def.colorHex);
+    };
+    applyRodColor(fishingRodId);
+
+    const cancelFishing = (silent = false) => {
+      if (fishingPhase === 'idle') return;
+      fishingPhase = 'idle';
+      fishingPhaseTimer = 0;
+      fishingReelProgress = 0;
+      fishingHookedSpecies = null;
+      fishingHookedItem = null;
+      tppFishingRodGroup.visible = false;
+      world.setFishingLineState({
+        active: false,
+        rodTipX: 0,
+        rodTipY: 0,
+        rodTipZ: 0,
+        bobberX: 0,
+        bobberY: 0,
+        bobberZ: 0,
+        biting: false,
+        reeling: false,
+      });
+      if (!silent) {
+        showZoneToast('🎣 Fishing line reeled in', 1.6);
+      }
+      hudDirty = true;
+    };
+
+    const castFishingLine = () => {
+      if (!propsRef.current.isAdmin) return;
+      if (isDead || inPvpZone || activeVehicle || isRidingMetro || isPhotoMode || isAdminFlying) return;
+      if (!world.isOnFishingDock(playerPos.x, playerPos.z)) {
+        showZoneToast('🎣 Walk onto the Petalfall Fishing Pier to cast your line!', 2.2);
+        return;
+      }
+      const save = loadFishingSave();
+      fishingRodId = save.equippedRod;
+      fishingBaitId = save.equippedBait;
+      applyRodColor(fishingRodId);
+
+      // Consume 1 special bait if equipped (standard bait is unlimited)
+      if (fishingBaitId !== 'standard') {
+        const stock = save.baitStock[fishingBaitId] ?? 0;
+        if (stock > 0) {
+          save.baitStock[fishingBaitId] = stock - 1;
+          persistFishingSave(save);
+        } else {
+          fishingBaitId = 'standard';
+          save.equippedBait = 'standard';
+          persistFishingSave(save);
+        }
+      }
+
+      const rod = FISHING_RODS.find((r) => r.id === fishingRodId) ?? FISHING_RODS[0];
+      const bait = FISHING_BAITS.find((b) => b.id === fishingBaitId) ?? FISHING_BAITS[0];
+      const speedMult = rod.biteSpeedMult * bait.biteSpeedMult;
+
+      // Face the pond water cleanly when casting
+      if (!isSittingOnBench) {
+        bodyYaw = Math.PI;
+      }
+      fishingBobberPos = world.getCastTargetForPlayer(playerPos.x, playerPos.z, bodyYaw);
+      fishingPhase = 'casting';
+      fishingPhaseTimer = 0;
+      fishingWaitTarget = (2.2 + Math.random() * 2.8) / speedMult;
+      fishingReelProgress = 36;
+      fishingHookedSpecies = null;
+      fishingHookedItem = null;
+      showcaseEmote = null;
+      audio.playJump(false);
+      showZoneToast('🎣 Line cast! Wait for a bite...', 2.2);
+      hudDirty = true;
+    };
+
+    const reelFishingTap = () => {
+      if (fishingPhase === 'biting') {
+        const isNight = propsRef.current.timeOfDayMode !== 'day';
+        const rolled = rollCaughtFish(fishingRodId, fishingBaitId, isNight);
+        fishingHookedSpecies = rolled.species;
+        fishingHookedItem = rolled.item;
+        fishingPhase = 'reeling';
+        fishingPhaseTimer = 0;
+        fishingReelProgress = 38;
+        audio.playJump(true);
+        showZoneToast(`🐟 Hooked a ${rolled.species.name}! Tap fast to reel it in!`, 2.0);
+        hudDirty = true;
+        return;
+      }
+      if (fishingPhase === 'reeling') {
+        const rod = FISHING_RODS.find((r) => r.id === fishingRodId) ?? FISHING_RODS[0];
+        fishingReelProgress = Math.min(100, fishingReelProgress + 11.5 * rod.reelPower);
+        if (fishingReelProgress >= 100 && fishingHookedItem && fishingHookedSpecies) {
+          // Fish caught! Persist to player's Fishing Bag & Collection
+          const save = loadFishingSave();
+          save.bag.unshift(fishingHookedItem);
+          if (save.bag.length > 60) save.bag.length = 60;
+          if (!save.discovered.includes(fishingHookedSpecies.id)) {
+            save.discovered.push(fishingHookedSpecies.id);
+          }
+          save.totalCaught += 1;
+          if (fishingHookedItem.sizeCm > save.biggestFishCm) {
+            save.biggestFishCm = fishingHookedItem.sizeCm;
+            save.biggestFishName = fishingHookedSpecies.name;
+          }
+          persistFishingSave(save);
+
+          fishingLastCatch = fishingHookedItem;
+          fishingLastSpecies = fishingHookedSpecies;
+          fishingPhase = 'caught';
+          fishingPhaseTimer = 0;
+          audio.playJump(true);
+          showZoneToast(
+            `${fishingHookedSpecies.emoji} Caught ${fishingHookedSpecies.name} (${fishingHookedItem.sizeCm}cm · ${fishingHookedSpecies.rarity})!`,
+            3.4,
+          );
+        }
+        hudDirty = true;
+      }
+    };
+
+    const syncFishingLoadout = (rodId: FishingRodId, baitId: FishingBaitId) => {
+      fishingRodId = rodId;
+      fishingBaitId = baitId;
+      applyRodColor(rodId);
+      hudDirty = true;
+    };
 
     // Interactive Photo Mode / Selfie Spot Studio State
     let isPhotoMode = false;
@@ -1121,20 +1304,34 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
 
     const standUpFromBench = (silent = false) => {
       if (!isSittingOnBench) return;
+      const wasSwing = Boolean(activeBench?.isSwing);
+      const wasCampfire = Boolean(activeBench?.isCampfire);
       const prevSeat = activeBenchSeat ?? activeBench;
       isSittingOnBench = false;
       activeBench = null;
       activeBenchSeat = null;
+      activeSwingPitchX = 0;
+      activeSwingAngleRad = 0;
+      activeSwingAngVel = 0;
       benchStandGraceTimer = 0;
+      playerRig.root.rotation.x = 0;
       if (prevSeat) {
-        playerPos.x = prevSeat.x + Math.sin(prevSeat.yaw) * 0.86;
-        playerPos.z = prevSeat.z + Math.cos(prevSeat.yaw) * 0.86;
-        playerPos.y = world.getGroundHeightAt(playerPos.x, playerPos.z, prevSeat.y + 0.5);
+        const stepFwd = wasSwing ? 1.25 : 0.86;
+        playerPos.x = prevSeat.x + Math.sin(prevSeat.yaw) * stepFwd;
+        playerPos.z = prevSeat.z + Math.cos(prevSeat.yaw) * stepFwd;
+        playerPos.y = world.getGroundHeightAt(playerPos.x, playerPos.z, prevSeat.y + 0.8);
         world.resolveHorizontalCollision(playerPos, 0.48, 1.88);
       }
       playerVel.set(0, 0, 0);
       if (!silent) {
-        showZoneToast('🚶 Stood up from bench', 1.4);
+        showZoneToast(
+          wasSwing
+            ? '🌿 Hopped off the Quiet Meadow Swing'
+            : wasCampfire
+              ? '🔥 Stood up from Sakura Fire Camp'
+              : '🚶 Stood up from bench',
+          1.4,
+        );
       }
       hudDirty = true;
     };
@@ -1148,7 +1345,7 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
       const b = world.findNearestBench(playerPos.x, playerPos.y, playerPos.z, 3.8);
       if (!b) return;
 
-      // Pick the closest FREE seat among the 3 seats on this bench so 3 players sit side-by-side cleanly!
+      // Pick the closest FREE seat on this bench, Fire Camp circle, or Meadow Swing!
       let bestSeat: SakuraBenchSeat | null = null;
       let bestDistSq = Infinity;
       for (let i = 0; i < b.seats.length; i++) {
@@ -1163,12 +1360,15 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
         }
       }
       if (!bestSeat) {
-        showZoneToast(`🪑 All ${b.seats.length} seats on ${b.label} are occupied!`, 2.2);
+        showZoneToast(`🪑 All ${b.seats.length} seats at ${b.label} are occupied!`, 2.2);
         return;
       }
 
       activeBench = b;
       activeBenchSeat = bestSeat;
+      activeSwingPitchX = 0;
+      activeSwingAngleRad = 0;
+      activeSwingAngVel = 0;
       isSittingOnBench = true;
       benchStandGraceTimer = 0.28;
       showcaseEmote = null;
@@ -1176,13 +1376,28 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
       isAirborne = false;
       isAimToggled = false;
       perspective = 'tpp';
-      playerPos.set(bestSeat.x, bestSeat.y + BENCH_SEAT_Y_OFFSET, bestSeat.z);
+      if (b.isSwing) {
+        world.kickSwing(bestSeat.seatIndex);
+        const pose = world.getSwingSeatPose(bestSeat.seatIndex);
+        playerPos.set(pose.x, pose.y - 0.32, pose.z);
+        bodyYaw = pose.yaw;
+        activeSwingPitchX = pose.pitchX;
+        activeSwingAngleRad = pose.angleRad;
+        activeSwingAngVel = pose.angVel;
+      } else {
+        playerPos.set(bestSeat.x, bestSeat.y + BENCH_SEAT_Y_OFFSET, bestSeat.z);
+        bodyYaw = bestSeat.yaw;
+      }
       playerVel.set(0, 0, 0);
-      bodyYaw = bestSeat.yaw;
       audio.playJump(false);
+      const total = b.seats.length;
       showZoneToast(
-        `🪑 Seated on ${b.label} (Seat ${bestSeat.seatIndex + 1}/3) — [Q] Switch Seat · [F] Stand Up`,
-        2.8,
+        b.isSwing
+          ? `🌿 Swinging on ${b.label} (${bestSeat.seatIndex + 1}/${total}) — Hold [W/S] to Swing Higher · [Q] Switch · [F] Hop Off`
+          : b.isCampfire
+            ? `🔥 Seated at ${b.label} (Seat ${bestSeat.seatIndex + 1}/${total}) — [Q] Switch Seat · [F] Stand Up`
+            : `🪑 Seated on ${b.label} (Seat ${bestSeat.seatIndex + 1}/${total}) — [Q] Switch Seat · [F] Stand Up`,
+        3.0,
       );
       hudDirty = true;
     };
@@ -1194,13 +1409,33 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
         const candidate = activeBench.seats[(activeBenchSeat.seatIndex + step) % total];
         if (isBenchSeatOccupiedByRemote(candidate)) continue;
         activeBenchSeat = candidate;
-        playerPos.set(candidate.x, candidate.y + BENCH_SEAT_Y_OFFSET, candidate.z);
-        bodyYaw = candidate.yaw;
-        showZoneToast(`🪑 Moved to Seat ${candidate.seatIndex + 1}/${total}`, 1.5);
+        if (activeBench.isSwing) {
+          world.kickSwing(candidate.seatIndex);
+          const pose = world.getSwingSeatPose(candidate.seatIndex);
+          playerPos.set(pose.x, pose.y - 0.32, pose.z);
+          bodyYaw = pose.yaw;
+          activeSwingPitchX = pose.pitchX;
+          activeSwingAngleRad = pose.angleRad;
+          activeSwingAngVel = pose.angVel;
+        } else {
+          playerPos.set(candidate.x, candidate.y + BENCH_SEAT_Y_OFFSET, candidate.z);
+          bodyYaw = candidate.yaw;
+          activeSwingPitchX = 0;
+          activeSwingAngleRad = 0;
+          activeSwingAngVel = 0;
+        }
+        showZoneToast(
+          activeBench.isSwing
+            ? `🌿 Switched to Swing ${candidate.seatIndex + 1}/${total}`
+            : activeBench.isCampfire
+              ? `🔥 Moved to Campfire Log ${candidate.seatIndex + 1}/${total}`
+              : `🪑 Moved to Seat ${candidate.seatIndex + 1}/${total}`,
+          1.5,
+        );
         hudDirty = true;
         return;
       }
-      showZoneToast('🪑 Other seats on this bench are occupied', 1.6);
+      showZoneToast('🪑 Other seats here are occupied', 1.6);
     };
 
     const restoreBorrowedStandBay = () => {
@@ -1675,6 +1910,10 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
         return;
       }
       if (cycleAnim) return;
+      if (ADMIN_ONLY_PHOTO_SPOT_IDS.has(spotId) && !propsRef.current.isAdmin) {
+        showZoneToast('🔒 This preview area is currently Admin-only!', 2.2);
+        return;
+      }
       const spot = world.photoSpots.find((s) => s.id === spotId);
       if (!spot) return;
 
@@ -2271,6 +2510,10 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
     const teleportToSpot = (spotId: string) => {
       const spot = FAST_TRAVEL_SPOTS.find((s) => s.id === spotId);
       if (!spot) return;
+      if (spot.adminOnly && !propsRef.current.isAdmin) {
+        showZoneToast('🔒 This preview area is currently Admin-only!', 2.2);
+        return;
+      }
       if (propsRef.current.isGuest && spot.isPvp) {
         propsRef.current.onGuestBlocked?.('Hospital PVP Arena');
         return;
@@ -2906,6 +3149,10 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
       toggleBenchSit,
       switchBenchSeat,
       interactCycleStand,
+      castFishingLine,
+      reelFishingTap,
+      cancelFishing: () => cancelFishing(false),
+      syncFishingLoadout,
       pushLocalChatBubble,
       enterPhotoMode,
       exitPhotoMode,
@@ -3203,7 +3450,10 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
 
       if (e.code === 'Space') {
         e.preventDefault();
-        if (isSittingOnBench) {
+        if (fishingPhase === 'biting' || fishingPhase === 'reeling') {
+          reelFishingTap();
+        } else if (isSittingOnBench) {
+          if (fishingPhase !== 'idle') cancelFishing(true);
           standUpFromBench(false);
         } else if (isAdminFlying) {
           // Space climbs while flying (handled continuously in tick loop)
@@ -3264,6 +3514,14 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
       } else if (e.code === 'KeyE') {
         if (isArmedNow()) {
           triggerSurgeAbility();
+        } else if (!inPvpZone && !isRidingMetro && !activeVehicle && fishingNearDock) {
+          if (fishingPhase === 'idle' || fishingPhase === 'caught') {
+            castFishingLine();
+          } else if (fishingPhase === 'biting' || fishingPhase === 'reeling') {
+            reelFishingTap();
+          } else {
+            cancelFishing(false);
+          }
         } else if (
           !inPvpZone &&
           !isRidingMetro &&
@@ -3733,7 +3991,19 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
         if (benchStandGraceTimer > 0) {
           benchStandGraceTimer = Math.max(0, benchStandGraceTimer - dt);
         }
-        if (!isPhotoMode && benchStandGraceTimer <= 0 && (Math.abs(forwardCmd) > 0.3 || Math.abs(strafeCmd) > 0.3)) {
+        if (activeBench.isSwing) {
+          // On the Quiet Meadow Swing: W/S (or joystick forward/back) pumps the swing higher! Press [F] or [Space] to hop off.
+          world.driveSwingInput(activeBenchSeat.seatIndex, isPhotoMode ? 0 : forwardCmd, dt);
+          const pose = world.getSwingSeatPose(activeBenchSeat.seatIndex);
+          playerPos.set(pose.x, pose.y - 0.32, pose.z);
+          playerVel.set(0, 0, 0);
+          bodyYaw = pose.yaw;
+          activeSwingPitchX = pose.pitchX;
+          activeSwingAngleRad = pose.angleRad;
+          activeSwingAngVel = pose.angVel;
+          horizSpeed = 0;
+          isAirborne = false;
+        } else if (!isPhotoMode && benchStandGraceTimer <= 0 && (Math.abs(forwardCmd) > 0.3 || Math.abs(strafeCmd) > 0.3)) {
           standUpFromBench(true);
         } else {
           playerPos.set(
@@ -3743,6 +4013,9 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
           );
           playerVel.set(0, 0, 0);
           bodyYaw = activeBenchSeat.yaw;
+          activeSwingPitchX = 0;
+          activeSwingAngleRad = 0;
+          activeSwingAngVel = 0;
           horizSpeed = 0;
           isAirborne = false;
         }
@@ -4615,9 +4888,10 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
         // Keep avatar heading aligned to bicycle mount/dismount choreography (camera can orbit freely!)
         playerRig.root.rotation.y = bodyYaw;
       } else if (isSittingOnBench && activeBenchSeat && !isDead) {
-        // Lock seated avatar cleanly facing outward from the bench (camera can orbit freely without spinning body!)
+        // Lock seated avatar cleanly facing outward from bench/fire/swing (and pitch gently with pendulum on the Meadow Swing!)
         bodyYaw = activeBenchSeat.yaw;
-        playerRig.root.rotation.y = bodyYaw;
+        playerRig.root.rotation.order = 'YXZ';
+        playerRig.root.rotation.set(activeBench?.isSwing ? activeSwingPitchX : 0, bodyYaw, 0);
       } else if (usingRealisticCarPhys && !isDead) {
         // Heading is driven directly by RealisticCarPhysics (preserves reverse & drift slip angles!)
         playerRig.root.rotation.y = bodyYaw;
@@ -4754,27 +5028,117 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
       } else if (!armedLoopNow) {
         vehicleManager.updateSmokePool(dt);
         playerStageProps.update('idle', elapsedTime, false, dt);
-        // SAFE ZONE / SAKURA METRO / BENCH: 100% UNARMED EXPLORATION (no weapons shown anywhere!)
-        const safeAnim: AnimationName = isSittingOnBench
-          ? 'sit'
-          : isSeatedInMetro
-            ? 'campfireSit'
-            : isAirborne
-              ? 'jump'
-              : horizSpeed > 10.2
-                ? 'run'
-                : horizSpeed > 0.65
-                  ? 'walk'
-                  : 'idle';
-        const frame = evaluateAnimationFrame(safeAnim, elapsedTime, _zeroPose);
+        // SAFE ZONE / SAKURA METRO / BENCH / FIRE CAMP / MEADOW SWING / FISHING PIER: 100% UNARMED
+        const isRidingSwingNow = Boolean(isSittingOnBench && activeBench?.isSwing);
+        const isAtCampfireNow = Boolean(isSittingOnBench && activeBench?.isCampfire);
+        const isFishingActiveNow = fishingPhase !== 'idle';
+
+        // Advance Petalfall Fishing state machine smoothly each frame
+        fishingNearDock = !inPvpZone && !isRidingMetro && !activeVehicle && world.isOnFishingDock(playerPos.x, playerPos.z);
+        fishingNearShop = !inPvpZone && !isRidingMetro && !activeVehicle && world.isNearFishingShop(playerPos.x, playerPos.z);
+        if (isFishingActiveNow) {
+          if (!fishingNearDock || (!isSittingOnBench && horizSpeed > 1.4)) {
+            cancelFishing(true);
+          } else {
+            fishingPhaseTimer += dt;
+            if (fishingPhase === 'casting' && fishingPhaseTimer >= 0.45) {
+              fishingPhase = 'waiting';
+              fishingPhaseTimer = 0;
+              hudDirty = true;
+            } else if (fishingPhase === 'waiting' && fishingPhaseTimer >= fishingWaitTarget) {
+              fishingPhase = 'biting';
+              fishingPhaseTimer = 0;
+              audio.playJump(true);
+              showZoneToast('🐟 BITE!! Press [Space] / [E] or Tap REEL NOW!', 2.2);
+              hudDirty = true;
+            } else if (fishingPhase === 'biting' && fishingPhaseTimer >= fishingBiteWindow) {
+              showZoneToast('💨 The fish slipped away! Cast again.', 2.0);
+              cancelFishing(true);
+            } else if (fishingPhase === 'reeling') {
+              const rarityDrain =
+                fishingHookedSpecies?.rarity === 'Legendary'
+                  ? 23
+                  : fishingHookedSpecies?.rarity === 'Epic'
+                    ? 19
+                    : fishingHookedSpecies?.rarity === 'Rare'
+                      ? 16
+                      : 13;
+              fishingReelProgress = Math.max(0, fishingReelProgress - rarityDrain * dt);
+              hudDirty = true;
+              if (fishingReelProgress <= 0) {
+                showZoneToast('💨 Line snapped! Tap faster next time.', 2.2);
+                cancelFishing(true);
+              }
+            } else if (fishingPhase === 'caught' && fishingPhaseTimer >= 3.0) {
+              fishingPhase = 'idle';
+              fishingPhaseTimer = 0;
+              hudDirty = true;
+            }
+          }
+        }
+
+        const safeAnim: AnimationName = isAtCampfireNow
+          ? 'campfireSit'
+          : isSittingOnBench
+            ? 'sit'
+            : isSeatedInMetro
+              ? 'campfireSit'
+              : isAirborne
+                ? 'jump'
+                : horizSpeed > 10.2
+                  ? 'run'
+                  : horizSpeed > 0.65
+                    ? 'walk'
+                    : 'idle';
+        const frame =
+          fishingPhase !== 'idle'
+            ? evaluateFishingFrame(
+                fishingPhase,
+                isSittingOnBench,
+                elapsedTime,
+                Math.min(1, fishingPhaseTimer / 0.45),
+              )
+            : isRidingSwingNow
+              ? evaluateSwingRideFrame(activeSwingAngleRad, activeSwingAngVel, elapsedTime)
+              : evaluateAnimationFrame(safeAnim, elapsedTime, _zeroPose);
         playerRig.applyPose(frame.pose, frame.rootOffsetY, dt, propsRef.current.hairPhysics, false, {
           offsetX: frame.rootOffsetX,
-          offsetZ: frame.rootOffsetZ,
+          offsetZ: isAtCampfireNow ? 0 : frame.rootOffsetZ,
           pitchX: frame.rootPitchX,
           yawY: frame.rootYawY,
           directRootRotation: frame.directRootRotation,
         });
         playerRig.updateAccessories(safeAnim, elapsedTime, true, dt);
+
+        // Update 3D Fishing Rod visibility & live 3D cast line to water bobber!
+        tppFishingRodGroup.visible = fishingPhase !== 'idle';
+        if (fishingPhase !== 'idle') {
+          playerRig.root.updateMatrixWorld(true);
+          rodTipMarker.getWorldPosition(_rodTipWorld);
+          world.setFishingLineState({
+            active: fishingPhase === 'waiting' || fishingPhase === 'biting' || fishingPhase === 'reeling',
+            rodTipX: _rodTipWorld.x,
+            rodTipY: _rodTipWorld.y,
+            rodTipZ: _rodTipWorld.z,
+            bobberX: fishingBobberPos.x,
+            bobberY: fishingBobberPos.y,
+            bobberZ: fishingBobberPos.z,
+            biting: fishingPhase === 'biting',
+            reeling: fishingPhase === 'reeling',
+          });
+        } else {
+          world.setFishingLineState({
+            active: false,
+            rodTipX: 0,
+            rodTipY: 0,
+            rodTipZ: 0,
+            bobberX: 0,
+            bobberY: 0,
+            bobberZ: 0,
+            biting: false,
+            reeling: false,
+          });
+        }
         tppWeapons.surgeGun.group.visible = false;
         tppWeapons.surgeBlaster.group.visible = false;
         tppWeapons.scissors.group.visible = false;
@@ -4965,6 +5329,11 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
       currentSunOffset.x = THREE.MathUtils.damp(currentSunOffset.x, targetDn.sunOffset.x, 3.4, dt);
       currentSunOffset.y = THREE.MathUtils.damp(currentSunOffset.y, targetDn.sunOffset.y, 3.4, dt);
       currentSunOffset.z = THREE.MathUtils.damp(currentSunOffset.z, targetDn.sunOffset.z, 3.4, dt);
+
+      if (appliedWorldAdminAccess !== Boolean(propsRef.current.isAdmin)) {
+        appliedWorldAdminAccess = Boolean(propsRef.current.isAdmin);
+        world.setAdminAccess(appliedWorldAdminAccess);
+      }
 
       world.update(dt, elapsedTime, camera.position, sunLight, {
         worldAnimations: gfx.worldAnimations,
@@ -5864,8 +6233,12 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
           metroPrompt,
           isSittingOnBench,
           benchSeatIndex: isSittingOnBench ? activeBenchSeat?.seatIndex ?? 0 : undefined,
+          benchSeatTotal: (isSittingOnBench ? activeBench : nearbyBench)?.seats.length ?? 3,
           benchOccupiedCount: countBenchOccupied(isSittingOnBench ? activeBench : nearbyBench),
           nearbyBenchLabel: isSittingOnBench ? activeBench?.label ?? 'Sakura Bench' : nearbyBench?.label ?? null,
+          nearbyBenchIsCampfire: Boolean((isSittingOnBench ? activeBench : nearbyBench)?.isCampfire),
+          nearbyBenchIsSwing: Boolean((isSittingOnBench ? activeBench : nearbyBench)?.isSwing),
+          isSwinging: Boolean(isSittingOnBench && activeBench?.isSwing),
           nearbyCycleStandName: nearbyCycleStand?.name ?? null,
           nearbyParkedCycle,
           isCycleTransitioning: Boolean(cycleAnim),
@@ -5885,6 +6258,19 @@ export function BattleArenaViewport(props: BattleArenaViewportProps) {
           playerYaw: yaw,
           trainX: metroState.headX,
           trainZ: metroState.headZ,
+          fishing: {
+            nearDock: fishingNearDock,
+            nearShop: fishingNearShop,
+            phase: fishingPhase,
+            reelProgress: Math.round(fishingReelProgress),
+            biteTimeLeft:
+              fishingPhase === 'biting'
+                ? Math.max(0, 1 - fishingPhaseTimer / fishingBiteWindow)
+                : 0,
+            lastCatch: fishingLastCatch,
+            lastCatchSpecies: fishingLastSpecies,
+            activeHookedSpecies: fishingHookedSpecies,
+          },
           activeVehicle,
           activeCarSkin,
           activeCarId: vehicleManager.getActiveCarId(),

@@ -158,17 +158,25 @@ export function buildPetalfallDistrict(ctx: SakuraBuildContext): PetalfallDistri
     return t;
   };
 
+  const optimizeCloudinarySlotUrl = (url: string, maxWidth = 512): string => {
+    if (!url.includes('res.cloudinary.com') || !url.includes('/image/upload/')) return url;
+    if (url.includes('/image/upload/f_auto') || url.includes('/image/upload/w_')) return url;
+    return url.replace('/image/upload/', `/image/upload/f_auto,q_auto:good,w_${maxWidth}/`);
+  };
+
   const loadSlotTexture = (
     slotUrl: string,
     fallback: THREE.Texture,
     repeatX = 1,
     repeatY = 1,
+    maxWidth = 512,
   ): THREE.Texture => {
     if (!slotUrl) return fallback;
+    const optimizedUrl = optimizeCloudinarySlotUrl(slotUrl, maxWidth);
     const tex = trackT(
-      texLoader.load(slotUrl, (loaded) => {
+      texLoader.load(optimizedUrl, (loaded) => {
         loaded.colorSpace = THREE.SRGBColorSpace;
-        loaded.anisotropy = 4;
+        loaded.anisotropy = 2;
         if (repeatX !== 1 || repeatY !== 1) {
           loaded.wrapS = THREE.RepeatWrapping;
           loaded.wrapT = THREE.RepeatWrapping;
@@ -178,7 +186,7 @@ export function buildPetalfallDistrict(ctx: SakuraBuildContext): PetalfallDistri
       }),
     );
     tex.colorSpace = THREE.SRGBColorSpace;
-    tex.anisotropy = 4;
+    tex.anisotropy = 2;
     if (repeatX !== 1 || repeatY !== 1) {
       tex.wrapS = THREE.RepeatWrapping;
       tex.wrapT = THREE.RepeatWrapping;
@@ -886,8 +894,21 @@ export function buildPetalfallDistrict(ctx: SakuraBuildContext): PetalfallDistri
   // ===========================================================================
   let waitingBoyRig: RobloxCharacterRig | null = null;
   const waitingBoyPose = createZeroPose();
-  const stationNeonMats: THREE.MeshStandardMaterial[] = [];
-  const districtLights: Array<{ light: THREE.PointLight; x: number; z: number; maxDistSq: number }> = [];
+  let sharedStationNeonMat: THREE.MeshStandardMaterial | null = null;
+  // Single always-visible roving PointLight (intensity modulated instead of .visible!)
+  // Prevents Three.js NUM_POINT_LIGHTS GLSL shader recompilation freezes when walking in/out of Petalfall!
+  const rovingDistrictLight = new THREE.PointLight(0xff6aa8, 0, 26, 1.5);
+  rovingDistrictLight.position.set(-95, 4.9, 228);
+  districtGroup.add(rovingDistrictLight);
+  const districtLightAnchors: Array<{
+    x: number;
+    y: number;
+    z: number;
+    color: number;
+    intensity: number;
+    distance: number;
+    maxDistSq: number;
+  }> = [];
 
   {
     const PLAT_Y = 0.72;
@@ -983,36 +1004,28 @@ export function buildPetalfallDistrict(ctx: SakuraBuildContext): PetalfallDistri
     bx(0.32, 0.4, PLAT_D + 2, roofBeamMat, -102.6, roofY, PLAT_CZ);
     bx(0.32, 0.4, PLAT_D + 2, roofBeamMat, -85.8, roofY, PLAT_CZ);
 
-    // Rows of glowing PINK/MAGENTA neon ceiling strip tubes (iconic Petalfall Station atmosphere!)
+    // Rows of glowing PINK/MAGENTA neon ceiling strip tubes (1 shared material for zero state churn!)
     const tubeGeo = trackG(new THREE.BoxGeometry(0.18, 0.09, 3.6));
     const tubeHousingGeo = trackG(new THREE.BoxGeometry(0.32, 0.14, 3.8));
+    sharedStationNeonMat = trackM(
+      new THREE.MeshStandardMaterial({
+        color: 0xffd1e6,
+        emissive: 0xff4590,
+        emissiveIntensity: 3.0,
+        roughness: 0.18,
+      }),
+    );
     for (let tz = 204; tz <= 252; tz += 6.8) {
-      const mNeon = trackM(
-        new THREE.MeshStandardMaterial({
-          color: 0xffd1e6,
-          emissive: 0xff4590,
-          emissiveIntensity: 3.1,
-          roughness: 0.18,
-        }),
-      );
-      stationNeonMats.push(mNeon);
       addPart(districtGroup, tubeHousingGeo, darkSteelMat, -94.5, roofY - 0.18, tz);
-      addPart(districtGroup, tubeGeo, mNeon, -94.5, roofY - 0.26, tz);
+      addPart(districtGroup, tubeGeo, sharedStationNeonMat, -94.5, roofY - 0.26, tz);
       GLOWP.push(-94.5, roofY - 0.3, tz);
     }
 
-    // Soft moody magenta-rose PointLights under the canopy (distance-culled when player is away!)
-    const stationLight1 = new THREE.PointLight(0xff6aa8, 16, 26, 1.5);
-    stationLight1.position.set(-95, PLAT_Y + 4.2, 228);
-    stationLight1.visible = false;
-    districtGroup.add(stationLight1);
-    districtLights.push({ light: stationLight1, x: -95, z: 228, maxDistSq: 54 * 54 });
-
-    const stationLight2 = new THREE.PointLight(0xff84b7, 10, 22, 1.6);
-    stationLight2.position.set(-96, PLAT_Y + 4.1, 212);
-    stationLight2.visible = false;
-    districtGroup.add(stationLight2);
-    districtLights.push({ light: stationLight2, x: -96, z: 212, maxDistSq: 48 * 48 });
+    // Register Station canopy light anchors for the single zero-recompile roving PointLight
+    districtLightAnchors.push(
+      { x: -95, y: PLAT_Y + 4.2, z: 228, color: 0xff6aa8, intensity: 16, distance: 26, maxDistSq: 54 * 54 },
+      { x: -96, y: PLAT_Y + 4.1, z: 212, color: 0xff84b7, intensity: 12, distance: 24, maxDistSq: 48 * 48 },
+    );
 
     // Hanging Japanese Platform Sign: "🌸 ペタルフォール駅 Petalfall Station | Platform 1"
     const signGroup = new THREE.Group();
@@ -1153,6 +1166,9 @@ export function buildPetalfallDistrict(ctx: SakuraBuildContext): PetalfallDistri
       headpieceStyle: 'wolfEars',
       auraStyle: 'none',
       shoulderStyle: 'wolfMantle',
+    });
+    boyRig.root.traverse((obj) => {
+      obj.castShadow = false;
     });
 
     // Initial seated pose holding SOYAAAA's Missing Poster
@@ -1538,12 +1554,16 @@ export function buildPetalfallDistrict(ctx: SakuraBuildContext): PetalfallDistri
       if (idx % 2 === 0) GLOWP.push(cxPos, 0.48 + ch + 0.08, czPos);
     });
 
-    // Warm rose-amber spotlight illuminating the Memory Wall at night (distance-culled)
-    const wallLight = new THREE.PointLight(0xffb0c8, 15, 24, 1.5);
-    wallLight.position.set(WALL_CX, 3.8, WALL_Z + 3.2);
-    wallLight.visible = false;
-    districtGroup.add(wallLight);
-    districtLights.push({ light: wallLight, x: WALL_CX, z: WALL_Z + 3.2, maxDistSq: 50 * 50 });
+    // Warm rose-amber light anchor over the Memory Wall (uses single zero-recompile roving light)
+    districtLightAnchors.push({
+      x: WALL_CX,
+      y: 3.8,
+      z: WALL_Z + 3.2,
+      color: 0xffb0c8,
+      intensity: 15,
+      distance: 24,
+      maxDistSq: 50 * 50,
+    });
 
     // Framing sakura trees behind & beside the Memory Wall
     [
@@ -1857,12 +1877,16 @@ export function buildPetalfallDistrict(ctx: SakuraBuildContext): PetalfallDistri
     addC(postX, postZ, 0.35);
     GLOWP.push(postX + 0.5, 3.16, postZ);
 
-    // Warm romantic lantern glow directly over the bench, photograph, teddy bear & rose! (distance-culled)
-    const benchLight = new THREE.PointLight(0xffb4c8, 13, 18, 1.5);
-    benchLight.position.set(BENCH_CX, 3.1, BENCH_Z - 0.8);
-    benchLight.visible = false;
-    districtGroup.add(benchLight);
-    districtLights.push({ light: benchLight, x: BENCH_CX, z: BENCH_Z - 0.8, maxDistSq: 44 * 44 });
+    // Warm romantic lantern glow anchor over The Empty Bench (uses single zero-recompile roving light)
+    districtLightAnchors.push({
+      x: BENCH_CX,
+      y: 3.1,
+      z: BENCH_Z - 0.8,
+      color: 0xffb4c8,
+      intensity: 13,
+      distance: 18,
+      maxDistSq: 44 * 44,
+    });
 
     // Engraved Brass Plaque on a low stone plinth on the right side of the bench
     const plaqueX = BENCH_CX + 2.35;
@@ -1971,21 +1995,50 @@ export function buildPetalfallDistrict(ctx: SakuraBuildContext): PetalfallDistri
   // ===========================================================================
   // ZERO-GC LIVE ANIMATION TICK (Registered in ctx.HOSP_ANIM)
   // ===========================================================================
+  let decorTickAccum = 0;
+  let lastAnchorIdx = -1;
   HOSP_ANIM.push((dt, elapsed, camX, camZ) => {
-    // 0. Distance-cull all 4 Petalfall PointLights & animations when camera is away (huge mobile FPS boost!)
+    // 0. Smoothly assign the single always-visible roving PointLight to the nearest anchor (ZERO shader recompiles!)
     if (typeof camX === 'number' && typeof camZ === 'number') {
-      for (let i = 0; i < districtLights.length; i++) {
-        const dl = districtLights[i];
-        const dx = camX - dl.x;
-        const dz = camZ - dl.z;
-        dl.light.visible = dx * dx + dz * dz <= dl.maxDistSq;
+      let bestIdx = -1;
+      let bestDistSq = Infinity;
+      for (let i = 0; i < districtLightAnchors.length; i++) {
+        const a = districtLightAnchors[i];
+        const dx = camX - a.x;
+        const dz = camZ - a.z;
+        const dSq = dx * dx + dz * dz;
+        if (dSq <= a.maxDistSq && dSq < bestDistSq) {
+          bestDistSq = dSq;
+          bestIdx = i;
+        }
       }
+      if (bestIdx >= 0) {
+        const a = districtLightAnchors[bestIdx];
+        if (bestIdx !== lastAnchorIdx) {
+          lastAnchorIdx = bestIdx;
+          rovingDistrictLight.position.set(a.x, a.y, a.z);
+          rovingDistrictLight.color.setHex(a.color);
+          rovingDistrictLight.distance = a.distance;
+        }
+        // Smooth distance fade so intensity glides cleanly with zero pops
+        const fade = Math.max(0, Math.min(1, 1 - (Math.sqrt(bestDistSq) / Math.sqrt(a.maxDistSq) - 0.65) / 0.35));
+        rovingDistrictLight.intensity = a.intensity * fade;
+      } else {
+        rovingDistrictLight.intensity = 0;
+      }
+
       const distX = camX + 68;
       const distZ = camZ - 226;
-      if (distX * distX + distZ * distZ > 95 * 95) {
+      if (distX * distX + distZ * distZ > 92 * 92) {
         return;
       }
     }
+
+    // Throttle decorative Petalfall animations to ~30Hz for silky mobile & laptop frame pacing
+    decorTickAccum += dt;
+    if (decorTickAccum < 0.033) return;
+    const stepDt = decorTickAccum;
+    decorTickAccum = 0;
 
     // 1. Subtle breathing & wistful head sway on the real R15 Waiting Boy at Platform 1
     if (waitingBoyRig) {
@@ -1996,14 +2049,13 @@ export function buildPetalfallDistrict(ctx: SakuraBuildContext): PetalfallDistri
       waitingBoyPose.head.z = Math.sin(elapsed * 0.38) * 2.2;
       waitingBoyPose.leftShoulder.x = -46 + breath * 1.1;
       waitingBoyPose.rightShoulder.x = -46 + breath * 1.1;
-      waitingBoyRig.applyPose(waitingBoyPose, -0.78, dt, true, false);
-      waitingBoyRig.updateAccessories('sit', elapsed, true, dt);
+      waitingBoyRig.applyPose(waitingBoyPose, -0.78, stepDt, true, false);
+      waitingBoyRig.updateAccessories('sit', elapsed, true, stepDt);
     }
 
-    // 2. Soft moody pulse on Petalfall Station pink neon tube lights
-    for (let i = 0; i < stationNeonMats.length; i++) {
-      stationNeonMats[i].emissiveIntensity =
-        2.95 + Math.sin(elapsed * 2.2 + i * 0.9) * 0.25;
+    // 2. Soft moody pulse on Petalfall Station pink neon tube lights (1 shared material)
+    if (sharedStationNeonMat) {
+      sharedStationNeonMat.emissiveIntensity = 2.95 + Math.sin(elapsed * 2.2) * 0.22;
     }
 
     // 3. Flickering Memory Wall candles

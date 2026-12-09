@@ -1,6 +1,7 @@
 import type { AnimationName } from './rig';
 
 export type AppMode =
+  | 'home'
   | 'lobby'
   | 'character'
   | 'studio'
@@ -490,6 +491,7 @@ export interface FastTravelSpot {
   z: number;
   yaw: number;
   isPvp?: boolean;
+  adminOnly?: boolean;
 }
 
 export type PhotoModeAngle = 'selfie' | 'scenic' | 'lowHero' | 'freeOrbit';
@@ -546,9 +548,13 @@ export interface ArenaHudSnapshot {
   isSeatedInMetro: boolean;
   metroPrompt: string | null;
   isSittingOnBench?: boolean;
-  benchSeatIndex?: number; // 0, 1, or 2
-  benchOccupiedCount?: number; // 0..3
+  benchSeatIndex?: number; // 0..N-1
+  benchSeatTotal?: number; // 3 for benches, 8 for Fire Camp, 2 for Meadow Swing
+  benchOccupiedCount?: number; // 0..N
   nearbyBenchLabel?: string | null;
+  nearbyBenchIsCampfire?: boolean;
+  nearbyBenchIsSwing?: boolean;
+  isSwinging?: boolean;
   nearbyCycleStandName?: string | null;
   nearbyParkedCycle?: boolean;
   isCycleTransitioning?: boolean;
@@ -579,6 +585,7 @@ export interface ArenaHudSnapshot {
   playerYaw: number;
   trainX: number;
   trainZ: number;
+  fishing?: import('./fishing').FishingHudSnapshot;
 }
 
 export interface ArenaCommandBridge {
@@ -631,6 +638,10 @@ export interface ArenaCommandBridge {
   capturePhotoScreenshot?: (includeWatermark?: boolean) => string | null;
   drawMinimap: (canvas: HTMLCanvasElement) => void;
   requestPointerLock: () => void;
+  castFishingLine?: () => void;
+  reelFishingTap?: () => void;
+  cancelFishing?: () => void;
+  syncFishingLoadout?: (rodId: import('./fishing').FishingRodId, baitId: import('./fishing').FishingBaitId) => void;
 }
 
 export type DeadTdmTeam = 'blue' | 'red';

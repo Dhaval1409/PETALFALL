@@ -531,6 +531,8 @@ async function startServer(): Promise<void> {
     const distDir = path.resolve(process.cwd(), 'dist');
     const spaRoutes = new Set([
       '/',
+      '/play',
+      '/play/',
       '/mall',
       '/mall/',
       '/dead',

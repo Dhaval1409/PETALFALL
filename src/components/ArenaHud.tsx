@@ -46,6 +46,7 @@ import type { AnimationName } from '../types/rig';
 import { FAST_TRAVEL_SPOTS } from '../three/sakuraTextures';
 import { CARS, CURATED_SKINS } from '../three/vehicles/carCatalog';
 import { VehicleGarageModal } from './VehicleGarageModal';
+import { FishingOverlay } from './FishingOverlay';
 
 interface ArenaHudProps {
   hud: ArenaHudSnapshot;
@@ -85,11 +86,14 @@ const QUICK_EMOTES: Array<{ id: AnimationName; label: string }> = [
   { id: 'griddy', label: 'Griddy' },
 ];
 
-const PHOTO_SCENIC_SPOTS: Array<{ id: string; label: string }> = [
+const PHOTO_SCENIC_SPOTS: Array<{ id: string; label: string; adminOnly?: boolean }> = [
   { id: 'sakura-park-photo', label: 'Sakura Park' },
   { id: 'pagoda-photo', label: 'Pagoda' },
   { id: 'tokyo-tower-photo', label: 'Tokyo Tower' },
   { id: 'petalfall-station-photo', label: 'Petalfall Station' },
+  { id: 'fire-camp-photo', label: 'Sakura Fire Camp', adminOnly: true },
+  { id: 'meadow-swing-photo', label: 'Quiet Meadow Swing', adminOnly: true },
+  { id: 'fishing-pier-photo', label: 'Petalfall Fishing Pier', adminOnly: true },
 ];
 
 const PHOTO_ANGLE_OPTIONS: Array<{ id: PhotoModeAngle; label: string }> = [
@@ -496,20 +500,25 @@ export function ArenaHud({
               {/* Active Tab Controls */}
               {photoTab === 'spots' && (
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
-                  {PHOTO_SCENIC_SPOTS.map((sp) => {
+                  {PHOTO_SCENIC_SPOTS.filter((sp) => !sp.adminOnly || isAdmin).map((sp) => {
                     const active = hud.photoSpotId === sp.id;
                     return (
                       <button
                         key={sp.id}
                         type="button"
                         onClick={() => commands?.goToPhotoSpot?.(sp.id)}
-                        className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-bold truncate cursor-pointer transition ${
+                        className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-bold truncate cursor-pointer transition flex items-center justify-center gap-1 ${
                           active
                             ? 'bg-pink-500/25 border-pink-300 text-white'
                             : 'bg-white/[0.05] border-white/12 text-slate-200 hover:bg-white/[0.12]'
                         }`}
                       >
-                        {sp.label}
+                        <span className="truncate">{sp.label}</span>
+                        {sp.adminOnly && (
+                          <span className="px-1 py-0.2 rounded bg-amber-400/25 text-amber-200 text-[8.5px] font-black shrink-0">
+                            ADMIN
+                          </span>
+                        )}
                       </button>
                     );
                   })}
@@ -1415,7 +1424,7 @@ export function ArenaHud({
                     <span>Sakura Village (Safe Zone · No PVP · Weapons Removed)</span>
                   </div>
                   <div className="grid grid-cols-2 gap-1.5">
-                    {SAFE_SPOTS.map((spot) => (
+                    {SAFE_SPOTS.filter((spot) => !spot.adminOnly || isAdmin).map((spot) => (
                       <button
                         key={spot.id}
                         type="button"
@@ -1423,10 +1432,17 @@ export function ArenaHud({
                           commands?.teleportToSpot(spot.id);
                           setMapOpen(false);
                         }}
-                        className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-white/[0.05] hover:bg-emerald-500/20 border border-white/10 hover:border-emerald-400/40 text-left text-xs text-slate-200 hover:text-white cursor-pointer transition-colors"
+                        className="flex items-center justify-between gap-1.5 px-2.5 py-1.5 rounded-lg bg-white/[0.05] hover:bg-emerald-500/20 border border-white/10 hover:border-emerald-400/40 text-left text-xs text-slate-200 hover:text-white cursor-pointer transition-colors"
                       >
-                        <span>{spot.icon}</span>
-                        <span className="truncate">{spot.name}</span>
+                        <span className="flex items-center gap-2 min-w-0">
+                          <span>{spot.icon}</span>
+                          <span className="truncate">{spot.name}</span>
+                        </span>
+                        {spot.adminOnly && (
+                          <span className="px-1.5 py-0.5 rounded bg-amber-400/20 border border-amber-300/45 text-amber-200 text-[8.5px] font-black shrink-0">
+                            ADMIN
+                          </span>
+                        )}
                       </button>
                     ))}
                   </div>
@@ -1438,7 +1454,7 @@ export function ArenaHud({
                     <span>Scenic Selfie &amp; Photo Spots {isGuest ? '· Sign In Required' : '[P]'}</span>
                   </div>
                   <div className="grid grid-cols-2 gap-1.5">
-                    {PHOTO_SCENIC_SPOTS.map((ps) => (
+                    {PHOTO_SCENIC_SPOTS.filter((ps) => !ps.adminOnly || isAdmin).map((ps) => (
                       <button
                         key={ps.id}
                         type="button"
@@ -1460,7 +1476,13 @@ export function ArenaHud({
                           <Camera className="w-3.5 h-3.5 text-pink-300 shrink-0" />
                           <span className="truncate">{ps.label}</span>
                         </span>
-                        {isGuest && <Lock className="w-3 h-3 text-amber-300 shrink-0" />}
+                        {isGuest ? (
+                          <Lock className="w-3 h-3 text-amber-300 shrink-0" />
+                        ) : ps.adminOnly ? (
+                          <span className="px-1.5 py-0.5 rounded bg-amber-400/20 border border-amber-300/45 text-amber-200 text-[8.5px] font-black shrink-0">
+                            ADMIN
+                          </span>
+                        ) : null}
                       </button>
                     ))}
                   </div>
@@ -1711,35 +1733,65 @@ export function ArenaHud({
               </div>
             )}
 
-            {(hud.isSittingOnBench || (hud.nearbyBenchLabel && !hud.activeVehicle)) && (
-              <div className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-[#19111f]/90 border border-pink-300/55 text-[11px] sm:text-xs text-white shadow-lg">
-                <span className="text-sm leading-none" aria-hidden="true">🪑</span>
-                <span className="font-semibold whitespace-nowrap hidden sm:inline">
-                  {hud.nearbyBenchLabel ?? 'Sakura Bench'}
-                  {typeof hud.benchOccupiedCount === 'number' && (
-                    <span className="ml-1.5 text-pink-200/90 font-mono text-[10.5px]">
-                      ({hud.benchOccupiedCount}/3)
+            {(hud.isSittingOnBench || (hud.nearbyBenchLabel && !hud.activeVehicle)) && (() => {
+              const totalSeats = hud.benchSeatTotal ?? 3;
+              const isCamp = Boolean(hud.nearbyBenchIsCampfire);
+              const isSwing = Boolean(hud.nearbyBenchIsSwing || hud.isSwinging);
+              const icon = isSwing ? '🌿' : isCamp ? '🔥' : '🪑';
+              const borderClass = isSwing
+                ? 'border-emerald-300/60 bg-[#0d1d16]/90'
+                : isCamp
+                  ? 'border-amber-300/65 bg-[#21130b]/92'
+                  : 'border-pink-300/55 bg-[#19111f]/90';
+              const actionBtnClass = isSwing
+                ? 'bg-emerald-300 hover:bg-emerald-200 text-slate-950'
+                : isCamp
+                  ? 'bg-amber-300 hover:bg-amber-200 text-slate-950'
+                  : 'bg-pink-200 hover:bg-white text-slate-950';
+              const actionLabel = hud.isSittingOnBench
+                ? isSwing
+                  ? 'Hop Off [F]'
+                  : 'Stand Up [F]'
+                : isSwing
+                  ? 'Ride Swing [F]'
+                  : isCamp
+                    ? 'Sit by Fire [F]'
+                    : 'Sit on Bench [F]';
+              return (
+                <div className={`flex flex-wrap items-center justify-center gap-2 px-3 py-1.5 rounded-full border text-[11px] sm:text-xs text-white shadow-lg ${borderClass}`}>
+                  <span className="text-sm leading-none" aria-hidden="true">{icon}</span>
+                  <span className="font-semibold whitespace-nowrap hidden sm:inline">
+                    {hud.nearbyBenchLabel ?? 'Sakura Bench'}
+                    {typeof hud.benchOccupiedCount === 'number' && (
+                      <span className="ml-1.5 text-white/80 font-mono text-[10.5px]">
+                        ({hud.benchOccupiedCount}/{totalSeats})
+                      </span>
+                    )}
+                  </span>
+                  {hud.isSwinging && (
+                    <span className="hidden md:inline text-[10.5px] font-semibold text-emerald-200/95">
+                      W/S Swing Higher
                     </span>
                   )}
-                </span>
-                {hud.isSittingOnBench && (
+                  {hud.isSittingOnBench && (
+                    <button
+                      type="button"
+                      onClick={() => commands?.switchBenchSeat?.()}
+                      className="px-2.5 py-1 rounded-full bg-white/15 hover:bg-white/25 border border-white/30 text-white font-bold text-[10.5px] cursor-pointer active:scale-95 transition whitespace-nowrap"
+                    >
+                      {isSwing ? 'Swing' : 'Seat'} {(hud.benchSeatIndex ?? 0) + 1}/{totalSeats} · Switch [Q]
+                    </button>
+                  )}
                   <button
                     type="button"
-                    onClick={() => commands?.switchBenchSeat?.()}
-                    className="px-2.5 py-1 rounded-full bg-white/15 hover:bg-white/25 border border-pink-200/45 text-pink-100 font-bold text-[10.5px] cursor-pointer active:scale-95 transition whitespace-nowrap"
+                    onClick={() => commands?.toggleBenchSit?.()}
+                    className={`px-3 py-1 rounded-full font-extrabold text-[11px] cursor-pointer active:scale-95 transition whitespace-nowrap ${actionBtnClass}`}
                   >
-                    Seat {(hud.benchSeatIndex ?? 0) + 1}/3 · Switch [Q]
+                    {actionLabel}
                   </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => commands?.toggleBenchSit?.()}
-                  className="px-3 py-1 rounded-full bg-pink-200 hover:bg-white text-slate-950 font-extrabold text-[11px] cursor-pointer active:scale-95 transition whitespace-nowrap"
-                >
-                  {hud.isSittingOnBench ? 'Stand Up [F]' : 'Sit on Bench [F]'}
-                </button>
-              </div>
-            )}
+                </div>
+              );
+            })()}
           </div>
         )}
 
@@ -2072,6 +2124,9 @@ export function ArenaHud({
         )}
         </div>
       )}
+
+      {/* 11. Petalfall Fishing Pier Minigame HUD & Fishing Shop (Admin-Only until made public) */}
+      {isAdmin && <FishingOverlay hud={hud} commands={commands} />}
     </div>
   );
 }

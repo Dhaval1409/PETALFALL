@@ -1410,7 +1410,8 @@ export function buildSakuraHospital(
         });
       });
       addRB(-70, 475.4, 3.6, 12);
-      HOSP_ANIM.push((dt) => {
+      HOSP_ANIM.push((dt, _t, _camX, camZ) => {
+        if (typeof camZ === 'number' && camZ < 300) return;
         rg.rotation.y += dt * 1.2;
         tg.rotation.x += dt * 9;
       });
@@ -1419,7 +1420,8 @@ export function buildSakuraHospital(
       sk.position.set(-60.5, R + 3.8, 470);
       root.add(sk);
       cone(0.4, 1.8, M(0xff7a1a, 0.7), 0.9, 0, 0, sk).rotation.z = -PI / 2;
-      HOSP_ANIM.push((_, t) => {
+      HOSP_ANIM.push((_, t, _camX, camZ) => {
+        if (typeof camZ === 'number' && camZ < 300) return;
         sk.rotation.y = Math.sin(t * 0.7) * 0.6;
       });
     }
@@ -1722,9 +1724,10 @@ export function buildSakuraHospital(
       ecgT.needsUpdate = true;
     };
     ecgDraw();
-    HOSP_ANIM.push((dt) => {
+    HOSP_ANIM.push((dt, _t, _camX, camZ) => {
+      if (typeof camZ === 'number' && camZ < 360) return;
       ecgA += dt;
-      if (ecgA > 0.06) {
+      if (ecgA > 0.08) {
         ecgA = 0;
         ecgP = (ecgP + 3) % 64;
         ecgDraw();

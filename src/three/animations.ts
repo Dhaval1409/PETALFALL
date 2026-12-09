@@ -1881,3 +1881,179 @@ export function evaluateAnimationFrame(
 
   return { pose: p, rootOffsetY, rootOffsetZ };
 }
+
+/**
+ * Real-time procedural Swing Ride animation driven by the swing's live pendulum angle & velocity:
+ * - Both hands reach up & grip the twin swing ropes on left & right
+ * - Torso leans back gracefully on forward upswing & tilts forward on backswing
+ * - Both legs kick straight out forward at the forward apex and tuck smoothly back under the seat on the backswing
+ * - Hair streams dynamically with swing speed & breeze
+ */
+export function evaluateSwingRideFrame(
+  angleRad: number,
+  angVel: number,
+  time: number,
+): EvaluatedRigFrame {
+  const p = createZeroPose();
+  const a = Math.max(-1, Math.min(1, angleRad / 0.72));
+  const v = Math.max(-1, Math.min(1, angVel / 2.2));
+  const breath = Math.sin(time * 2.1);
+  const gaze = Math.sin(time * 0.78);
+
+  const rootOffsetY = -0.94;
+  const rootOffsetZ = 0;
+
+  // Pelvis & torso counter-lean naturally with pendulum arc
+  p.pelvis.x = -5 - a * 11;
+  p.waist.x = -6 - a * 19 + breath * 1.6;
+  p.waist.y = gaze * 4;
+  p.waist.z = Math.sin(time * 0.9) * 2.0;
+
+  // Head tilts gently up into the breeze on forward upswing & looks around happily
+  p.neck.x = -3 - a * 6;
+  p.neck.y = gaze * 7;
+  p.head.x = -5 - a * 11 + breath * 1.2;
+  p.head.y = gaze * 10;
+  p.head.z = Math.sin(time * 0.65) * 4.5;
+  p.hair.x = -12 - v * 22 - a * 12;
+  p.hair.z = -gaze * 4;
+
+  // Both arms raised & reaching out slightly to grip the left & right swing ropes!
+  p.leftShoulder.x = -68 - a * 10 + breath * 1.5;
+  p.leftShoulder.y = 10;
+  p.leftShoulder.z = 22;
+  p.leftElbow.x = -44 + a * 8;
+  p.leftWrist.x = 12;
+  p.leftWrist.z = -18;
+
+  p.rightShoulder.x = -68 - a * 10 + breath * 1.5;
+  p.rightShoulder.y = -10;
+  p.rightShoulder.z = -22;
+  p.rightElbow.x = -44 + a * 8;
+  p.rightWrist.x = 12;
+  p.rightWrist.z = 18;
+
+  // Authentic pumping leg kick: extend straight forward on upswing, tuck knees back under plank on backswing!
+  const kickOut = Math.max(0, a);
+  const tuckBack = Math.max(0, -a);
+  const hipX = -86 - kickOut * 14 + tuckBack * 12;
+  const kneeX = 82 - kickOut * 66 + tuckBack * 36;
+  const ankleX = 10 + kickOut * 28 - tuckBack * 14;
+  const subtleOffset = Math.sin(time * 2.6) * 2.5;
+
+  p.leftHip.x = hipX + subtleOffset * 0.4;
+  p.leftHip.z = 7;
+  p.leftKnee.x = kneeX - subtleOffset * 0.6;
+  p.leftAnkle.x = ankleX;
+
+  p.rightHip.x = hipX - subtleOffset * 0.4;
+  p.rightHip.z = -7;
+  p.rightKnee.x = kneeX + subtleOffset * 0.6;
+  p.rightAnkle.x = ankleX;
+
+  return { pose: p, rootOffsetY, rootOffsetZ };
+}
+
+/**
+ * Procedural Fishing character animation (works both seated on dock benches AND standing on the pier):
+ * - 'casting': overhead cast forward sweep
+ * - 'waiting': calm two-handed lakeside fishing hold with gentle rod tip sway
+ * - 'biting': urgent rod tug & body lean as a fish strikes!
+ * - 'reeling': energetic back-pull & cranking motion
+ * - 'caught': celebratory rod lift!
+ */
+export function evaluateFishingFrame(
+  phase: 'casting' | 'waiting' | 'biting' | 'reeling' | 'caught',
+  isSeated: boolean,
+  time: number,
+  phaseProgress = 0,
+): EvaluatedRigFrame {
+  const p = createZeroPose();
+  const breath = Math.sin(time * 2.0);
+  const rootOffsetY = isSeated ? -0.94 : -0.02 + breath * 0.015;
+  const rootOffsetZ = 0;
+
+  if (isSeated) {
+    // Relaxed seated dock legs dangling cleanly over the wooden edge
+    p.leftHip.x = -88;
+    p.leftHip.z = 8;
+    p.leftKnee.x = 88 + Math.sin(time * 1.6) * 5;
+    p.leftAnkle.x = -4;
+    p.rightHip.x = -88;
+    p.rightHip.z = -8;
+    p.rightKnee.x = 88 - Math.sin(time * 1.6) * 5;
+    p.rightAnkle.x = -4;
+  } else {
+    // Grounded lakeside fishing stance
+    p.leftHip.x = -6;
+    p.leftHip.z = 6;
+    p.leftKnee.x = 10;
+    p.rightHip.x = 6;
+    p.rightHip.z = -6;
+    p.rightKnee.x = 12;
+  }
+
+  if (phase === 'casting') {
+    const s = Math.sin(Math.min(1, phaseProgress) * Math.PI);
+    p.waist.x = -14 + s * 28;
+    p.rightShoulder.x = -125 + s * 78;
+    p.rightShoulder.z = -12;
+    p.rightElbow.x = -30;
+    p.leftShoulder.x = -55 + s * 22;
+    p.leftShoulder.y = -18;
+    p.leftElbow.x = -45;
+  } else if (phase === 'biting') {
+    const tug = Math.sin(time * 22) * 8;
+    p.waist.x = -8 + tug * 0.35;
+    p.head.x = 6;
+    p.rightShoulder.x = -76 + tug;
+    p.rightShoulder.y = 14;
+    p.rightShoulder.z = -8;
+    p.rightElbow.x = -52;
+    p.leftShoulder.x = -58 + tug * 0.6;
+    p.leftShoulder.y = -24;
+    p.leftElbow.x = -64;
+  } else if (phase === 'reeling') {
+    const crank = Math.sin(time * 15);
+    const pull = Math.cos(time * 7.5) * 9;
+    p.waist.x = -12 + pull * 0.4;
+    p.waist.y = -8;
+    p.head.y = 8;
+    p.rightShoulder.x = -82 + pull;
+    p.rightShoulder.y = 18;
+    p.rightShoulder.z = -10;
+    p.rightElbow.x = -58;
+    // Left hand actively cranking the fishing reel!
+    p.leftShoulder.x = -54 + crank * 14;
+    p.leftShoulder.y = -28;
+    p.leftShoulder.z = 12;
+    p.leftElbow.x = -76 + crank * 18;
+  } else if (phase === 'caught') {
+    p.waist.x = -10;
+    p.head.x = -12;
+    p.rightShoulder.x = -118;
+    p.rightShoulder.z = -14;
+    p.rightElbow.x = -24;
+    p.leftShoulder.x = -96;
+    p.leftShoulder.z = 26;
+    p.leftElbow.x = -22;
+  } else {
+    // 'waiting' — serene lakeside cast hold
+    const sway = Math.sin(time * 1.4) * 3;
+    p.waist.x = 6 + breath * 1.8;
+    p.head.x = 5;
+    p.head.y = Math.sin(time * 0.7) * 8;
+    p.rightShoulder.x = -58 + sway;
+    p.rightShoulder.y = 14;
+    p.rightShoulder.z = -10;
+    p.rightElbow.x = -46;
+    p.leftShoulder.x = -48 + sway * 0.7;
+    p.leftShoulder.y = -22;
+    p.leftShoulder.z = 14;
+    p.leftElbow.x = -54;
+  }
+
+  return { pose: p, rootOffsetY, rootOffsetZ };
+}
+
+

@@ -1,11 +1,15 @@
 {
   "rewrites": [
+    { "source": "/play", "destination": "/index.html" },
+    { "source": "/play/", "destination": "/index.html" },
     { "source": "/dead", "destination": "/index.html" },
     { "source": "/dead/", "destination": "/index.html" },
     { "source": "/mall", "destination": "/index.html" },
     { "source": "/mall/", "destination": "/index.html" },
     { "source": "/vikiki", "destination": "/index.html" },
-    { "source": "/vikiki/", "destination": "/index.html" }
+    { "source": "/vikiki/", "destination": "/index.html" },
+    { "source": "/spellbound", "destination": "/index.html" },
+    { "source": "/spellbound/", "destination": "/index.html" }
   ],
   "headers": [
     {

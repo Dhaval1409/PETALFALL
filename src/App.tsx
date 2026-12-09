@@ -92,6 +92,7 @@ import { AuthGateModal } from './components/AuthGateModal';
 import { GuestSignInPromptModal } from './components/GuestSignInPromptModal';
 import { SetPermanentNameModal } from './components/SetPermanentNameModal';
 import { GameLoadingScreen } from './components/GameLoadingScreen';
+import { HomePortalPage } from './components/HomePortalPage';
 import {
   DEFAULT_MUSIC_VOLUME,
   loadSavedGraphicsSettings,
@@ -237,9 +238,23 @@ function isMallPathname(): boolean {
   return window.location.pathname.replace(/\/+$/, '') === '/mall';
 }
 
+function isPlayPathname(): boolean {
+  if (typeof window === 'undefined') return false;
+  return window.location.pathname.replace(/\/+$/, '').toLowerCase() === '/play';
+}
+
 function isSpellboundPathname(): boolean {
   if (typeof window === 'undefined') return false;
   return window.location.pathname.replace(/\/+$/, '').toLowerCase() === '/spellbound';
+}
+
+function resolveInitialAppModeFromPath(): AppMode {
+  if (isDeadPathname()) return 'dead';
+  if (isVikikiPathname()) return 'vikiki';
+  if (isMallPathname()) return 'mall';
+  if (isSpellboundPathname()) return 'spellbound';
+  if (isPlayPathname()) return 'lobby';
+  return 'home';
 }
 
 const INITIAL_VIKIKI_HUD: VikikiHudSnapshot = {
@@ -359,18 +374,8 @@ export default function App() {
   const economy = usePlayerEconomy();
   const fullscreen = useFullscreenGame(economy.showToast);
 
-  // Default landing screen is the Battle Royale Game Lobby (or /dead, /vikiki, /mall, /spellbound if visited directly)
-  const [appMode, setAppMode] = useState<AppMode>(() =>
-    isDeadPathname()
-      ? 'dead'
-      : isVikikiPathname()
-        ? 'vikiki'
-        : isMallPathname()
-          ? 'mall'
-          : isSpellboundPathname()
-            ? 'spellbound'
-            : 'lobby',
-  );
+  // Root (/) renders the fast, crawlable SEO Game Portal Homepage; /play, /dead, /vikiki, /mall, /spellbound launch directly into 3D gameplay
+  const [appMode, setAppMode] = useState<AppMode>(resolveInitialAppModeFromPath);
   const [topUpInitialTab, setTopUpInitialTab] = useState<'topup' | 'membership' | 'event' | 'orders' | 'admin'>('topup');
   const [lobbyPerspective, setLobbyPerspective] = useState<CameraPerspective>('tpp');
 
@@ -538,23 +543,36 @@ export default function App() {
     };
   }, [appMode, economy.isAdmin]);
 
-  // Keep browser Back/Forward synced with /dead, /vikiki, /mall, and /spellbound routes
+  // Toggle locked fullscreen viewport only while inside active 3D game modes (keep / natively scrollable for visitors & crawlers)
+  useEffect(() => {
+    const locked = appMode !== 'home';
+    document.documentElement.classList.toggle('pf-game-locked', locked);
+    if (!locked) {
+      const bootEl = document.getElementById('petalfall-boot-splash');
+      if (bootEl && bootEl.parentNode) {
+        bootEl.parentNode.removeChild(bootEl);
+      }
+    }
+    return () => {
+      document.documentElement.classList.remove('pf-game-locked');
+    };
+  }, [appMode]);
+
+  // Keep browser Back/Forward synced with /, /play, /dead, /vikiki, /mall, and /spellbound routes
   useEffect(() => {
     const onPopState = () => {
-      setAppMode(
-        isDeadPathname()
-          ? 'dead'
-          : isVikikiPathname()
-            ? 'vikiki'
-            : isMallPathname()
-              ? 'mall'
-              : isSpellboundPathname()
-                ? 'spellbound'
-                : 'lobby',
-      );
+      setAppMode(resolveInitialAppModeFromPath());
     };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
+  const launchFromPortal = useCallback((target: 'lobby' | 'mall' | 'dead') => {
+    const targetPath = target === 'mall' ? '/mall' : target === 'dead' ? '/dead' : '/play';
+    if (typeof window !== 'undefined' && window.location.pathname !== targetPath) {
+      window.history.pushState({}, '', targetPath);
+    }
+    setAppMode(target);
   }, []);
 
   const handleLobbySceneReady = useCallback(() => {
@@ -949,7 +967,7 @@ export default function App() {
       appMode === 'spellbound'
     ) {
       if (isVikikiPathname() || isSpellboundPathname()) {
-        window.history.replaceState({}, '', '/');
+        window.history.replaceState({}, '', '/play');
       }
       setAppMode('lobby');
     }
@@ -970,7 +988,7 @@ export default function App() {
     if (!economy.authReady) return;
     if (!economy.isAdmin && (appMode === 'vikiki' || appMode === 'spellbound')) {
       if (isVikikiPathname() || isSpellboundPathname()) {
-        window.history.replaceState({}, '', '/');
+        window.history.replaceState({}, '', '/play');
       }
       setAppMode('lobby');
     }
@@ -1003,6 +1021,21 @@ export default function App() {
 
   // Looping Petalfall background music in Lobby & Sakura City (medium-soft perceptual gain)
   useEffect(() => {
+    const inBgmMode =
+      appMode === 'lobby' ||
+      appMode === 'character' ||
+      appMode === 'profile' ||
+      appMode === 'studio' ||
+      appMode === 'about' ||
+      appMode === 'arena';
+
+    if (!inBgmMode) {
+      if (petalfallBgmRef.current && !petalfallBgmRef.current.paused) {
+        petalfallBgmRef.current.pause();
+      }
+      return;
+    }
+
     if (!petalfallBgmRef.current) {
       const audio = new Audio(PETALFALL_BGM_URL);
       audio.loop = true;
@@ -1011,13 +1044,6 @@ export default function App() {
     }
 
     const audio = petalfallBgmRef.current;
-    const inBgmMode =
-      appMode === 'lobby' ||
-      appMode === 'character' ||
-      appMode === 'profile' ||
-      appMode === 'studio' ||
-      appMode === 'about' ||
-      appMode === 'arena';
     const mutedByArena = appMode === 'arena' && arenaAudioMuted;
     const volPct = Math.max(
       0,
@@ -1371,11 +1397,13 @@ export default function App() {
     (next: AppMode) => {
       if (
         isGuestActive &&
+        next !== 'home' &&
         next !== 'lobby' &&
         next !== 'arena' &&
         next !== 'about'
       ) {
         const labelMap: Record<AppMode, string> = {
+          home: 'Home',
           lobby: 'Lobby',
           arena: 'Sakura City',
           about: 'About',
@@ -1435,13 +1463,17 @@ export default function App() {
         if (!isSpellboundPathname()) {
           window.history.pushState({}, '', '/spellbound');
         }
+      } else if (next === 'home') {
+        if (window.location.pathname !== '/') {
+          window.history.pushState({}, '', '/');
+        }
       } else if (
         isDeadPathname() ||
         isVikikiPathname() ||
         isMallPathname() ||
         isSpellboundPathname()
       ) {
-        window.history.pushState({}, '', '/');
+        window.history.pushState({}, '', '/play');
       }
       setAppMode(next);
     },
@@ -1491,7 +1523,8 @@ export default function App() {
 
   useEffect(() => {
     const titles: Record<AppMode, string> = {
-      lobby: 'PETALFALL — Free 3D Multiplayer Battle Arena Game',
+      home: 'PETALFALL — Free 3D Browser Game, Cashier Mall & FPS',
+      lobby: 'Play PETALFALL — 3D Multiplayer Lobby & Sakura Village',
       arena: 'PETALFALL Live Arena — Sakura Village & Hospital PVP',
       dead: 'PETALFALL /DEAD — Abandoned Hospital 40-Kill Horror TDM',
       vikiki: 'VIKIKI — 2 km × 2 km Interactive Shiozaki Coastal Open World',
@@ -1504,7 +1537,7 @@ export default function App() {
       royale: 'PETALFALL Luck Royale',
       topup: 'PETALFALL Store',
     };
-    document.title = titles[appMode] ?? titles.lobby;
+    document.title = titles[appMode] ?? titles.home;
   }, [appMode]);
 
   const activeOutfitName =
@@ -1514,6 +1547,7 @@ export default function App() {
     (appMode === 'studio' && !dockCollapsed) || appMode === 'royale' || appMode === 'character';
 
   const needsAuthGate =
+    appMode !== 'home' &&
     appMode !== 'dead' &&
     appMode !== 'vikiki' &&
     appMode !== 'mall' &&
@@ -1522,6 +1556,7 @@ export default function App() {
     !economy.user &&
     !isGuest;
   const needsNameSetup =
+    appMode !== 'home' &&
     appMode !== 'dead' &&
     appMode !== 'vikiki' &&
     appMode !== 'mall' &&
@@ -1534,6 +1569,18 @@ export default function App() {
   const displayProfile = isGuestActive
     ? { ...economy.profile, displayName: guestName }
     : economy.profile;
+
+  // Render the fast, crawlable, zero-login-wall SEO Game Portal Homepage at /
+  if (appMode === 'home') {
+    return (
+      <HomePortalPage
+        signedInName={economy.user ? economy.profile.displayName : null}
+        onLaunchPlay={() => launchFromPortal('lobby')}
+        onLaunchMall={() => launchFromPortal('mall')}
+        onLaunchDead={() => launchFromPortal('dead')}
+      />
+    );
+  }
 
   return (
     <main className="fixed inset-0 w-full h-[100dvh] overflow-hidden bg-[#0a0d18] select-none">

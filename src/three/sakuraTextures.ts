@@ -144,6 +144,18 @@ export function isInHospitalPvpZone(x: number, z: number): boolean {
   );
 }
 
+/**
+ * Eastern expansion zones (Fire Camp, Quiet Meadow Swing, Petalfall Fishing Pier)
+ * remain strictly Admin-Only until explicitly made public.
+ */
+export const EASTERN_EXPANSION_PUBLIC_MAX_X = 296;
+
+export const ADMIN_ONLY_PHOTO_SPOT_IDS = new Set<string>([
+  'fire-camp-photo',
+  'meadow-swing-photo',
+  'fishing-pier-photo',
+]);
+
 export const FAST_TRAVEL_SPOTS: FastTravelSpot[] = [
   { id: 'hosp_gate', name: 'Hospital PVP Gate', icon: '⚔️', x: 0, y: 0, z: 344, yaw: Math.PI, isPvp: true },
   { id: 'hosp_lobby', name: 'Hospital Lobby', icon: '🏥', x: 0, y: 0, z: 404, yaw: Math.PI, isPvp: true },
@@ -162,6 +174,9 @@ export const FAST_TRAVEL_SPOTS: FastTravelSpot[] = [
   { id: 'shibuya', name: 'Shibuya Crossing', icon: '🌃', x: -380, y: 0, z: -146, yaw: 0, isPvp: false },
   { id: 'tower', name: 'Tokyo Tower', icon: '🗼', x: -135, y: 0, z: -222, yaw: 0, isPvp: false },
   { id: 'waterfall', name: 'Waterfall Shrine', icon: '💧', x: 262, y: 0, z: -236, yaw: 0, isPvp: false },
+  { id: 'fire_camp', name: 'Sakura Fire Camp', icon: '🔥', x: 370, y: 0, z: 48, yaw: -Math.PI / 2, isPvp: false, adminOnly: true },
+  { id: 'meadow_swing', name: 'Quiet Meadow Swing', icon: '🌿', x: 576, y: 0, z: -90, yaw: -Math.PI / 2, isPvp: false, adminOnly: true },
+  { id: 'fishing_pier', name: 'Petalfall Fishing Pier', icon: '🎣', x: 380, y: 0.72, z: -115, yaw: Math.PI, isPvp: false, adminOnly: true },
 ];
 
 export interface ColliderBox {

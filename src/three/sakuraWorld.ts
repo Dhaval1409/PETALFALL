@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import {
+  ADMIN_ONLY_PHOTO_SPOT_IDS,
+  EASTERN_EXPANSION_PUBLIC_MAX_X,
   PI,
   TAU,
   createSakuraBuildContext,
@@ -19,6 +21,25 @@ import {
   buildSakuraChristmasEvent,
   createSakuraSnowGroundTexture,
 } from './sakuraChristmasEvent';
+import {
+  FIRE_CAMP_POS,
+  MEADOW_CENTER,
+  MEADOW_SWING_POS,
+  buildSakuraSocialExpansion,
+  isInFireCampZone,
+  isInSolitudeMeadowZone,
+  isNearMeadowSwing,
+  type SwingSeatWorldPose,
+} from './sakuraSocialExpansion';
+import {
+  FISHING_DOCK_POS,
+  FISHING_LAKE_POS,
+  FISHING_LAKE_RX,
+  FISHING_LAKE_RZ,
+  buildSakuraFishingArea,
+  isInFishingAreaZone,
+  type FishingLineRenderState,
+} from './sakuraFishingArea';
 
 export interface SakuraStationInfo {
   id: string;
@@ -57,6 +78,9 @@ export interface SakuraBenchSpot {
   yaw: number;
   label: string;
   seats: SakuraBenchSeat[];
+  interactRadius?: number;
+  isCampfire?: boolean;
+  isSwing?: boolean;
 }
 
 export interface SakuraCycleStand {
@@ -96,6 +120,13 @@ export interface SakuraWorld {
   cycleStands: SakuraCycleStand[];
   photoSpots: SakuraPhotoSpot[];
   findNearestBench: (x: number, y: number, z: number, maxDist?: number) => SakuraBenchSpot | null;
+  getSwingSeatPose: (seatIndex: number) => SwingSeatWorldPose;
+  driveSwingInput: (seatIndex: number, pumpInput: number, dt: number) => void;
+  kickSwing: (seatIndex: number) => void;
+  isOnFishingDock: (x: number, z: number) => boolean;
+  isNearFishingShop: (x: number, z: number) => boolean;
+  getCastTargetForPlayer: (px: number, pz: number, yaw: number) => { x: number; y: number; z: number };
+  setFishingLineState: (state: FishingLineRenderState) => void;
   findNearestCycleStand: (
     x: number,
     y: number,
@@ -182,6 +213,7 @@ export interface SakuraWorld {
     playerYaw: number,
     botCoords: Array<{ x: number; z: number }>,
   ) => void;
+  setAdminAccess: (isAdmin: boolean) => void;
   dispose: () => void;
 }
 
@@ -202,7 +234,8 @@ const inRect = (
   r: { x0: number; x1: number; z0: number; z1: number },
 ) => x >= r.x0 && x <= r.x1 && z >= r.z0 && z <= r.z1;
 
-export function buildSakuraWorld(maxAniso = 4): SakuraWorld {
+export function buildSakuraWorld(maxAniso = 4, initialIsAdmin = false): SakuraWorld {
+  let adminExpansionUnlocked = Boolean(initialIsAdmin);
   const root = new THREE.Group();
   root.name = 'SakuraVillageAndHospitalWorld';
 
@@ -562,7 +595,7 @@ export function buildSakuraWorld(maxAniso = 4): SakuraWorld {
     map: snowGroundTex ?? gT,
     roughness: SAKURA_CHRISTMAS_EVENT_ACTIVE ? 0.92 : 1,
   });
-  mesh(holeGeo(-480, 330, -335, 325), groundMat, 0, 0, 0);
+  mesh(holeGeo(-480, 790, -335, 340), groundMat, 0, 0, 0);
   if (!SAKURA_CHRISTMAS_EVENT_ACTIVE) {
     loadInto(groundMat, 'grass_night', [0.125, 0.125], 0.14);
   }
@@ -3257,7 +3290,8 @@ export function buildSakuraWorld(maxAniso = 4): SakuraWorld {
       [-440, -330, -60, 118],
       [-440, -214, 150, 290],
       [-205, 205, 224, 292],
-      [236, 292, -112, 124],
+      [236, 292, -112, 2],
+      [236, 292, 38, 124],
       [236, 292, 150, 290],
     ];
     const HS = [14, 18, 22, 28, 36, 46];
@@ -3322,6 +3356,22 @@ export function buildSakuraWorld(maxAniso = 4): SakuraWorld {
   const christmasEvent = SAKURA_CHRISTMAS_EVENT_ACTIVE
     ? buildSakuraChristmasEvent(root, addC)
     : null;
+
+  // ================= SAKURA SOCIAL EXPANSION (ADMIN-ONLY: FIRE CAMP + FAR-AWAY MEADOW SWING) =================
+  const socialExpansion = buildSakuraSocialExpansion(ctx, maxAniso);
+  socialExpansion.group.visible = adminExpansionUnlocked;
+  root.add(socialExpansion.group);
+
+  // ================= PETALFALL FISHING AREA (ADMIN-ONLY: PIER, PAVILION, SHOP, TORII, WATERFALL & POND) =================
+  const fishingArea = buildSakuraFishingArea(ctx, maxAniso);
+  fishingArea.group.visible = adminExpansionUnlocked;
+  root.add(fishingArea.group);
+
+  const adminOnlyBenchIds = new Set<string>([
+    ...socialExpansion.benches.map((b) => b.id),
+    ...fishingArea.benches.map((b) => b.id),
+  ]);
+  const adminOnlyPhotoSpotGroups: THREE.Group[] = [];
 
   // ---------- flush Sakura trees ----------
   {
@@ -3417,6 +3467,8 @@ export function buildSakuraWorld(maxAniso = 4): SakuraWorld {
     label: 'The Empty Bench',
     seats: buildThreeSeats(-48, 0.14, 256.5, PI, 0.92),
   });
+  // Register Sakura Fire Camp (8 seats around fire) & Quiet Meadow Swing (2 live pendulum seats)
+  interactiveBenches.push(...socialExpansion.benches, ...fishingArea.benches);
 
   // ---------- 8 Interactive 3D Sakura Cycle Stands (100% Verified Clear of ALL Shops, Buildings & Roads!) ----------
   const cycleStands: SakuraCycleStand[] = [
@@ -3688,6 +3740,8 @@ export function buildSakuraWorld(maxAniso = 4): SakuraWorld {
           },
         ]
       : []),
+    ...socialExpansion.photoSpots,
+    ...fishingArea.photoSpots,
   ];
 
   {
@@ -3771,6 +3825,10 @@ export function buildSakuraWorld(maxAniso = 4): SakuraWorld {
       tripod.add(led);
 
       g.add(tripod);
+      if (ADMIN_ONLY_PHOTO_SPOT_IDS.has(ps.id)) {
+        g.visible = adminExpansionUnlocked;
+        adminOnlyPhotoSpotGroups.push(g);
+      }
       root.add(g);
     });
   }
@@ -3928,6 +3986,10 @@ export function buildSakuraWorld(maxAniso = 4): SakuraWorld {
     }
     if (sh !== null) return sh;
     if (th !== null) return th;
+    if (adminExpansionUnlocked) {
+      const dockH = fishingArea.getDockGroundHeight(x, z);
+      if (dockH !== null) return dockH;
+    }
     return groundAt(x, z);
   };
 
@@ -3936,8 +3998,8 @@ export function buildSakuraWorld(maxAniso = 4): SakuraWorld {
     radius: number,
     _entityHeight = 1.9,
   ): void => {
-    // World outer bounds
-    pos.x = clamp(pos.x, -438, 294);
+    // World outer bounds: regular players stay within public Sakura City; Admin can explore eastern expansion zones
+    pos.x = clamp(pos.x, -438, adminExpansionUnlocked ? 735 : EASTERN_EXPANSION_PUBLIC_MAX_X);
     pos.z = clamp(pos.z, -284, 785);
 
     const onMetroTrack = metroTrackHeightAt(pos.x, pos.z, pos.y) !== null;
@@ -3970,6 +4032,9 @@ export function buildSakuraWorld(maxAniso = 4): SakuraWorld {
       if (lakeDist < minLake && lakeDist > 0.001) {
         pos.x = 200 + (lakeDx / lakeDist) * minLake;
         pos.z = 100 + (lakeDz / lakeDist) * minLake;
+      }
+      if (adminExpansionUnlocked) {
+        fishingArea.resolveLakeBarrier(pos, radius);
       }
     }
 
@@ -4170,6 +4235,10 @@ export function buildSakuraWorld(maxAniso = 4): SakuraWorld {
     if (x > 215 && z < -220) return 'Waterfall Gorge & Shrine';
     if (x > 80 && x < 155 && z > 25 && z < 105) return 'Pagoda & Temple';
     if (x > -105 && x < -45 && z > -60 && z < -10) return 'Sakura Park';
+    if (isInFishingAreaZone(x, z)) return 'Petalfall Fishing Pier';
+    if (isNearMeadowSwing(x, z)) return 'Quiet Meadow Swing';
+    if (isInSolitudeMeadowZone(x, z)) return 'Solitude Grass Meadow';
+    if (isInFireCampZone(x, z)) return 'Sakura Fire Camp';
     const pfZone = getPetalfallZoneName(x, z);
     if (pfZone) return pfZone;
     if (z > 140 && z < 336) return 'Hospital Avenue';
@@ -4324,11 +4393,11 @@ export function buildSakuraWorld(maxAniso = 4): SakuraWorld {
     return null;
   };
 
-  // ---------- Static Minimap Base Canvas (covers full Sakura Village + Hospital PVP Zone) ----------
-  const MAP_W = 240;
+  // ---------- Static Minimap Base Canvas (covers Sakura Village, Fire Camp, Far Meadow & Hospital PVP) ----------
+  const MAP_W = 280;
   const MAP_H = 340;
   const MAP_X_MIN = -450;
-  const MAP_X_MAX = 320;
+  const MAP_X_MAX = 755;
   const MAP_Z_MIN = -310;
   const MAP_Z_MAX = 710;
   const MS = Math.min(MAP_W / (MAP_X_MAX - MAP_X_MIN), MAP_H / (MAP_Z_MAX - MAP_Z_MIN));
@@ -4416,8 +4485,9 @@ export function buildSakuraWorld(maxAniso = 4): SakuraWorld {
       x.stroke();
     });
 
-    // Scenic Photo Spots (pink-gold camera pins)
+    // Scenic Photo Spots (pink-gold camera pins — admin-only pins drawn dynamically in drawMinimap)
     photoSpots.forEach((ps) => {
+      if (ADMIN_ONLY_PHOTO_SPOT_IDS.has(ps.id)) return;
       x.fillStyle = '#f472b6';
       x.beginPath();
       x.arc(mx(ps.x), mz(ps.z), 3.1, 0, TAU);
@@ -4479,6 +4549,69 @@ export function buildSakuraWorld(maxAniso = 4): SakuraWorld {
     const c2 = canvas.getContext('2d');
     if (!c2) return;
     c2.drawImage(statC, 0, 0);
+
+    // Draw Admin-Only expansion zones dynamically so regular players never see them until made public
+    if (adminExpansionUnlocked) {
+      // Sakura Fire Camp
+      c2.fillStyle = 'rgba(251, 146, 60, 0.35)';
+      c2.beginPath();
+      c2.arc(mx(FIRE_CAMP_POS.x), mz(FIRE_CAMP_POS.z), 18 * MS, 0, TAU);
+      c2.fill();
+      c2.strokeStyle = '#fb923c';
+      c2.lineWidth = 1.5;
+      c2.stroke();
+      c2.fillStyle = '#fde68a';
+      c2.beginPath();
+      c2.arc(mx(FIRE_CAMP_POS.x), mz(FIRE_CAMP_POS.z), 2.8, 0, TAU);
+      c2.fill();
+      c2.fillStyle = '#fed7aa';
+      c2.font = 'bold 7px sans-serif';
+      c2.textAlign = 'center';
+      c2.fillText('🔥 FIRE CAMP', mx(FIRE_CAMP_POS.x), mz(FIRE_CAMP_POS.z) + 12);
+
+      // Quiet Meadow Swing
+      c2.fillStyle = 'rgba(74, 222, 128, 0.28)';
+      c2.beginPath();
+      c2.arc(mx(MEADOW_CENTER.x), mz(MEADOW_CENTER.z), 125 * MS, 0, TAU);
+      c2.fill();
+      c2.strokeStyle = '#4ade80';
+      c2.lineWidth = 1.4;
+      c2.stroke();
+      c2.fillStyle = '#bbf7d0';
+      c2.beginPath();
+      c2.arc(mx(MEADOW_SWING_POS.x), mz(MEADOW_SWING_POS.z), 3.1, 0, TAU);
+      c2.fill();
+      c2.fillStyle = '#dcfce7';
+      c2.font = 'bold 7px sans-serif';
+      c2.fillText('🌿 SWING', mx(MEADOW_SWING_POS.x), mz(MEADOW_SWING_POS.z) + 12);
+
+      // Petalfall Fishing Pond & Pier
+      c2.fillStyle = 'rgba(56, 189, 248, 0.42)';
+      c2.beginPath();
+      c2.ellipse(mx(FISHING_LAKE_POS.x), mz(FISHING_LAKE_POS.z), FISHING_LAKE_RX * MS, FISHING_LAKE_RZ * MS, 0, 0, TAU);
+      c2.fill();
+      c2.strokeStyle = '#38bdf8';
+      c2.lineWidth = 1.4;
+      c2.stroke();
+      c2.fillStyle = '#fbbf24';
+      c2.fillRect(mx(FISHING_DOCK_POS.x) - 3.5, mz(FISHING_DOCK_POS.z) - 2, 7, 4);
+      c2.fillStyle = '#bae6fd';
+      c2.font = 'bold 7px sans-serif';
+      c2.fillText('🎣 FISHING', mx(FISHING_LAKE_POS.x), mz(FISHING_LAKE_POS.z) + 12);
+
+      // Admin-only photo spot pins
+      for (let i = 0; i < photoSpots.length; i++) {
+        const ps = photoSpots[i];
+        if (!ADMIN_ONLY_PHOTO_SPOT_IDS.has(ps.id)) continue;
+        c2.fillStyle = '#f472b6';
+        c2.beginPath();
+        c2.arc(mx(ps.x), mz(ps.z), 3.1, 0, TAU);
+        c2.fill();
+        c2.strokeStyle = '#fef08a';
+        c2.lineWidth = 1.2;
+        c2.stroke();
+      }
+    }
 
     // Draw Hospital PVP Bots
     for (let i = 0; i < botCoords.length; i++) {
@@ -4624,6 +4757,10 @@ export function buildSakuraWorld(maxAniso = 4): SakuraWorld {
     // Smooth real-time Day <-> Night visual crossfade (pano_day_fuji <-> pano_night_fuji)
     const dayFactor = options?.dayFactor ?? 0;
     christmasEvent?.update(dt, elapsed, camPos.x, camPos.z, dayFactor, animLevel);
+    if (adminExpansionUnlocked) {
+      socialExpansion.update(dt, elapsed, camPos.x, camPos.z, dayFactor, animLevel);
+      fishingArea.update(dt, elapsed, camPos.x, camPos.z, dayFactor, animLevel);
+    }
     skyDay.visible = dayFactor > 0.01;
     skyDayMat.opacity = dayFactor;
     sky.visible = dayFactor < 0.995;
@@ -4684,16 +4821,27 @@ export function buildSakuraWorld(maxAniso = 4): SakuraWorld {
     maxDist = 3.6,
   ): SakuraBenchSpot | null => {
     let best: SakuraBenchSpot | null = null;
-    let bestDistSq = maxDist * maxDist;
+    let bestNormSq = Infinity;
     for (let i = 0; i < interactiveBenches.length; i++) {
       const b = interactiveBenches[i];
-      if (Math.abs(y - b.y) > 2.2) continue;
+      if (!adminExpansionUnlocked && adminOnlyBenchIds.has(b.id)) continue;
+      if (Math.abs(y - b.y) > 2.4) continue;
+      const limitDist = Math.max(maxDist, b.interactRadius ?? maxDist);
       const dx = x - b.x;
       const dz = z - b.z;
       const dSq = dx * dx + dz * dz;
-      if (dSq < bestDistSq) {
-        bestDistSq = dSq;
-        best = b;
+      if (dSq <= limitDist * limitDist) {
+        // Prefer closest actual seat when overlapping or inside large circles like Fire Camp
+        let minSeatSq = dSq;
+        for (let s = 0; s < b.seats.length; s++) {
+          const seat = b.seats[s];
+          const sSq = (x - seat.x) * (x - seat.x) + (z - seat.z) * (z - seat.z);
+          if (sSq < minSeatSq) minSeatSq = sSq;
+        }
+        if (minSeatSq < bestNormSq) {
+          bestNormSq = minSeatSq;
+          best = b;
+        }
       }
     }
     return best;
@@ -4787,6 +4935,7 @@ export function buildSakuraWorld(maxAniso = 4): SakuraWorld {
     let bestDistSq = maxDist * maxDist;
     for (let i = 0; i < photoSpots.length; i++) {
       const ps = photoSpots[i];
+      if (!adminExpansionUnlocked && ADMIN_ONLY_PHOTO_SPOT_IDS.has(ps.id)) continue;
       if (Math.abs(y - ps.y) > 2.8) continue;
       const dx = x - ps.x;
       const dz = z - ps.z;
@@ -4799,6 +4948,15 @@ export function buildSakuraWorld(maxAniso = 4): SakuraWorld {
     return best;
   };
 
+  const setAdminAccess = (enabled: boolean) => {
+    adminExpansionUnlocked = Boolean(enabled);
+    socialExpansion.group.visible = adminExpansionUnlocked;
+    fishingArea.group.visible = adminExpansionUnlocked;
+    for (let i = 0; i < adminOnlyPhotoSpotGroups.length; i++) {
+      adminOnlyPhotoSpotGroups[i].visible = adminExpansionUnlocked;
+    }
+  };
+
   return {
     root,
     botSpawnPoints,
@@ -4807,6 +4965,13 @@ export function buildSakuraWorld(maxAniso = 4): SakuraWorld {
     cycleStands,
     photoSpots,
     findNearestBench,
+    getSwingSeatPose: socialExpansion.getSwingSeatPose,
+    driveSwingInput: socialExpansion.driveSwingInput,
+    kickSwing: socialExpansion.kickSwing,
+    isOnFishingDock: (x, z) => (adminExpansionUnlocked ? fishingArea.isOnFishingDock(x, z) : false),
+    isNearFishingShop: (x, z) => (adminExpansionUnlocked ? fishingArea.isNearFishingShop(x, z) : false),
+    getCastTargetForPlayer: fishingArea.getCastTargetForPlayer,
+    setFishingLineState: fishingArea.setFishingLineState,
     findNearestCycleStand,
     findNearestPhotoSpot,
     getCycleStandBayPose,
@@ -4827,7 +4992,10 @@ export function buildSakuraWorld(maxAniso = 4): SakuraWorld {
     checkMetroTrainHit,
     update,
     drawMinimap,
+    setAdminAccess,
     dispose: () => {
+      fishingArea.dispose();
+      socialExpansion.dispose();
       christmasEvent?.dispose();
       snowGroundTex?.dispose();
       petalfallDistrict.dispose();
